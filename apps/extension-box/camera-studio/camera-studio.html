@@ -1,0 +1,983 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Qreata Box Camera Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Manrope:wght@500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --app-vh: 100vh;
+      --bg: #090f1d;
+      --panel: rgba(10, 18, 35, 0.72);
+      --panel-solid: #0d1730;
+      --line: rgba(145, 167, 212, 0.28);
+      --line-strong: rgba(145, 167, 212, 0.46);
+      --text-main: #e8f0ff;
+      --text-muted: #a8bbdf;
+      --accent: #fb923c;
+      --accent-strong: #f97316;
+      --danger: #f87171;
+      --success: #34d399;
+      --radius-xl: 20px;
+      --radius-lg: 14px;
+      --radius-md: 10px;
+    }
+
+    @supports (height: 100dvh) {
+      :root {
+        --app-vh: 100dvh;
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+    }
+
+    body {
+      color-scheme: dark;
+      font-family: 'Manrope', -apple-system, BlinkMacSystemFont, sans-serif;
+      color: var(--text-main);
+      background:
+        radial-gradient(circle at 14% 14%, rgba(59, 130, 246, 0.18), transparent 34%),
+        radial-gradient(circle at 82% 8%, rgba(251, 146, 60, 0.16), transparent 30%),
+        radial-gradient(circle at 50% 100%, rgba(99, 102, 241, 0.12), transparent 36%),
+        var(--bg);
+    }
+
+    .skip-link {
+      position: absolute;
+      left: 12px;
+      top: -52px;
+      z-index: 20;
+      border-radius: 10px;
+      background: #fff;
+      color: #111827;
+      padding: 8px 12px;
+      font-size: 13px;
+      font-weight: 700;
+      text-decoration: none;
+      transition: top 0.18s ease;
+    }
+
+    .skip-link:focus-visible {
+      top: 12px;
+    }
+
+    .studio {
+      height: 100%;
+      display: grid;
+      grid-template-rows: 1fr;
+      gap: 0;
+      padding: 0;
+      position: relative;
+    }
+
+    .topbar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--panel);
+      backdrop-filter: blur(12px);
+      padding: 8px 10px;
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+    }
+
+    .topbar-left,
+    .topbar-right,
+    .meta-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .meta-row {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+      overscroll-behavior-x: contain;
+    }
+
+    .meta-row::-webkit-scrollbar {
+      display: none;
+    }
+
+    .ghost-btn,
+    .icon-btn,
+    .chip-btn {
+      border: 1px solid var(--line);
+      background: rgba(15, 24, 43, 0.78);
+      color: var(--text-main);
+      border-radius: 999px;
+      height: 34px;
+      padding: 0 12px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease, transform 0.16s ease;
+    }
+
+    .icon-btn {
+      width: 34px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 15px;
+    }
+
+    .ghost-btn:hover,
+    .icon-btn:hover,
+    .chip-btn:hover {
+      border-color: rgba(251, 146, 60, 0.7);
+      color: #fff6ed;
+    }
+
+    .ghost-btn:active,
+    .icon-btn:active,
+    .chip-btn:active {
+      transform: translateY(1px);
+    }
+
+    button:focus-visible,
+    .scene-chip:focus-visible,
+    .bg-btn:focus-visible,
+    .ctrl-btn:focus-visible,
+    .support-btn:focus-visible,
+    .record-btn:focus-visible {
+      outline: 2px solid rgba(251, 146, 60, 0.9);
+      outline-offset: 2px;
+    }
+
+    .status-chip,
+    .meta-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border-radius: 999px;
+      padding: 6px 10px;
+      border: 1px solid var(--line);
+      font-size: 12px;
+      font-weight: 700;
+      white-space: nowrap;
+      background: rgba(15, 24, 43, 0.74);
+      color: var(--text-muted);
+    }
+
+    .status-chip {
+      color: #d7e7ff;
+    }
+
+    .status-chip.recording {
+      background: rgba(127, 29, 29, 0.55);
+      border-color: rgba(248, 113, 113, 0.66);
+      color: #fecaca;
+    }
+
+    .status-chip.uploading {
+      background: rgba(120, 53, 15, 0.46);
+      border-color: rgba(251, 191, 36, 0.62);
+      color: #fde68a;
+    }
+
+    .status-chip.error {
+      background: rgba(127, 29, 29, 0.58);
+      border-color: rgba(248, 113, 113, 0.74);
+      color: #fecaca;
+    }
+
+    .timer-chip {
+      font-variant-numeric: tabular-nums;
+      color: #fda4af;
+      border-color: rgba(251, 113, 133, 0.45);
+    }
+
+    .workspace {
+      width: 100%;
+      height: 100%;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .stage-wrap {
+      --dock-bottom: 10px;
+      --dock-height: 56px;
+      --scene-gap: 8px;
+      position: relative;
+      width: 100%;
+      height: 100%;
+      aspect-ratio: auto;
+      border-radius: 0;
+      border: none;
+      overflow: hidden;
+      background: transparent;
+      box-shadow: none;
+    }
+
+    #preview-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: cover;
+    }
+
+    .camera-missing {
+      position: absolute;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 10px;
+      background: linear-gradient(180deg, rgba(15, 23, 42, 0.68), rgba(2, 6, 23, 0.88));
+      color: #dbeafe;
+      text-align: center;
+      padding: 24px;
+      font-size: 14px;
+    }
+
+    .camera-missing.active {
+      display: flex;
+    }
+
+    .camera-missing strong {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 24px;
+    }
+
+    .countdown-overlay {
+      position: absolute;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: rgba(2, 6, 23, 0.6);
+      backdrop-filter: blur(4px);
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: clamp(64px, 15vw, 150px);
+      font-weight: 700;
+      color: #fff;
+      text-shadow: 0 10px 45px rgba(0, 0, 0, 0.45);
+      z-index: 6;
+    }
+
+    .countdown-overlay.active {
+      display: flex;
+    }
+
+    .toast-area {
+      position: absolute;
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(680px, calc(100% - 28px));
+      display: grid;
+      gap: 8px;
+      z-index: 8;
+      pointer-events: none;
+    }
+
+    .toast {
+      display: none;
+      pointer-events: auto;
+      border-radius: 12px;
+      border: 1px solid transparent;
+      padding: 10px 12px;
+      font-size: 13px;
+      line-height: 1.35;
+      backdrop-filter: blur(10px);
+    }
+
+    .toast.active {
+      display: block;
+    }
+
+    .toast.warning {
+      background: rgba(113, 63, 18, 0.65);
+      border-color: rgba(251, 191, 36, 0.6);
+      color: #fde68a;
+    }
+
+    .toast.error {
+      background: rgba(127, 29, 29, 0.68);
+      border-color: rgba(248, 113, 113, 0.72);
+      color: #fecaca;
+    }
+
+    .scene-strip {
+      display: none !important;
+      position: absolute;
+    }
+
+    .scene-strip::-webkit-scrollbar {
+      display: none;
+    }
+
+    .scene-chip {
+      border: 1px solid transparent;
+      background: rgba(30, 41, 59, 0.88);
+      color: #cdd7ef;
+      padding: 5px 10px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease;
+    }
+
+    .scene-chip:hover {
+      border-color: rgba(251, 146, 60, 0.6);
+      color: #fff4e6;
+    }
+
+    .scene-chip.active {
+      border-color: rgba(251, 146, 60, 0.86);
+      background: rgba(124, 45, 18, 0.5);
+      color: #fff7ed;
+    }
+
+    .scene-swatch {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.45);
+      flex-shrink: 0;
+    }
+
+    .dock {
+      position: absolute;
+      left: 50%;
+      bottom: var(--dock-bottom);
+      transform: translateX(-50%);
+      width: min(270px, calc(100% - 20px));
+      min-height: var(--dock-height);
+      border-radius: 14px;
+      border: 1px solid var(--line);
+      background: rgba(15, 24, 43, 0.88);
+      backdrop-filter: blur(16px);
+      display: grid;
+      grid-template-columns: 42px 42px 1fr 42px;
+      gap: 6px;
+      align-items: center;
+      padding: 6px;
+      z-index: 4;
+      box-shadow: 0 8px 28px rgba(2, 6, 23, 0.45);
+    }
+
+    .dock.recording-mode {
+      width: min(260px, calc(100% - 20px));
+      grid-template-columns: 42px 1fr 42px;
+    }
+
+    .dock.recording-mode #settings-btn {
+      display: none;
+    }
+
+    .dock.recording-mode #scene-btn {
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.03em;
+      cursor: default;
+      pointer-events: none;
+    }
+
+    .dock-btn {
+      border: 1px solid rgba(148, 163, 184, 0.32);
+      background: rgba(30, 41, 59, 0.9);
+      color: #d7e2ff;
+      border-radius: 10px;
+      height: 42px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0;
+      transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease;
+    }
+
+    .dock-icon {
+      width: 18px;
+      height: 18px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: currentColor;
+    }
+
+    .dock-icon svg {
+      width: 18px;
+      height: 18px;
+      display: block;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.9;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .dock-icon svg.fill-shape {
+      fill: currentColor;
+      stroke: none;
+    }
+
+    .dock-icon svg.spin {
+      animation: dock-spin 1s linear infinite;
+    }
+
+    .dock-timer {
+      font-variant-numeric: tabular-nums;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: #d7e2ff;
+      margin-left: 6px;
+    }
+
+    #scene-btn {
+      pointer-events: none;
+    }
+
+    @keyframes dock-spin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    .dock-btn:hover {
+      border-color: rgba(251, 146, 60, 0.64);
+      color: #fff4e6;
+    }
+
+    .dock-btn.active {
+      border-color: rgba(251, 146, 60, 0.88);
+      background: rgba(124, 45, 18, 0.56);
+      color: #fff7ed;
+    }
+
+    .record-btn {
+      border: none;
+      border-radius: 11px;
+      height: 44px;
+      color: #fff;
+      cursor: pointer;
+      background: linear-gradient(135deg, #fb7185 0%, #fb923c 100%);
+      box-shadow: 0 9px 26px rgba(249, 115, 22, 0.42);
+      transition: transform 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .record-btn:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 11px 30px rgba(249, 115, 22, 0.55);
+    }
+
+    .record-btn.recording {
+      background: linear-gradient(135deg, #dc2626 0%, #f97316 100%);
+      box-shadow: 0 10px 28px rgba(220, 38, 38, 0.45);
+    }
+
+    .record-btn.uploading {
+      background: linear-gradient(135deg, #b45309 0%, #ea580c 100%);
+    }
+
+    .record-btn:disabled {
+      opacity: 0.72;
+      cursor: not-allowed;
+      transform: none;
+      box-shadow: none;
+    }
+
+    .drawer {
+      position: absolute;
+      top: 14px;
+      right: 14px;
+      width: min(340px, calc(100% - 28px));
+      max-height: calc(100% - 28px);
+      overflow: auto;
+      overscroll-behavior: contain;
+      border-radius: var(--radius-xl);
+      border: 1px solid var(--line);
+      background: rgba(2, 8, 24, 0.88);
+      backdrop-filter: blur(16px);
+      padding: 14px;
+      transform: translateX(110%);
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 0.24s ease, opacity 0.24s ease;
+      z-index: 7;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(148, 163, 184, 0.4) transparent;
+    }
+
+    .drawer.open {
+      transform: translateX(0);
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .drawer-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+
+    .drawer-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .drawer-tab {
+      border: 1px solid rgba(148, 163, 184, 0.34);
+      background: rgba(30, 41, 59, 0.85);
+      color: #d4def6;
+      border-radius: 10px;
+      height: 32px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease;
+    }
+
+    .drawer-tab.active {
+      border-color: rgba(251, 146, 60, 0.9);
+      background: rgba(124, 45, 18, 0.5);
+      color: #fff7ed;
+    }
+
+    .drawer-title {
+      margin: 0;
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 18px;
+      font-weight: 700;
+      color: #f5f9ff;
+    }
+
+    .drawer-section {
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      border-radius: var(--radius-lg);
+      padding: 12px;
+      margin-bottom: 10px;
+      background: rgba(15, 23, 42, 0.72);
+    }
+
+    .drawer-section:last-child {
+      margin-bottom: 0;
+    }
+
+    .drawer-section[hidden] {
+      display: none;
+    }
+
+    .drawer-section h3 {
+      margin: 0 0 10px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #a6b4d4;
+    }
+
+    .hint-text {
+      margin-top: 8px;
+      font-size: 11px;
+      color: #9fb2d8;
+      line-height: 1.35;
+    }
+
+    .control-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .control-grid-4 {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    .control-grid.is-disabled {
+      opacity: 0.5;
+    }
+
+    .ctrl-btn {
+      border: 1px solid rgba(148, 163, 184, 0.32);
+      background: rgba(30, 41, 59, 0.9);
+      color: #d4def6;
+      border-radius: 10px;
+      height: 34px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease;
+    }
+
+    .ctrl-btn:hover {
+      border-color: rgba(251, 146, 60, 0.7);
+      color: #fff4e6;
+    }
+
+    .ctrl-btn.active {
+      border-color: rgba(251, 146, 60, 0.95);
+      background: rgba(124, 45, 18, 0.55);
+      color: #fff7ed;
+    }
+
+    .ctrl-btn:disabled,
+    .dock-btn:disabled,
+    .support-btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .background-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .bg-btn {
+      border: 2px solid transparent;
+      border-radius: 10px;
+      height: 40px;
+      cursor: pointer;
+      transition: border-color 0.16s ease, transform 0.16s ease;
+    }
+
+    .bg-btn:hover {
+      transform: translateY(-1px);
+    }
+
+    .bg-btn.active {
+      border-color: #fb923c;
+    }
+
+    .meta-list {
+      display: grid;
+      gap: 8px;
+      font-size: 12px;
+      color: #b7c5e5;
+    }
+
+    .meta-item {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 9px;
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      background: rgba(30, 41, 59, 0.72);
+    }
+
+    .meta-item strong {
+      color: #f8fafc;
+      font-weight: 700;
+    }
+
+    .support-btn {
+      width: 100%;
+      height: 36px;
+      border-radius: 10px;
+      border: 1px solid rgba(148, 163, 184, 0.36);
+      background: rgba(30, 41, 59, 0.92);
+      color: #dbeafe;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease;
+    }
+
+    .meta-list + .support-btn {
+      margin-top: 10px;
+    }
+
+    .support-btn + .support-btn {
+      margin-top: 8px;
+    }
+
+    .support-btn:hover {
+      border-color: rgba(251, 146, 60, 0.75);
+      color: #fff4e6;
+    }
+
+    .video-hidden {
+      display: none;
+    }
+
+    @media (max-width: 1100px) {
+      .dock {
+        width: calc(100% - 20px);
+      }
+    }
+
+    @media (max-width: 900px) {
+      .topbar {
+        border-radius: 16px;
+      }
+
+      .stage-wrap {
+        width: 100%;
+      }
+
+      .scene-strip {
+        bottom: calc(var(--dock-bottom) + var(--dock-height) + 6px);
+      }
+
+      .dock {
+        --dock-height: 52px;
+        bottom: 8px;
+      }
+
+      .drawer {
+        top: auto;
+        bottom: 84px;
+        left: 10px;
+        right: 10px;
+        width: auto;
+        max-height: 60%;
+        transform: translateY(120%);
+      }
+
+      .drawer.open {
+        transform: translateY(0);
+      }
+    }
+
+    @media (max-width: 680px) {
+      .studio {
+        padding: 10px;
+      }
+
+      .topbar {
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 6px;
+      }
+
+      .topbar-left,
+      .topbar-right {
+        width: 100%;
+        justify-content: center;
+      }
+
+      .meta-row {
+        width: 100%;
+        justify-content: flex-start;
+      }
+
+      .scene-strip {
+        left: 10px;
+        right: 10px;
+        transform: none;
+        max-width: none;
+      }
+
+      .dock {
+        left: 10px;
+        right: 10px;
+        transform: none;
+        width: auto;
+        grid-template-columns: 40px 40px 1fr 40px;
+        gap: 5px;
+        padding: 5px;
+      }
+
+      .dock.recording-mode {
+        grid-template-columns: 40px 1fr 40px;
+      }
+
+      .dock-btn {
+        height: 40px;
+        font-size: 11px;
+      }
+
+      .record-btn {
+        height: 42px;
+        font-size: 11px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after {
+        animation: none !important;
+        transition-duration: 0ms !important;
+        scroll-behavior: auto !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#studio-main">Перейти к студии</a>
+
+  <main class="studio" id="studio-main">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button class="icon-btn" id="back-btn" title="Назад" aria-label="Назад">←</button>
+        <button class="ghost-btn" id="drawer-toggle" aria-haspopup="dialog" aria-controls="drawer" aria-expanded="false">Настройки</button>
+      </div>
+
+      <div class="meta-row">
+        <span class="status-chip" id="status-chip" role="status" aria-live="polite">Подготовка камеры</span>
+        <span class="meta-chip" id="quality-chip">1080p</span>
+        <span class="meta-chip" id="camera-chip">Камера: -</span>
+        <span class="meta-chip" id="delay-chip">Таймер: 0 сек</span>
+        <span class="meta-chip timer-chip" id="timer-chip">00:00</span>
+      </div>
+
+      <div class="topbar-right">
+        <button class="ghost-btn" id="refresh-btn">Обновить камеру</button>
+      </div>
+    </header>
+
+    <section class="workspace">
+      <section class="stage-wrap">
+        <canvas id="preview-canvas" width="1920" height="1080"></canvas>
+
+        <div class="camera-missing" id="camera-missing">
+          <strong>Камера недоступна</strong>
+          <span>Проверьте разрешения и перезапустите камеру</span>
+        </div>
+
+        <div class="countdown-overlay" id="countdown-overlay">3</div>
+
+        <div class="toast-area" aria-live="polite" aria-atomic="true">
+          <div class="toast warning" id="warning-toast" role="status" aria-live="polite"></div>
+          <div class="toast error" id="error-toast" role="alert" aria-live="assertive"></div>
+        </div>
+
+        <div class="scene-strip" id="scene-strip"></div>
+
+        <div class="dock" aria-label="Панель управления записью">
+          <button class="dock-btn" id="mic-btn" title="Микрофон" aria-label="Микрофон"></button>
+          <button class="dock-btn" id="scene-btn" title="Таймер" aria-label="Таймер"></button>
+
+          <button class="record-btn" id="record-btn" title="Запись" aria-label="Запись"></button>
+
+          <button class="dock-btn" id="settings-btn" title="Настройки" aria-label="Настройки"></button>
+        </div>
+
+        <aside class="drawer" id="drawer" aria-label="Настройки студии" aria-hidden="true">
+          <div class="drawer-header">
+            <h2 class="drawer-title">Настройки студии</h2>
+            <button class="icon-btn" id="drawer-close" title="Закрыть" aria-label="Закрыть настройки">×</button>
+          </div>
+
+          <div class="drawer-tabs" role="tablist" aria-label="Разделы настроек">
+            <button class="drawer-tab" data-open-panel="background" aria-pressed="false">Фон</button>
+            <button class="drawer-tab" data-open-panel="camera" aria-pressed="false">Камера</button>
+            <button class="drawer-tab" data-open-panel="session" aria-pressed="false">Сессия</button>
+          </div>
+
+          <section class="drawer-section" id="drawer-background" data-drawer-panel="background">
+            <h3>Фон</h3>
+            <div class="background-grid" id="background-grid"></div>
+          </section>
+
+          <section class="drawer-section" id="drawer-camera-mode" data-drawer-panel="camera">
+            <h3>Режим камеры</h3>
+            <div class="control-grid">
+              <button class="ctrl-btn" data-camera-layout="bubble">Пузырь</button>
+              <button class="ctrl-btn" data-camera-layout="fullwidth">На всю ширину</button>
+            </div>
+            <div class="hint-text">Режим «На всю ширину» раскрывает камеру и оставляет фон по краям.</div>
+          </section>
+
+          <section class="drawer-section" id="drawer-layout" data-drawer-panel="camera">
+            <h3>Форма камеры</h3>
+            <div class="control-grid" id="shape-grid">
+              <button class="ctrl-btn" data-shape="circle">Круг</button>
+              <button class="ctrl-btn" data-shape="rounded">Скруглённая</button>
+              <button class="ctrl-btn" data-shape="square">Квадрат</button>
+            </div>
+          </section>
+
+          <section class="drawer-section" data-drawer-panel="camera">
+            <h3>Размер</h3>
+            <div class="control-grid" id="size-grid">
+              <button class="ctrl-btn" data-size="S">S</button>
+              <button class="ctrl-btn" data-size="M">M</button>
+              <button class="ctrl-btn" data-size="L">L</button>
+            </div>
+          </section>
+
+          <section class="drawer-section" data-drawer-panel="camera">
+            <h3>Позиция</h3>
+            <div class="control-grid" id="position-grid">
+              <button class="ctrl-btn" data-position="top">Верх</button>
+              <button class="ctrl-btn" data-position="left">Лево</button>
+              <button class="ctrl-btn" data-position="right">Право</button>
+            </div>
+          </section>
+
+          <section class="drawer-section" data-drawer-panel="camera">
+            <h3>Отступы фона</h3>
+            <div class="control-grid control-grid-4" id="padding-grid">
+              <button class="ctrl-btn" data-frame-padding="NONE">0</button>
+              <button class="ctrl-btn" data-frame-padding="S">S</button>
+              <button class="ctrl-btn" data-frame-padding="M">M</button>
+              <button class="ctrl-btn" data-frame-padding="L">L</button>
+            </div>
+            <div class="hint-text">Больше отступы: больше видно фона вокруг камеры.</div>
+          </section>
+
+          <section class="drawer-section" data-drawer-panel="session">
+            <h3>Качество записи</h3>
+            <div class="control-grid" id="quality-grid">
+              <button class="ctrl-btn" data-quality="720">720p</button>
+              <button class="ctrl-btn" data-quality="1080">1080p</button>
+              <button class="ctrl-btn" data-quality="4k">4K</button>
+            </div>
+          </section>
+
+          <section class="drawer-section" data-drawer-panel="session">
+            <h3>Таймер старта</h3>
+            <div class="control-grid control-grid-4" id="delay-grid">
+              <button class="ctrl-btn" data-delay="0">0</button>
+              <button class="ctrl-btn" data-delay="3">3</button>
+              <button class="ctrl-btn" data-delay="5">5</button>
+              <button class="ctrl-btn" data-delay="10">10</button>
+            </div>
+          </section>
+
+          <section class="drawer-section" id="drawer-advanced" data-drawer-panel="session">
+            <h3>Сессия</h3>
+            <div class="meta-list">
+              <div class="meta-item"><span>Качество</span><strong id="meta-quality">1080p</strong></div>
+              <div class="meta-item"><span>Камера</span><strong id="meta-camera">-</strong></div>
+              <div class="meta-item"><span>Задержка старта</span><strong id="meta-delay">0 сек</strong></div>
+              <div class="meta-item"><span>Микрофон</span><strong id="meta-mic">Включён</strong></div>
+            </div>
+            <button class="support-btn" id="session-mic-toggle">Выключить микрофон</button>
+            <button class="support-btn" id="retry-btn">Перезапустить камеру</button>
+          </section>
+        </aside>
+      </section>
+    </section>
+  </main>
+
+  <video id="camera-video" class="video-hidden" autoplay muted playsinline></video>
+  <script src="camera-studio.js"></script>
+</body>
+</html>

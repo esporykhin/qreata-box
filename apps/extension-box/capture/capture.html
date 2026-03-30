@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <title>Qreata Box - Захват</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../styles/design-system.css">
+  <link rel="stylesheet" href="../styles/icons.css">
+  <style>
+    body {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(135deg, #fdfcfb 0%, #faf5f0 50%, #f5ebe0 100%);
+    }
+
+    .container {
+      text-align: center;
+      padding: 48px;
+    }
+
+    .spinner {
+      width: 56px;
+      height: 56px;
+      border: 3px solid var(--gray-200);
+      border-top-color: var(--qreata-primary);
+      border-radius: var(--radius-full);
+      animation: spin 0.8s linear infinite;
+      margin: 0 auto 32px;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    h1 {
+      font-size: 26px;
+      font-weight: 700;
+      color: var(--qreata-dark);
+      margin-bottom: 12px;
+    }
+
+    .subtitle {
+      color: var(--text-secondary);
+      font-size: 15px;
+      line-height: 1.5;
+    }
+
+    .error {
+      display: none;
+      margin-top: 28px;
+      padding: 16px 20px;
+      background: var(--qreata-danger-light);
+      border: 1px solid rgba(239, 68, 68, 0.2);
+      border-radius: var(--radius-lg);
+      color: #b91c1c;
+      font-size: 14px;
+      max-width: 360px;
+    }
+
+    .error.active {
+      display: block;
+    }
+
+    .retry-btn {
+      display: none;
+      margin-top: 24px;
+      height: 48px;
+      padding: 0 28px;
+      background: linear-gradient(135deg, #fb7185 0%, #fb923c 100%);
+      color: white;
+      border: none;
+      border-radius: var(--radius-lg);
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      box-shadow: 0 4px 16px rgba(251, 113, 133, 0.3);
+      transition: all var(--transition-normal);
+    }
+
+    .retry-btn:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 6px 20px rgba(251, 113, 133, 0.4);
+    }
+
+    .retry-btn.active {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="spinner" id="spinner"></div>
+    <h1 id="title">Выберите что записывать</h1>
+    <p class="subtitle" id="subtitle">Сейчас появится системное окно выбора</p>
+    <p class="error" id="error"></p>
+    <button class="retry-btn" id="retry-btn">Попробовать снова</button>
+  </div>
+  <script src="capture.js"></script>
+</body>
+</html>

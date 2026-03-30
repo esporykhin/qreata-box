@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Видео — Qreata</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../styles/design-system.css">
+  <link rel="stylesheet" href="../styles/icons.css">
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      background: linear-gradient(180deg, #fdfcfb 0%, #f8f6f3 100%);
+      min-height: 100vh;
+    }
+
+    .video-page {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 32px;
+    }
+
+    .video-header {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 32px;
+    }
+
+    .video-header__logo {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--qreata-dark);
+    }
+
+    .video-header__logo img {
+      width: 36px;
+      height: 36px;
+    }
+
+    .video-header__title {
+      font-size: 18px;
+      font-weight: 700;
+    }
+
+    .video-container {
+      background: var(--white);
+      border-radius: var(--radius-2xl);
+      overflow: hidden;
+      margin-bottom: 32px;
+      box-shadow: var(--shadow-lg);
+      border: 1px solid var(--border-light);
+    }
+
+    .video-player {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: var(--qreata-dark);
+      display: block;
+    }
+
+    .video-info {
+      padding: 28px 32px;
+    }
+
+    .video-title {
+      font-size: 24px;
+      font-weight: 700;
+      color: var(--qreata-dark);
+      margin: 0 0 8px;
+    }
+
+    .video-meta {
+      display: flex;
+      gap: 20px;
+      color: var(--text-secondary);
+      font-size: 14px;
+    }
+
+    .video-actions {
+      display: flex;
+      gap: 12px;
+      margin-top: 20px;
+    }
+
+    .loading-state,
+    .error-state {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 400px;
+      text-align: center;
+      color: var(--text-secondary);
+    }
+
+    .loading-spinner {
+      width: 56px;
+      height: 56px;
+      border: 3px solid var(--gray-200);
+      border-top-color: var(--qreata-primary);
+      border-radius: var(--radius-full);
+      animation: spin 1s linear infinite;
+      margin-bottom: 20px;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .error-state__icon {
+      font-size: 56px;
+      margin-bottom: 20px;
+    }
+
+    .error-state h2 {
+      color: var(--qreata-dark);
+      margin-bottom: 8px;
+    }
+
+    .upload-progress {
+      display: none;
+      padding: 48px;
+      text-align: center;
+    }
+
+    .upload-progress.active {
+      display: block;
+    }
+
+    .upload-progress h2 {
+      color: var(--qreata-dark);
+      margin-bottom: 8px;
+    }
+
+    .progress-bar {
+      width: 100%;
+      max-width: 400px;
+      height: 10px;
+      background: var(--gray-100);
+      border-radius: var(--radius-full);
+      overflow: hidden;
+      margin: 20px auto;
+    }
+
+    .progress-bar__fill {
+      height: 100%;
+      background: linear-gradient(90deg, #fb7185 0%, #fb923c 100%);
+      border-radius: var(--radius-full);
+      transition: width 0.3s ease;
+      width: 0%;
+    }
+
+    .progress-text {
+      color: var(--text-secondary);
+      font-size: 14px;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+  <div class="video-page">
+    <header class="video-header">
+      <a href="#" class="video-header__logo">
+        <img src="../assets/icon-48.png" alt="Qreata">
+        <span class="video-header__title">Qreata</span>
+      </a>
+    </header>
+
+    <!-- Загрузка -->
+    <div id="loading" class="loading-state">
+      <div class="loading-spinner"></div>
+      <p>Загрузка видео...</p>
+    </div>
+
+    <!-- Прогресс загрузки -->
+    <div id="upload-progress" class="upload-progress">
+      <h2>Загрузка видео в Qreata Box</h2>
+      <div class="progress-bar">
+        <div id="progress-fill" class="progress-bar__fill"></div>
+      </div>
+      <p id="progress-text" class="progress-text">0%</p>
+    </div>
+
+    <!-- Ошибка -->
+    <div id="error" class="error-state hidden">
+      <div class="error-state__icon">⚠️</div>
+      <h2>Видео не найдено</h2>
+      <p id="error-message">Возможно, оно было удалено или у вас нет доступа.</p>
+    </div>
+
+    <!-- Видео -->
+    <div id="video-content" class="hidden">
+      <div class="video-container">
+        <video id="video-player" class="video-player" controls></video>
+        <div class="video-info">
+          <h1 id="video-title" class="video-title"></h1>
+          <div class="video-meta">
+            <span id="video-date"></span>
+            <span id="video-duration"></span>
+            <span id="video-views"></span>
+          </div>
+          <div class="video-actions">
+            <button id="download-btn" class="btn btn-secondary">
+              <span class="sr-icon sr-icon--download"></span>
+              Скачать
+            </button>
+            <button id="copy-link-btn" class="btn btn-ghost">
+              <span class="sr-icon sr-icon--link"></span>
+              Копировать ссылку
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { getVideoById, incrementViews } from '../src/video/videoService.js';
+  </script>
+</body>
+</html>

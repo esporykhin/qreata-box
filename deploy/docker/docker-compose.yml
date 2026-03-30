@@ -1,0 +1,100 @@
+services:
+  proxy:
+    restart: unless-stopped
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.proxy
+    depends_on:
+      web:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    environment:
+      QREATA_BOX_PROXY_SERVER_NAME: ${QREATA_BOX_PROXY_SERVER_NAME:-_}
+    ports:
+      - "${QREATA_BOX_PROXY_PUBLIC_PORT:-80}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  stt:
+    restart: unless-stopped
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.stt
+    environment:
+      QREATA_BOX_STT_HOST: 0.0.0.0
+      QREATA_BOX_STT_PORT: 8080
+      QREATA_BOX_STT_MODEL: ${QREATA_BOX_STT_MODEL:-base}
+      QREATA_BOX_STT_DEVICE: ${QREATA_BOX_STT_DEVICE:-cpu}
+      QREATA_BOX_STT_COMPUTE_TYPE: ${QREATA_BOX_STT_COMPUTE_TYPE:-int8}
+      QREATA_BOX_STT_CPU_THREADS: ${QREATA_BOX_STT_CPU_THREADS:-4}
+      QREATA_BOX_STT_MODEL_CACHE_DIR: /models
+    ports:
+      - "127.0.0.1:${QREATA_BOX_STT_PUBLIC_PORT:-8080}:8080"
+    volumes:
+      - qreata_box_stt_models:/models
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  api:
+    restart: unless-stopped
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.api
+    depends_on:
+      stt:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      QREATA_BOX_APP_URL: ${QREATA_BOX_APP_URL}
+      QREATA_BOX_API_URL: ${QREATA_BOX_API_URL}
+      QREATA_BOX_API_PORT: 4000
+      QREATA_BOX_DATA_DIR: /data
+      QREATA_BOX_STT_BASE_URL: http://stt:8080
+      QREATA_BOX_LLM_BASE_URL: ${QREATA_BOX_LLM_BASE_URL}
+      QREATA_BOX_LLM_API_KEY: ${QREATA_BOX_LLM_API_KEY}
+      QREATA_BOX_CORS_ALLOWED_ORIGINS: ${QREATA_BOX_CORS_ALLOWED_ORIGINS:-${QREATA_BOX_APP_URL}}
+    ports:
+      - "127.0.0.1:${QREATA_BOX_API_PUBLIC_PORT:-4000}:4000"
+    volumes:
+      - qreata_box_api_data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  web:
+    restart: unless-stopped
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.web
+      args:
+        NEXT_PUBLIC_BOX_API_URL: ${NEXT_PUBLIC_BOX_API_URL}
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_BOX_API_URL: ${NEXT_PUBLIC_BOX_API_URL}
+    ports:
+      - "127.0.0.1:${QREATA_BOX_WEB_PUBLIC_PORT:-3010}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/auth').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+volumes:
+  qreata_box_api_data:
+  qreata_box_stt_models:

@@ -1,0 +1,14 @@
+node_modules
+apps/web/.next
+apps/web/node_modules
+apps/api/node_modules
+apps/extension-box/node_modules
+apps/worker/node_modules
+apps/stt/.venv
+.git
+.DS_Store
+.qreata-box-data
+.qreata-box-runtime
+.qreata-box-runtime.backup-20260319-2018
+coverage
+*.log

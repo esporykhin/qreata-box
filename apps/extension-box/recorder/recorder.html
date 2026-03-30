@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Qreata - Запись</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../styles/design-system.css">
+  <link rel="stylesheet" href="../styles/icons.css">
+  <style>
+    body {
+      background: linear-gradient(180deg, #fdfcfb 0%, #f8f6f3 100%);
+      min-height: 100vh;
+    }
+
+    .container {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 56px 32px;
+    }
+
+    /* Header */
+    header {
+      text-align: center;
+      margin-bottom: 48px;
+    }
+
+    .logo {
+      width: 64px;
+      height: 64px;
+      margin: 0 auto 20px;
+    }
+
+    .logo img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+
+    header h1 {
+      font-size: 36px;
+      font-weight: 700;
+      color: var(--qreata-dark);
+      margin-bottom: 8px;
+    }
+
+    header p {
+      color: var(--text-secondary);
+      font-size: 16px;
+    }
+
+    /* Settings Grid */
+    .settings-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+      margin-bottom: 32px;
+    }
+
+    @media (max-width: 640px) {
+      .settings-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* Toggles */
+    .toggles-row {
+      display: flex;
+      gap: 32px;
+      flex-wrap: wrap;
+    }
+
+    .toggle-item {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .toggle-item__label {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 15px;
+      color: var(--text-primary);
+    }
+
+    .toggle-item__label .sr-icon {
+      color: var(--text-secondary);
+    }
+
+    /* Preview Section */
+    .preview-section {
+      display: grid;
+      grid-template-columns: 1fr 220px;
+      gap: 24px;
+      margin-bottom: 40px;
+    }
+
+    @media (max-width: 640px) {
+      .preview-section {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .screen-preview {
+      background: var(--qreata-dark);
+      border-radius: var(--radius-2xl);
+      aspect-ratio: 16/9;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      position: relative;
+      box-shadow: var(--shadow-lg);
+    }
+
+    .screen-preview__placeholder {
+      color: var(--gray-400);
+      font-size: 14px;
+    }
+
+    .screen-preview video {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: none;
+    }
+
+    .screen-preview.active video {
+      display: block;
+    }
+
+    .screen-preview.active .screen-preview__placeholder {
+      display: none;
+    }
+
+    .camera-preview-wrapper {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .camera-preview {
+      background: var(--qreata-dark);
+      border-radius: var(--radius-xl);
+      aspect-ratio: 4/3;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: var(--shadow-md);
+    }
+
+    .camera-preview__placeholder {
+      color: var(--gray-400);
+      font-size: 13px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .camera-preview video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+      display: none;
+    }
+
+    .camera-preview.active video {
+      display: block;
+    }
+
+    .camera-preview.active .camera-preview__placeholder {
+      display: none;
+    }
+
+    /* Timer & Controls */
+    .recording-section {
+      text-align: center;
+      margin-bottom: 56px;
+    }
+
+    .recording-indicator {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      margin-bottom: 12px;
+      font-size: 14px;
+      color: var(--qreata-danger);
+      font-weight: 600;
+    }
+
+    .recording-indicator.active {
+      display: flex;
+    }
+
+    .timer-display {
+      font-size: 64px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--gray-300);
+      margin-bottom: 32px;
+      letter-spacing: -2px;
+    }
+
+    .timer-display.recording {
+      color: var(--qreata-danger);
+    }
+
+    .controls {
+      display: flex;
+      justify-content: center;
+      gap: 16px;
+    }
+
+    .controls .btn {
+      min-width: 180px;
+    }
+
+    .record-btn {
+      height: 56px;
+      padding: 0 36px;
+      background: linear-gradient(135deg, #fb7185 0%, #fb923c 100%);
+      color: white;
+      border: none;
+      border-radius: var(--radius-xl);
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      box-shadow: 0 4px 20px rgba(251, 113, 133, 0.35);
+      transition: all var(--transition-normal);
+    }
+
+    .record-btn:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 32px rgba(251, 113, 133, 0.45);
+    }
+
+    .stop-btn {
+      height: 56px;
+      padding: 0 36px;
+      background: var(--white);
+      color: var(--text-primary);
+      border: 1.5px solid var(--border-color);
+      border-radius: var(--radius-xl);
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      transition: all var(--transition-normal);
+    }
+
+    .stop-btn:hover:not(:disabled) {
+      background: var(--gray-50);
+      border-color: var(--gray-300);
+    }
+
+    .stop-btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    /* Recordings List */
+    .recordings-section {
+      margin-top: 64px;
+    }
+
+    .recordings-section__header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 22px;
+      font-weight: 700;
+      color: var(--qreata-dark);
+      margin-bottom: 24px;
+    }
+
+    .recordings-section__header .sr-icon {
+      color: var(--text-secondary);
+    }
+
+    .recordings-list {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .recording-item {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      padding: 20px;
+      background: var(--white);
+      border-radius: var(--radius-xl);
+      box-shadow: var(--shadow-card);
+      border: 1px solid var(--border-light);
+      transition: all var(--transition-normal);
+    }
+
+    .recording-item:hover {
+      box-shadow: var(--shadow-card-hover);
+      transform: translateY(-2px);
+    }
+
+    .recording-item__thumb {
+      width: 140px;
+      height: 80px;
+      background: var(--qreata-dark);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+
+    .recording-item__thumb video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .recording-item__info {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .recording-item__title {
+      font-weight: 600;
+      color: var(--text-primary);
+      margin-bottom: 4px;
+      font-size: 15px;
+    }
+
+    .recording-item__meta {
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+
+    .recording-item__actions {
+      display: flex;
+      gap: 10px;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 56px 32px;
+      color: var(--text-secondary);
+      background: var(--white);
+      border-radius: var(--radius-xl);
+      box-shadow: var(--shadow-card);
+    }
+
+    .empty-state__icon {
+      margin-bottom: 16px;
+      color: var(--gray-300);
+    }
+
+    .empty-state p {
+      font-size: 15px;
+      line-height: 1.6;
+    }
+
+    /* Modal */
+    .modal {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(26, 43, 75, 0.9);
+      z-index: 1000;
+      align-items: center;
+      justify-content: center;
+      backdrop-filter: blur(4px);
+    }
+
+    .modal.active {
+      display: flex;
+    }
+
+    .modal__content {
+      max-width: 90vw;
+      max-height: 90vh;
+    }
+
+    .modal__content video {
+      max-width: 100%;
+      max-height: 80vh;
+      border-radius: var(--radius-xl);
+      box-shadow: var(--shadow-lg);
+    }
+
+    .modal__close {
+      position: absolute;
+      top: 24px;
+      right: 24px;
+      width: 48px;
+      height: 48px;
+      background: var(--white);
+      border: none;
+      border-radius: var(--radius-full);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: var(--shadow-md);
+      transition: all var(--transition-fast);
+    }
+
+    .modal__close:hover {
+      transform: scale(1.05);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="logo">
+        <img src="../assets/icon-128.png" alt="Qreata">
+      </div>
+      <h1>Qreata</h1>
+      <p>Записывайте экран, окно или вкладку с камерой и микрофоном</p>
+    </header>
+
+    <!-- Source Settings -->
+    <div class="settings-grid">
+      <div class="card">
+        <div class="card-title">Что записывать</div>
+        <div class="source-grid">
+          <button class="source-btn active" data-source="screen">
+            <span class="sr-icon sr-icon--xl sr-icon--screen"></span>
+            <span class="source-btn__label">Весь экран</span>
+          </button>
+          <button class="source-btn" data-source="window">
+            <span class="sr-icon sr-icon--xl sr-icon--window"></span>
+            <span class="source-btn__label">Окно</span>
+          </button>
+          <button class="source-btn" data-source="tab">
+            <span class="sr-icon sr-icon--xl sr-icon--tab"></span>
+            <span class="source-btn__label">Вкладка</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Устройства</div>
+        <div class="toggles-row">
+          <div class="toggle-item">
+            <label class="toggle">
+              <input type="checkbox" class="toggle-input" id="mic-toggle" checked>
+              <span class="toggle-track"></span>
+            </label>
+            <span class="toggle-item__label">
+              <span class="sr-icon sr-icon--sm sr-icon--mic"></span>
+              Микрофон
+            </span>
+          </div>
+          <div class="toggle-item">
+            <label class="toggle">
+              <input type="checkbox" class="toggle-input" id="camera-toggle">
+              <span class="toggle-track"></span>
+            </label>
+            <span class="toggle-item__label">
+              <span class="sr-icon sr-icon--sm sr-icon--camera"></span>
+              Камера
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Preview -->
+    <div class="preview-section">
+      <div class="screen-preview" id="screen-preview">
+        <span class="screen-preview__placeholder">Превью появится после начала записи</span>
+        <video id="screen-video" autoplay muted playsinline></video>
+      </div>
+      <div class="camera-preview-wrapper">
+        <div class="camera-preview" id="camera-preview">
+          <div class="camera-preview__placeholder">
+            <span class="sr-icon sr-icon--lg sr-icon--camera"></span>
+            <span>Камера выкл</span>
+          </div>
+          <video id="camera-video" autoplay muted playsinline></video>
+        </div>
+      </div>
+    </div>
+
+    <!-- Timer & Controls -->
+    <div class="recording-section">
+      <div class="recording-indicator" id="recording-indicator">
+        <span class="recording-dot"></span>
+        <span>Идёт запись</span>
+      </div>
+      <div class="timer-display" id="timer">00:00</div>
+      <div class="controls">
+        <button class="record-btn" id="record-btn">
+          <span class="sr-icon sr-icon--record"></span>
+          Начать запись
+        </button>
+        <button class="stop-btn" id="stop-btn" disabled>
+          <span class="sr-icon sr-icon--stop"></span>
+          Остановить
+        </button>
+      </div>
+    </div>
+
+    <!-- Recordings List -->
+    <div class="recordings-section">
+      <h2 class="recordings-section__header">
+        <span class="sr-icon sr-icon--folder"></span>
+        Мои записи
+      </h2>
+      <div class="recordings-list" id="recordings-list">
+        <div class="empty-state">
+          <div class="empty-state__icon">
+            <img src="../assets/icon-48.png" alt="" style="width: 48px; height: 48px; opacity: 0.5;">
+          </div>
+          <p>Записей пока нет. Нажмите «Начать запись» чтобы создать первую.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Video Modal -->
+  <div class="modal" id="video-modal">
+    <button class="modal__close" id="modal-close">
+      <span class="sr-icon sr-icon--close"></span>
+    </button>
+    <div class="modal__content">
+      <video id="modal-video" controls></video>
+    </div>
+  </div>
+
+  <script src="recorder.js"></script>
+</body>
+</html>

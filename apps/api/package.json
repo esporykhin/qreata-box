@@ -1,0 +1,17 @@
+{
+  "name": "@qreata-box/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@qreata-box/config": "*",
+    "@qreata-box/contracts": "*",
+    "@qreata-box/domain": "*"
+  },
+  "scripts": {
+    "dev": "tsx src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/apps/api/src/index.js"
+  }
+}

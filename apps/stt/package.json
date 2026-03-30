@@ -1,0 +1,12 @@
+{
+  "name": "@qreata-box/stt",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "python3 src/server.py",
+    "start": "python3 src/server.py",
+    "warmup": "python3 src/server.py --warmup",
+    "build": "python3 -m py_compile src/server.py",
+    "typecheck": "python3 -m py_compile src/server.py"
+  }
+}

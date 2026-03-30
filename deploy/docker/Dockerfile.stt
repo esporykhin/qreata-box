@@ -1,0 +1,28 @@
+FROM python:3.11-slim-bookworm
+
+WORKDIR /app
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ffmpeg \
+  && rm -rf /var/lib/apt/lists/*
+
+COPY apps/stt/requirements.txt ./requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY apps/stt/src ./src
+
+ENV QREATA_BOX_STT_HOST=0.0.0.0
+ENV QREATA_BOX_STT_PORT=8080
+ENV QREATA_BOX_STT_MODEL=base
+ENV QREATA_BOX_STT_DEVICE=cpu
+ENV QREATA_BOX_STT_COMPUTE_TYPE=int8
+ENV QREATA_BOX_STT_CPU_THREADS=4
+ENV QREATA_BOX_STT_MODEL_CACHE_DIR=/models
+
+VOLUME ["/models"]
+
+EXPOSE 8080
+
+CMD ["sh", "-c", "python3 src/server.py --warmup && python3 src/server.py"]

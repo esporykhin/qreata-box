@@ -1,0 +1,16 @@
+{
+  "name": "@qreata-box/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@qreata-box/contracts": "*",
+    "@qreata-box/domain": "*"
+  },
+  "scripts": {
+    "dev": "tsx src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/apps/worker/src/index.js"
+  }
+}
