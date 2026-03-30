@@ -1,54 +1,54 @@
 # qreata-box
 
-Self-hosted Qreata platform with UX parity to the current SaaS product and a backend architecture suitable for on-prem deployments.
+`qreata-box` - self-hosted версия Qreata с упором на UX-паритет с текущим SaaS-продуктом и архитектурой, пригодной для on-prem развертывания.
 
-## Goals
+## Зачем этот репозиторий
 
-- Preserve current Qreata user flows and UI behavior.
-- Replace Supabase-as-backend assumptions with explicit services and contracts.
-- Bundle `qreata-chrome-extension` as an enterprise/on-prem component.
-- Support customer-owned infrastructure and customer-selected OpenAI-compatible LLM endpoints.
-- Use self-hosted open-source STT with a CPU-friendly default path.
+- сохранить текущие пользовательские сценарии и поведение интерфейса Qreata;
+- убрать жесткую привязку к Supabase и заменить ее явными сервисами и контрактами;
+- поставлять `qreata-chrome-extension` как часть box/on-prem решения;
+- поддерживать инфраструктуру клиента и выбранные им OpenAI-compatible LLM endpoint'ы;
+- использовать self-hosted open-source STT по умолчанию.
 
-## Workspace layout
+## Структура workspace
 
-- `apps/web` — user-facing Next.js app
-- `apps/api` — backend API and orchestration layer
-- `apps/stt` — bundled local speech-to-text service for box deployments
-- `apps/worker` — async job runners for media/AI/STT pipelines
-- `packages/contracts` — shared API/domain contracts
-- `packages/domain` — core use cases and interfaces
-- `packages/config` — runtime configuration and environment schema
-- `deploy/docker` — local and on-prem deployment baseline
-- `docs` — product, architecture, parity, and migration specs
+- `apps/web` - пользовательский Next.js интерфейс;
+- `apps/api` - backend API и orchestration layer;
+- `apps/stt` - локальный speech-to-text сервис для box-развертываний;
+- `apps/worker` - фоновые job runners для media/AI/STT pipeline;
+- `packages/contracts` - общие API и доменные контракты;
+- `packages/domain` - core use cases и интерфейсы;
+- `packages/config` - runtime-конфигурация и схема env;
+- `deploy/docker` - базовый вариант локального и on-prem деплоя;
+- `docs` - продуктовые и архитектурные документы.
 
-## Status
+## Текущее состояние
 
-This repository now contains a working box core with a usable editor/document flow:
+Сейчас в репозитории уже есть рабочее ядро box-версии с базовым редактором и document flow:
 
-- shared contracts for auth/session, extension handoff/config/uploads, video library, folders/tags, edit state, transcript, chapters, render jobs, and AI documents/scenarios
-- a real `apps/api` runtime with persistent local state in `QREATA_BOX_DATA_DIR`
-- working auth/session flows for web and extension handoff
-- extension-facing multipart upload contract through `box-api`
-- video library CRUD, folders, tags, edit state, and authenticated video streaming
-- transcript/chapter generation foundation
-- bundled local STT service with CPU-oriented `faster-whisper` baseline
-- AI scenario management and document generation over SSE
-- render job foundation with persisted output playback
-- Next.js product surfaces for `/`, `/auth`, `/my-videos`, `/auth/extension-login`, `/dashboard`, `/scenarios`, `/edit/[videoId]`, `/share/[videoId]`, `/embed/[videoId]`
+- общие контракты для auth/session, extension handoff/config/uploads, video library, folders/tags, edit state, transcript, chapters, render jobs и AI documents/scenarios;
+- реальный runtime в `apps/api` с постоянным локальным состоянием в `QREATA_BOX_DATA_DIR`;
+- рабочие auth/session flow для веба и extension handoff;
+- extension-facing multipart upload через `box-api`;
+- CRUD для видеотеки, папок, тегов, edit state и защищенного видеостриминга;
+- основа для transcript/chapter generation;
+- встроенный локальный STT-сервис на базе CPU-oriented `faster-whisper`;
+- управление AI-сценариями и генерация документов через SSE;
+- основа render jobs с сохранением результата и playback;
+- продуктовые поверхности Next.js для `/`, `/auth`, `/my-videos`, `/auth/extension-login`, `/dashboard`, `/scenarios`, `/edit/[videoId]`, `/share/[videoId]`, `/embed/[videoId]`.
 
-## Implementation principles
+## Принципы реализации
 
-1. UI and behavior should remain functionally equivalent to current Qreata unless explicitly changed.
-2. Web clients should not talk directly to Postgres, object storage, or third-party SaaS APIs.
-3. Extension should talk to `box-api`, not directly to Supabase.
-4. Long-running work must go through durable jobs and workers.
-5. AI integrations must use a single OpenAI-compatible contract.
-6. STT must default to a self-hosted open-source runtime with CPU operation support.
+1. UI и поведение должны оставаться функционально эквивалентными текущему Qreata, если иное не согласовано явно.
+2. Веб-клиенты не должны напрямую ходить в Postgres, object storage или сторонние SaaS API.
+3. Extension должен работать через `box-api`, а не напрямую с Supabase.
+4. Долгие операции должны идти через durable jobs и workers.
+5. AI-интеграции должны использовать единый OpenAI-compatible контракт.
+6. STT по умолчанию должен работать на self-hosted open-source runtime с поддержкой CPU.
 
-## Current vertical slice
+## Реализованный vertical slice
 
-Implemented now:
+Сейчас реализованы:
 
 - `POST /api/auth/register`
 - `POST /api/auth/login`
@@ -84,101 +84,92 @@ Implemented now:
 - `POST /api/views/record`
 - `GET /api/dashboard/stats`
 
-## Local run
+## Локальный запуск
 
-1. Install dependencies:
+1. Установить зависимости:
    `npm install`
-2. Start the local STT service:
+2. Поднять локальный STT-сервис:
    `npm run dev:stt`
-3. Start the API:
+3. Запустить API:
    `npm run dev:api`
-4. Start the web app:
+4. Запустить веб:
    `NEXT_PUBLIC_BOX_API_URL=http://localhost:4000 npm run dev:web`
 
-Production-style local start:
+Локальный запуск в production-режиме:
 
 1. `npm run build`
 2. `npm run start:stt`
 3. `npm run start:api`
 4. `npm run start:web`
 
-Smoke test:
+Smoke-тест:
 
 - `npm run smoke:user-flow`
 
-Default seeded account:
+Тестовый аккаунт по умолчанию:
 
 - `demo@qreata.box`
 - `demo12345`
 
-Local persistent state is stored in `.qreata-box-data` by default.
+Локальное постоянное состояние по умолчанию хранится в `.qreata-box-data`.
 
-The bundled STT runtime lives in `apps/stt` and uses local `faster-whisper` on CPU by default. Install its Python dependencies with:
+STT runtime находится в `apps/stt` и по умолчанию использует локальный `faster-whisper` на CPU. Для него нужно установить Python-зависимости:
 
 - `pip3 install -r apps/stt/requirements.txt`
 - `npm run warmup:stt`
 
-## Mac mini deployment
-
-There is now a native macOS deployment baseline in [docs/MAC_MINI_DEPLOYMENT.md](/Users/evgeny/Desktop/Проекты%20разработка/qreata-box/docs/MAC_MINI_DEPLOYMENT.md) with:
-
-- launchd service files
-- production run scripts
-- env template
-- repeatable smoke script for user-level verification
-
 ## VPS / Docker deployment
 
-There is also a container baseline for VPS and on-prem Linux hosts in `deploy/docker`:
+Для VPS и Linux on-prem есть контейнерный baseline в `deploy/docker`:
 
-1. Copy `deploy/docker/.env.example` to `deploy/docker/.env`
-2. Fill in:
-   - public URLs
-   - `QREATA_BOX_LLM_BASE_URL`
-   - `QREATA_BOX_LLM_API_KEY`
-3. Start the stack:
+1. Скопировать `deploy/docker/.env.example` в `deploy/docker/.env`.
+2. Заполнить:
+   - public URLs;
+   - `QREATA_BOX_LLM_BASE_URL`;
+   - `QREATA_BOX_LLM_API_KEY`.
+3. Поднять стек:
    `docker compose --env-file deploy/docker/.env -f deploy/docker/docker-compose.yml up -d --build`
-4. Check health:
-   - public app: `http://localhost/auth`
+4. Проверить health:
+   - публичное приложение: `http://localhost/auth`
    - proxy: `http://localhost/healthz`
    - api: `http://127.0.0.1:4000/healthz`
    - stt: `http://127.0.0.1:8080/healthz`
-5. Run the end-to-end smoke:
+5. Прогнать end-to-end smoke:
    `./deploy/docker/run-smoke.sh`
 
-This stack includes:
+В этот стек входят:
 
-- `proxy` — single public entrypoint for `/` and `/api`
-- `web` — Next.js UI
-- `api` — box backend with persistent `/data`
-- `stt` — bundled local `faster-whisper` service with persistent model cache
+- `proxy` - единая публичная точка входа для `/` и `/api`;
+- `web` - Next.js UI;
+- `api` - box backend с постоянным `/data`;
+- `stt` - встроенный локальный `faster-whisper` сервис с постоянным кэшем моделей.
 
-The API container includes `ffmpeg`, so extension ingest normalization, timeline saves, and render foundation work inside the containerized deployment too.
+В API-контейнер уже включен `ffmpeg`, поэтому normalizing ingest, сохранение таймлайна и базовый рендер работают и в контейнерном деплое.
 
-## Box extension configuration
+## Конфигурация box extension
 
-The private box extension lives in `apps/extension-box`.
+Приватное box-extension лежит в `apps/extension-box`.
 
-It is now configured at build time for a concrete customer box via:
+Сейчас оно конфигурируется на этапе сборки под конкретный box через:
 
 - `QREATA_BOX_EXTENSION_APP_URL`
 - `QREATA_BOX_EXTENSION_API_URL`
 - `QREATA_BOX_EXTENSION_PRODUCT_NAME`
 
-Detailed setup and private distribution notes are in [docs/BOX_EXTENSION_DEPLOYMENT.md](/Users/evgeny/Desktop/Проекты%20разработка/qreata-box/docs/BOX_EXTENSION_DEPLOYMENT.md).
+Подробности по сборке и приватной дистрибуции - в [docs/BOX_EXTENSION_DEPLOYMENT.md](/Users/evgeny/Desktop/Проекты%20разработка/qreata-box/docs/BOX_EXTENSION_DEPLOYMENT.md).
 
-## License
+## Лицензия
 
-This repository is source-available under a dual-license model.
+Репозиторий распространяется по source-available dual-license модели.
 
-- Personal, hobby, research, and other noncommercial use is allowed under [LICENSE](/Users/evgeny/Desktop/Проекты%20разработка/qreata-box/LICENSE).
-- Commercial use requires a separate commercial license. See [COMMERCIAL_LICENSE.md](/Users/evgeny/Desktop/Проекты%20разработка/qreata-box/COMMERCIAL_LICENSE.md).
+- Личное использование, хобби, исследование и другой noncommercial use разрешены по [LICENSE](/Users/evgeny/Desktop/Проекты%20разработка/qreata-box/LICENSE).
+- Коммерческое использование требует отдельной коммерческой лицензии. См. [COMMERCIAL_LICENSE.md](/Users/evgeny/Desktop/Проекты%20разработка/qreata-box/COMMERCIAL_LICENSE.md).
 
-Examples of use that require a commercial license:
+Примеры случаев, когда нужна коммерческая лицензия:
 
-- use by a company for internal business operations
-- use by an agency, freelancer, or contractor in paid client work
-- bundling this software into a paid product or service
-- offering hosted, managed, OEM, or white-label versions
+- использование компанией для внутренних бизнес-задач;
+- использование агентством, фрилансером или подрядчиком в оплачиваемой клиентской работе;
+- встраивание этого ПО в платный продукт или сервис;
+- запуск hosted, managed, OEM или white-label версии.
 
-Plain-language examples are in [LICENSE-FAQ.md](/Users/evgeny/Desktop/Проекты%20разработка/qreata-box/LICENSE-FAQ.md).
+Человеческое описание правил - в [LICENSE-FAQ.md](/Users/evgeny/Desktop/Проекты%20разработка/qreata-box/LICENSE-FAQ.md).
