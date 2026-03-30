@@ -11,6 +11,10 @@
     "node": ">=22"
   },
   "scripts": {
+    "box:env:init": "node scripts/box-env-init.mjs",
+    "box:up": "node scripts/box-up.mjs",
+    "box:down": "node scripts/box-down.mjs",
+    "box:logs": "node scripts/box-logs.mjs",
     "dev:web": "npm run dev --workspace @qreata-box/web",
     "dev:api": "npm run dev --workspace @qreata-box/api",
     "dev:stt": "npm run dev --workspace @qreata-box/stt",

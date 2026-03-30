@@ -1,14 +1,47 @@
 # qreata-box
 
-`qreata-box` - self-hosted версия Qreata с упором на UX-паритет с текущим SaaS-продуктом и архитектурой, пригодной для on-prem развертывания.
+`qreata-box` - self-hosted платформа для записи экрана, работы с видео, транскриптами, AI-документами и командного шаринга на собственной инфраструктуре.
 
-## Зачем этот репозиторий
+Cloud-версия продукта: [qreata.ru](https://qreata.ru)
 
-- сохранить текущие пользовательские сценарии и поведение интерфейса Qreata;
-- убрать жесткую привязку к Supabase и заменить ее явными сервисами и контрактами;
-- поставлять `qreata-chrome-extension` как часть box/on-prem решения;
-- поддерживать инфраструктуру клиента и выбранные им OpenAI-compatible LLM endpoint'ы;
-- использовать self-hosted open-source STT по умолчанию.
+Лицензия:
+
+- личное и noncommercial использование: [LICENSE](/Users/evgeny/Desktop/Проекты%20разработка/qreata-box/LICENSE)
+- коммерческое использование и компании: [COMMERCIAL_LICENSE.md](/Users/evgeny/Desktop/Проекты%20разработка/qreata-box/COMMERCIAL_LICENSE.md)
+- короткое объяснение правил: [LICENSE-FAQ.md](/Users/evgeny/Desktop/Проекты%20разработка/qreata-box/LICENSE-FAQ.md)
+
+## Что это
+
+- запись экрана и загрузка видео через web и Chrome extension;
+- библиотека видео, папки, теги и share-ссылки;
+- транскрипты, главы и AI-generation поверх OpenAI-compatible API;
+- self-hosted deployment без привязки к внешнему backend;
+- локальный STT runtime по умолчанию.
+
+## Быстрый старт
+
+Одна команда:
+
+```bash
+npm run box:up
+```
+
+После запуска откройте:
+
+- приложение: `http://localhost/auth`
+- health: `http://localhost/healthz`
+
+Если нужны AI-фичи, инициализируйте env-файл и укажите только один ключ:
+
+```bash
+npm run box:env:init
+```
+
+Дальше откройте `deploy/docker/.env` и заполните:
+
+```env
+QREATA_BOX_LLM_API_KEY=your-key
+```
 
 ## Структура workspace
 
@@ -37,11 +70,11 @@
 - основа render jobs с сохранением результата и playback;
 - продуктовые поверхности Next.js для `/`, `/auth`, `/my-videos`, `/auth/extension-login`, `/dashboard`, `/scenarios`, `/edit/[videoId]`, `/share/[videoId]`, `/embed/[videoId]`.
 
-## Принципы реализации
+## Архитектурные принципы
 
-1. UI и поведение должны оставаться функционально эквивалентными текущему Qreata, если иное не согласовано явно.
-2. Веб-клиенты не должны напрямую ходить в Postgres, object storage или сторонние SaaS API.
-3. Extension должен работать через `box-api`, а не напрямую с Supabase.
+1. Веб-клиенты не должны напрямую ходить в Postgres, object storage или сторонние API.
+2. Все бизнес-операции проходят через `apps/api`.
+3. Extension должен работать через `box-api`.
 4. Долгие операции должны идти через durable jobs и workers.
 5. AI-интеграции должны использовать единый OpenAI-compatible контракт.
 6. STT по умолчанию должен работать на self-hosted open-source runtime с поддержкой CPU.
@@ -84,7 +117,9 @@
 - `POST /api/views/record`
 - `GET /api/dashboard/stats`
 
-## Локальный запуск
+## Локальная разработка
+
+Если нужен режим разработки вместо Docker:
 
 1. Установить зависимости:
    `npm install`
@@ -118,23 +153,20 @@ STT runtime находится в `apps/stt` и по умолчанию испо
 - `pip3 install -r apps/stt/requirements.txt`
 - `npm run warmup:stt`
 
-## VPS / Docker deployment
+## Docker deployment
 
 Для VPS и Linux on-prem есть контейнерный baseline в `deploy/docker`:
 
-1. Скопировать `deploy/docker/.env.example` в `deploy/docker/.env`.
-2. Заполнить:
-   - public URLs;
-   - `QREATA_BOX_LLM_BASE_URL`;
-   - `QREATA_BOX_LLM_API_KEY`.
-3. Поднять стек:
-   `docker compose --env-file deploy/docker/.env -f deploy/docker/docker-compose.yml up -d --build`
-4. Проверить health:
+1. Инициализировать env при необходимости:
+   `npm run box:env:init`
+2. Поднять стек:
+   `npm run box:up`
+3. Проверить health:
    - публичное приложение: `http://localhost/auth`
    - proxy: `http://localhost/healthz`
    - api: `http://127.0.0.1:4000/healthz`
    - stt: `http://127.0.0.1:8080/healthz`
-5. Прогнать end-to-end smoke:
+4. Прогнать end-to-end smoke:
    `./deploy/docker/run-smoke.sh`
 
 В этот стек входят:
@@ -161,9 +193,6 @@ STT runtime находится в `apps/stt` и по умолчанию испо
 ## Лицензия
 
 Репозиторий распространяется по source-available dual-license модели.
-
-- Личное использование, хобби, исследование и другой noncommercial use разрешены по [LICENSE](/Users/evgeny/Desktop/Проекты%20разработка/qreata-box/LICENSE).
-- Коммерческое использование требует отдельной коммерческой лицензии. См. [COMMERCIAL_LICENSE.md](/Users/evgeny/Desktop/Проекты%20разработка/qreata-box/COMMERCIAL_LICENSE.md).
 
 Примеры случаев, когда нужна коммерческая лицензия:
 

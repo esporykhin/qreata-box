@@ -54,14 +54,14 @@ services:
         condition: service_healthy
     environment:
       NODE_ENV: production
-      QREATA_BOX_APP_URL: ${QREATA_BOX_APP_URL}
-      QREATA_BOX_API_URL: ${QREATA_BOX_API_URL}
+      QREATA_BOX_APP_URL: ${QREATA_BOX_APP_URL:-http://localhost}
+      QREATA_BOX_API_URL: ${QREATA_BOX_API_URL:-http://localhost/api}
       QREATA_BOX_API_PORT: 4000
       QREATA_BOX_DATA_DIR: /data
       QREATA_BOX_STT_BASE_URL: http://stt:8080
-      QREATA_BOX_LLM_BASE_URL: ${QREATA_BOX_LLM_BASE_URL}
-      QREATA_BOX_LLM_API_KEY: ${QREATA_BOX_LLM_API_KEY}
-      QREATA_BOX_CORS_ALLOWED_ORIGINS: ${QREATA_BOX_CORS_ALLOWED_ORIGINS:-${QREATA_BOX_APP_URL}}
+      QREATA_BOX_LLM_BASE_URL: ${QREATA_BOX_LLM_BASE_URL:-https://openrouter.ai/api/v1}
+      QREATA_BOX_LLM_API_KEY: ${QREATA_BOX_LLM_API_KEY:-dev-key}
+      QREATA_BOX_CORS_ALLOWED_ORIGINS: ${QREATA_BOX_CORS_ALLOWED_ORIGINS:-http://localhost}
     ports:
       - "127.0.0.1:${QREATA_BOX_API_PUBLIC_PORT:-4000}:4000"
     volumes:
@@ -79,13 +79,13 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.web
       args:
-        NEXT_PUBLIC_BOX_API_URL: ${NEXT_PUBLIC_BOX_API_URL}
+        NEXT_PUBLIC_BOX_API_URL: ${NEXT_PUBLIC_BOX_API_URL:-http://localhost/api}
     depends_on:
       api:
         condition: service_healthy
     environment:
       NODE_ENV: production
-      NEXT_PUBLIC_BOX_API_URL: ${NEXT_PUBLIC_BOX_API_URL}
+      NEXT_PUBLIC_BOX_API_URL: ${NEXT_PUBLIC_BOX_API_URL:-http://localhost/api}
     ports:
       - "127.0.0.1:${QREATA_BOX_WEB_PUBLIC_PORT:-3010}:3000"
     healthcheck:
