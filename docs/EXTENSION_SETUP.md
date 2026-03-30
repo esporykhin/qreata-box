@@ -81,6 +81,6 @@ apps/extension-box/qreata-box-extension.zip
 
 ## Related files
 
-- generated build config: [generated-config.ts](/Users/evgeny/Desktop/Проекты разработка/qreata-box/apps/extension-box/src/generated-config.ts)
-- build-time config generator: [prepare-build.mjs](/Users/evgeny/Desktop/Проекты разработка/qreata-box/apps/extension-box/scripts/prepare-build.mjs)
-- runtime config reader: [config.ts](/Users/evgeny/Desktop/Проекты разработка/qreata-box/apps/extension-box/src/config.ts)
+- generated build config: [generated-config.ts](../apps/extension-box/src/generated-config.ts)
+- build-time config generator: [prepare-build.mjs](../apps/extension-box/scripts/prepare-build.mjs)
+- runtime config reader: [config.ts](../apps/extension-box/src/config.ts)

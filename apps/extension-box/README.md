@@ -50,7 +50,7 @@ npm run package
 
 ## Documentation
 
-- web product setup: [WEB_APP_SETUP.md](/Users/evgeny/Desktop/Проекты разработка/qreata-box/docs/WEB_APP_SETUP.md)
-- extension setup: [EXTENSION_SETUP.md](/Users/evgeny/Desktop/Проекты разработка/qreata-box/docs/EXTENSION_SETUP.md)
-- employee rollout: [EMPLOYEE_ACCESS.md](/Users/evgeny/Desktop/Проекты разработка/qreata-box/docs/EMPLOYEE_ACCESS.md)
-- icons: [ICONS-GUIDE.md](/Users/evgeny/Desktop/Проекты разработка/qreata-box/apps/extension-box/ICONS-GUIDE.md)
+- web product setup: [WEB_APP_SETUP.md](../../docs/WEB_APP_SETUP.md)
+- extension setup: [EXTENSION_SETUP.md](../../docs/EXTENSION_SETUP.md)
+- employee rollout: [EMPLOYEE_ACCESS.md](../../docs/EMPLOYEE_ACCESS.md)
+- icons: [ICONS-GUIDE.md](ICONS-GUIDE.md)

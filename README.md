@@ -6,9 +6,9 @@ Cloud-версия продукта: [qreata.ru](https://qreata.ru)
 
 Лицензия:
 
-- личное и noncommercial использование: [LICENSE](/Users/evgeny/Desktop/Проекты%20разработка/qreata-box/LICENSE)
-- коммерческое использование и компании: [COMMERCIAL_LICENSE.md](/Users/evgeny/Desktop/Проекты%20разработка/qreata-box/COMMERCIAL_LICENSE.md)
-- короткое объяснение правил: [LICENSE-FAQ.md](/Users/evgeny/Desktop/Проекты%20разработка/qreata-box/LICENSE-FAQ.md)
+- личное и noncommercial использование: [LICENSE](LICENSE)
+- коммерческое использование и компании: [COMMERCIAL_LICENSE.md](COMMERCIAL_LICENSE.md)
+- короткое объяснение правил: [LICENSE-FAQ.md](LICENSE-FAQ.md)
 
 ## Что это
 
@@ -45,11 +45,11 @@ QREATA_BOX_LLM_API_KEY=your-key
 
 ## Документация
 
-- веб-продукт и запуск: [WEB_APP_SETUP.md](/Users/evgeny/Desktop/Проекты разработка/qreata-box/docs/WEB_APP_SETUP.md)
-- настройка расширения: [EXTENSION_SETUP.md](/Users/evgeny/Desktop/Проекты разработка/qreata-box/docs/EXTENSION_SETUP.md)
-- доступ для сотрудников: [EMPLOYEE_ACCESS.md](/Users/evgeny/Desktop/Проекты разработка/qreata-box/docs/EMPLOYEE_ACCESS.md)
-- продуктовый spec: [BOX_PRODUCT_SPEC.md](/Users/evgeny/Desktop/Проекты разработка/qreata-box/docs/BOX_PRODUCT_SPEC.md)
-- подробный VPS guide: [VPS_DOCKER_DEPLOYMENT.md](/Users/evgeny/Desktop/Проекты разработка/qreata-box/docs/VPS_DOCKER_DEPLOYMENT.md)
+- веб-продукт и запуск: [WEB_APP_SETUP.md](docs/WEB_APP_SETUP.md)
+- настройка расширения: [EXTENSION_SETUP.md](docs/EXTENSION_SETUP.md)
+- доступ для сотрудников: [EMPLOYEE_ACCESS.md](docs/EMPLOYEE_ACCESS.md)
+- продуктовый spec: [BOX_PRODUCT_SPEC.md](docs/BOX_PRODUCT_SPEC.md)
+- подробный VPS guide: [VPS_DOCKER_DEPLOYMENT.md](docs/VPS_DOCKER_DEPLOYMENT.md)
 
 ## Структура workspace
 
@@ -198,8 +198,8 @@ STT runtime находится в `apps/stt` и по умолчанию испо
 
 Подробности по сборке и выдаче сотрудникам:
 
-- [EXTENSION_SETUP.md](/Users/evgeny/Desktop/Проекты разработка/qreata-box/docs/EXTENSION_SETUP.md)
-- [EMPLOYEE_ACCESS.md](/Users/evgeny/Desktop/Проекты разработка/qreata-box/docs/EMPLOYEE_ACCESS.md)
+- [EXTENSION_SETUP.md](docs/EXTENSION_SETUP.md)
+- [EMPLOYEE_ACCESS.md](docs/EMPLOYEE_ACCESS.md)
 
 ## Лицензия
 
@@ -212,4 +212,4 @@ STT runtime находится в `apps/stt` и по умолчанию испо
 - встраивание этого ПО в платный продукт или сервис;
 - запуск hosted, managed, OEM или white-label версии.
 
-Человеческое описание правил - в [LICENSE-FAQ.md](/Users/evgeny/Desktop/Проекты%20разработка/qreata-box/LICENSE-FAQ.md).
+Человеческое описание правил - в [LICENSE-FAQ.md](LICENSE-FAQ.md).
