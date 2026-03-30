@@ -1,6 +1,6 @@
 # VPS Docker Deployment
 
-This deployment path is the default baseline for Linux VPS hosting of `qreata-box`.
+This deployment path is the default Linux VPS setup for `qreata-box`.
 
 ## What runs
 
@@ -23,20 +23,25 @@ Persistent data is stored in Docker volumes:
 
 ## Setup
 
-1. Copy the env template:
+1. Initialize the env file:
 
 ```bash
-cp deploy/docker/.env.example deploy/docker/.env
+npm run box:env:init
 ```
 
-2. Edit `deploy/docker/.env` and set:
+2. Edit `deploy/docker/.env`.
+
+Minimum useful change:
+
+- set `QREATA_BOX_LLM_API_KEY` if you want AI generation
+
+Optional production changes:
 
 - `QREATA_BOX_APP_URL`
 - `QREATA_BOX_API_URL`
 - `NEXT_PUBLIC_BOX_API_URL`
 - `QREATA_BOX_PROXY_SERVER_NAME`
 - `QREATA_BOX_LLM_BASE_URL`
-- `QREATA_BOX_LLM_API_KEY`
 
 For OpenRouter, use:
 
@@ -58,7 +63,7 @@ For HTTPS, terminate TLS either:
 3. Build and start the stack:
 
 ```bash
-docker compose --env-file deploy/docker/.env -f deploy/docker/docker-compose.yml up -d --build
+npm run box:up
 ```
 
 4. Check service health:
@@ -86,9 +91,9 @@ curl http://127.0.0.1:8080/healthz
 - The `api` image includes `ffmpeg`, so upload normalization to `mp4`, timeline save flows, and render foundation work inside the container.
 - The `stt` service runs locally inside the stack and does not require a third-party speech API.
 - The first STT start may take longer because the model is downloaded into `qreata_box_stt_models`.
-- The bundled proxy baseline is HTTP-first; for production internet exposure, add TLS termination.
+- The bundled proxy setup is HTTP-first; for production internet exposure, add TLS termination.
 - To stop the stack:
 
 ```bash
-docker compose --env-file deploy/docker/.env -f deploy/docker/docker-compose.yml down
+npm run box:down
 ```
