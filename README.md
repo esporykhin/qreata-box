@@ -43,6 +43,14 @@ npm run box:env:init
 QREATA_BOX_LLM_API_KEY=your-key
 ```
 
+## Документация
+
+- веб-продукт и запуск: [WEB_APP_SETUP.md](/Users/evgeny/Desktop/Проекты разработка/qreata-box/docs/WEB_APP_SETUP.md)
+- настройка расширения: [EXTENSION_SETUP.md](/Users/evgeny/Desktop/Проекты разработка/qreata-box/docs/EXTENSION_SETUP.md)
+- доступ для сотрудников: [EMPLOYEE_ACCESS.md](/Users/evgeny/Desktop/Проекты разработка/qreata-box/docs/EMPLOYEE_ACCESS.md)
+- продуктовый spec: [BOX_PRODUCT_SPEC.md](/Users/evgeny/Desktop/Проекты разработка/qreata-box/docs/BOX_PRODUCT_SPEC.md)
+- подробный VPS guide: [VPS_DOCKER_DEPLOYMENT.md](/Users/evgeny/Desktop/Проекты разработка/qreata-box/docs/VPS_DOCKER_DEPLOYMENT.md)
+
 ## Структура workspace
 
 - `apps/web` - пользовательский Next.js интерфейс;
@@ -188,7 +196,10 @@ STT runtime находится в `apps/stt` и по умолчанию испо
 - `QREATA_BOX_EXTENSION_API_URL`
 - `QREATA_BOX_EXTENSION_PRODUCT_NAME`
 
-Подробности по сборке и приватной дистрибуции - в [docs/BOX_EXTENSION_DEPLOYMENT.md](/Users/evgeny/Desktop/Проекты%20разработка/qreata-box/docs/BOX_EXTENSION_DEPLOYMENT.md).
+Подробности по сборке и выдаче сотрудникам:
+
+- [EXTENSION_SETUP.md](/Users/evgeny/Desktop/Проекты разработка/qreata-box/docs/EXTENSION_SETUP.md)
+- [EMPLOYEE_ACCESS.md](/Users/evgeny/Desktop/Проекты разработка/qreata-box/docs/EMPLOYEE_ACCESS.md)
 
 ## Лицензия
 

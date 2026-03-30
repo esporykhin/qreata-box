@@ -1,75 +1,56 @@
-# Qreata
+# Qreata Box Extension
 
-Расширение для записи и шеринга экрана.
+Private Chrome extension for recording, uploading, and opening videos inside `qreata-box`.
 
-## Возможности
+## What it does
 
-- 🖥️ Запись экрана, окна или вкладки
-- 📷 Наложение камеры с выбором позиции
-- 🎤 Запись микрофона
-- ⏸️ Пауза/возобновление записи
-- 🎬 Автоматическое скачивание записи
+- records screen, tab, or window
+- supports camera and microphone capture
+- uploads recordings into the box backend
+- opens the web product with automatic session handoff
 
-## Архитектура
+## Main commands
 
-```
-screen-recorder-extension/
-├── src/
-│   ├── types/           # TypeScript типы
-│   ├── utils/           # Утилиты (storage, messaging)
-│   ├── recorder/        # MediaRecorder логика
-│   ├── background.ts    # Service Worker
-│   └── offscreen.ts     # Offscreen document для записи
-├── popup/               # UI расширения
-├── permissions/         # Страница запроса разрешений
-├── offscreen/           # Offscreen HTML
-└── assets/              # Иконки
-```
+Build:
 
-## Установка
-
-1. Установите зависимости:
-```bash
-cd screen-recorder-extension
-npm install
-```
-
-2. Соберите проект:
 ```bash
 npm run build
 ```
 
-3. Загрузите в Chrome:
-   - Откройте `chrome://extensions/`
-   - Включите "Режим разработчика"
-   - Нажмите "Загрузить распакованное"
-   - Выберите папку `screen-recorder-extension`
-
-4. Настройте разрешения:
-   - Нажмите на иконку расширения
-   - Перейдите в настройки (Options)
-   - Предоставьте разрешения на камеру и микрофон
-
-## Использование
-
-1. Нажмите на иконку расширения
-2. Выберите источник записи (экран/окно/вкладка)
-3. Включите/отключите камеру и микрофон
-4. Нажмите "Начать запись"
-5. Выберите что записывать в системном диалоге
-6. Для остановки нажмите "Стоп"
-7. Запись автоматически скачается
-
-## Разработка
+Watch:
 
 ```bash
-npm run watch  # Автоматическая пересборка при изменениях
+npm run watch
 ```
 
-## Технологии
+Package ZIP:
 
-- TypeScript
-- Chrome Extensions Manifest V3
-- MediaRecorder API
-- Offscreen Documents API
-- desktopCapture API
+```bash
+npm run package
+```
+
+## Build configuration
+
+The extension build uses:
+
+- `QREATA_BOX_EXTENSION_PRODUCT_NAME`
+- `QREATA_BOX_EXTENSION_APP_URL`
+- `QREATA_BOX_EXTENSION_API_URL`
+
+Use origin values only.
+
+Single-domain example:
+
+```bash
+QREATA_BOX_EXTENSION_PRODUCT_NAME="Qreata Company" \
+QREATA_BOX_EXTENSION_APP_URL="https://box.company.com" \
+QREATA_BOX_EXTENSION_API_URL="https://box.company.com" \
+npm run package
+```
+
+## Documentation
+
+- web product setup: [WEB_APP_SETUP.md](/Users/evgeny/Desktop/Проекты разработка/qreata-box/docs/WEB_APP_SETUP.md)
+- extension setup: [EXTENSION_SETUP.md](/Users/evgeny/Desktop/Проекты разработка/qreata-box/docs/EXTENSION_SETUP.md)
+- employee rollout: [EMPLOYEE_ACCESS.md](/Users/evgeny/Desktop/Проекты разработка/qreata-box/docs/EMPLOYEE_ACCESS.md)
+- icons: [ICONS-GUIDE.md](/Users/evgeny/Desktop/Проекты разработка/qreata-box/apps/extension-box/ICONS-GUIDE.md)
