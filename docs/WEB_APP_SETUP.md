@@ -1,77 +1,77 @@
 # Web App Setup
 
-This guide explains how to start the web product, configure AI, and run the stack locally or on a Linux host.
+Этот гайд объясняет, как запустить веб-продукт, включить AI и поднять стек локально или на Linux-сервере.
 
-## Local quick start
+## Быстрый локальный старт
 
-1. Install dependencies:
+1. Установите зависимости:
 
 ```bash
 npm install
 ```
 
-2. Start the product:
+2. Запустите продукт:
 
 ```bash
 npm run box:up
 ```
 
-3. Open:
+3. Откройте:
 
-- app: `http://localhost/auth`
-- proxy health: `http://localhost/healthz`
-- API health: `http://127.0.0.1:4000/healthz`
-- STT health: `http://127.0.0.1:8080/healthz`
+- приложение: `http://localhost/auth`
+- health proxy: `http://localhost/healthz`
+- health API: `http://127.0.0.1:4000/healthz`
+- health STT: `http://127.0.0.1:8080/healthz`
 
-## AI setup
+## Настройка AI
 
-If you want AI generation, initialize the env file:
+Если нужны AI-функции, сначала создайте env-файл:
 
 ```bash
 npm run box:env:init
 ```
 
-Then edit `deploy/docker/.env` and set:
+Потом откройте `deploy/docker/.env` и задайте:
 
 ```env
 QREATA_BOX_LLM_API_KEY=your-key
 ```
 
-Optional:
+Опционально:
 
 ```env
 QREATA_BOX_LLM_BASE_URL=https://openrouter.ai/api/v1
 ```
 
-## Common commands
+## Основные команды
 
-Start or rebuild the stack:
+Запустить или пересобрать стек:
 
 ```bash
 npm run box:up
 ```
 
-Stop the stack:
+Остановить стек:
 
 ```bash
 npm run box:down
 ```
 
-View logs:
+Посмотреть логи:
 
 ```bash
 npm run box:logs
 ```
 
-Run the smoke check:
+Прогнать smoke-проверку:
 
 ```bash
 ./deploy/docker/run-smoke.sh
 ```
 
-## Production basics
+## Базовая production-настройка
 
-For a real server, update these values in `deploy/docker/.env`:
+Для реального сервера обновите эти значения в `deploy/docker/.env`:
 
 - `QREATA_BOX_APP_URL`
 - `QREATA_BOX_API_URL`
@@ -79,7 +79,7 @@ For a real server, update these values in `deploy/docker/.env`:
 - `QREATA_BOX_PROXY_SERVER_NAME`
 - `QREATA_BOX_CORS_ALLOWED_ORIGINS`
 
-Single-domain example:
+Пример single-domain конфигурации:
 
 ```env
 QREATA_BOX_APP_URL=https://box.company.com
@@ -89,4 +89,4 @@ QREATA_BOX_PROXY_SERVER_NAME=box.company.com
 QREATA_BOX_CORS_ALLOWED_ORIGINS=https://box.company.com
 ```
 
-The bundled proxy is HTTP-first. For public internet access, add TLS termination with your preferred reverse proxy, ingress, or tunnel.
+Встроенный proxy работает в HTTP-first режиме. Для публичного доступа из интернета добавьте TLS termination через ваш reverse proxy, ingress или tunnel.
