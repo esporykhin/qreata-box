@@ -1,15 +1,15 @@
 # Commercial License
 
-## Dual-license model
+## Dual-license модель
 
-This repository is provided under a dual-license model:
+Этот репозиторий распространяется по dual-license модели:
 
-1. `PolyForm Noncommercial 1.0.0` (see `LICENSE`) for noncommercial and personal uses.
-2. A separate commercial license for any commercial use.
+1. `PolyForm Noncommercial 1.0.0` для noncommercial и personal use.
+2. Отдельная commercial license для любого коммерческого использования.
 
-## When you need a commercial license
+## Когда нужна коммерческая лицензия
 
-You must obtain a commercial license if you are:
+Коммерческая лицензия обязательна, если вы:
 
 - a company or other legal entity using this software for internal business operations;
 - an individual using this software to provide paid services;
@@ -17,15 +17,15 @@ You must obtain a commercial license if you are:
 - distributing this software (or a modified version) as part of a commercial offering;
 - offering a hosted, managed, OEM, embedded, or white-label version.
 
-## Grant of commercial rights
+## Предоставление коммерческих прав
 
-Commercial rights are granted only under a separate written commercial agreement with the Licensor.
-Until such agreement is signed, your rights are limited to those in `LICENSE`.
+Коммерческие права предоставляются только по отдельному письменному соглашению с правообладателем.
+Пока такое соглашение не подписано, ваши права ограничены тем, что указано в `LICENSE`.
 
-## How to obtain
+## Как получить
 
-To request commercial terms (pricing, support, and deployment scope), contact the repository owner.
+Чтобы запросить коммерческие условия, цену, поддержку и scope deployment, свяжитесь с владельцем репозитория.
 
-## Note
+## Примечание
 
-This file is a plain-language summary of the commercial model. Binding commercial terms should be agreed in a separate contract, order form, or enterprise agreement.
+Этот файл - краткое описание коммерческой модели простым языком. Юридически обязательные коммерческие условия должны быть согласованы отдельно: в договоре, order form или enterprise agreement.

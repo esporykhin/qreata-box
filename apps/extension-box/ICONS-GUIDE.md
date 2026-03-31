@@ -2,7 +2,7 @@
 
 ## Где разместить иконки
 
-Все иконки должны быть размещены в папке: `screen-recorder-extension/assets/`
+Все иконки должны лежать в папке: `apps/extension-box/assets/`
 
 ## Необходимые иконки
 
@@ -23,15 +23,15 @@
 - **128px** — при установке расширения и в Chrome Web Store
 
 #### Путь:
-```
-screen-recorder-extension/assets/icon-16.png
-screen-recorder-extension/assets/icon-16.svg
-screen-recorder-extension/assets/icon-32.png
-screen-recorder-extension/assets/icon-32.svg
-screen-recorder-extension/assets/icon-48.png
-screen-recorder-extension/assets/icon-48.svg
-screen-recorder-extension/assets/icon-128.png
-screen-recorder-extension/assets/icon-128.svg
+```text
+apps/extension-box/assets/icon-16.png
+apps/extension-box/assets/icon-16.svg
+apps/extension-box/assets/icon-32.png
+apps/extension-box/assets/icon-32.svg
+apps/extension-box/assets/icon-48.png
+apps/extension-box/assets/icon-48.svg
+apps/extension-box/assets/icon-128.png
+apps/extension-box/assets/icon-128.svg
 ```
 
 ---
@@ -47,11 +47,11 @@ screen-recorder-extension/assets/icon-128.svg
 - `icon-recording-128.svg` — 128×128 пикселей
 
 #### Путь:
-```
-screen-recorder-extension/assets/icon-recording-16.svg
-screen-recorder-extension/assets/icon-recording-32.svg
-screen-recorder-extension/assets/icon-recording-48.svg
-screen-recorder-extension/assets/icon-recording-128.svg
+```text
+apps/extension-box/assets/icon-recording-16.svg
+apps/extension-box/assets/icon-recording-32.svg
+apps/extension-box/assets/icon-recording-48.svg
+apps/extension-box/assets/icon-recording-128.svg
 ```
 
 ---
@@ -115,7 +115,7 @@ screen-recorder-extension/assets/icon-recording-128.svg
 ## Как заменить иконки
 
 1. Подготовьте иконки Qreata в нужных размерах
-2. Сохраните их в папку `screen-recorder-extension/assets/`
+2. Сохраните их в папку `apps/extension-box/assets/`
 3. Используйте точные названия файлов, указанные выше
 4. Пересоберите расширение: `npm run build`
 5. Перезагрузите расширение в Chrome
@@ -143,7 +143,7 @@ screen-recorder-extension/assets/icon-recording-128.svg
 
 ## Примечания
 
-- Сейчас в проекте уже есть SVG иконки, но они, вероятно, содержат placeholder-дизайн
+- Сейчас в проекте уже есть SVG-иконки, но они могут содержать placeholder-дизайн
 - Замените их на фирменные иконки Qreata
 - Убедитесь, что иконки хорошо видны на светлом и темном фоне
 - Для Chrome Web Store потребуется дополнительно:

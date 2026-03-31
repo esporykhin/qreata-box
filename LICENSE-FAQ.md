@@ -1,34 +1,34 @@
 # License FAQ
 
-This project uses a source-available dual-license model:
+Проект использует source-available dual-license модель:
 
-- noncommercial use is allowed under `PolyForm Noncommercial 1.0.0`
-- commercial use requires a separate commercial license
+- noncommercial use разрешен по `PolyForm Noncommercial 1.0.0`
+- коммерческое использование требует отдельной коммерческой лицензии
 
-## Can I use it for myself?
+## Можно использовать для себя?
 
-Yes, if your use is personal, hobby, research, testing, or otherwise noncommercial.
+Да, если это личное использование, хобби, исследование, тестирование или другой noncommercial сценарий.
 
-## Can I install it inside my company?
+## Можно установить внутри компании?
 
-Not under the noncommercial license. Company use for internal operations requires a commercial license.
+Не по noncommercial license. Использование внутри компании для рабочих задач требует коммерческой лицензии.
 
-## Can I evaluate it before buying?
+## Можно ли сначала оценить продукт перед покупкой?
 
-Yes, reasonable personal evaluation, research, and testing are allowed under the noncommercial license.
+Да, разумная личная оценка, исследование и тестирование разрешены по noncommercial license.
 
-## Can an agency or freelancer use it for a client?
+## Может ли агентство или фрилансер использовать это для клиента?
 
-Not for paid client work without a commercial license.
+Не для оплачиваемой клиентской работы без коммерческой лицензии.
 
-## Can I modify the code?
+## Можно ли менять код?
 
-Yes, for permitted noncommercial purposes under `LICENSE`.
+Да, для разрешенных noncommercial целей по `LICENSE`.
 
-## Can I run it as a hosted service?
+## Можно ли запускать это как hosted service?
 
-Not commercially without a commercial license.
+Не в коммерческом режиме без коммерческой лицензии.
 
-## Is this OSI open source?
+## Это OSI open source?
 
-No. The source code is public, but commercial use is restricted unless separately licensed.
+Нет. Исходный код публичный, но коммерческое использование ограничено, если на него не выдана отдельная лицензия.

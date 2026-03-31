@@ -1,45 +1,45 @@
 # Qreata Box Extension
 
-Private Chrome extension for recording, uploading, and opening videos inside `qreata-box`.
+Приватное Chrome-расширение для записи, загрузки и открытия видео внутри `qreata-box`.
 
-## What it does
+## Что делает
 
-- records screen, tab, or window
-- supports camera and microphone capture
-- uploads recordings into the box backend
-- opens the web product with automatic session handoff
+- записывает экран, вкладку или окно
+- поддерживает камеру и микрофон
+- загружает записи в box backend
+- открывает веб-продукт с автоматическим session handoff
 
-## Main commands
+## Основные команды
 
-Build:
+Сборка:
 
 ```bash
 npm run build
 ```
 
-Watch:
+Режим наблюдения:
 
 ```bash
 npm run watch
 ```
 
-Package ZIP:
+Упаковать ZIP:
 
 ```bash
 npm run package
 ```
 
-## Build configuration
+## Конфигурация сборки
 
-The extension build uses:
+Сборка использует:
 
 - `QREATA_BOX_EXTENSION_PRODUCT_NAME`
 - `QREATA_BOX_EXTENSION_APP_URL`
 - `QREATA_BOX_EXTENSION_API_URL`
 
-Use origin values only.
+Используйте только origin-значения.
 
-Single-domain example:
+Пример для single-domain deployment:
 
 ```bash
 QREATA_BOX_EXTENSION_PRODUCT_NAME="Qreata Company" \
@@ -48,9 +48,9 @@ QREATA_BOX_EXTENSION_API_URL="https://box.company.com" \
 npm run package
 ```
 
-## Documentation
+## Документация
 
-- web product setup: [WEB_APP_SETUP.md](../../docs/WEB_APP_SETUP.md)
-- extension setup: [EXTENSION_SETUP.md](../../docs/EXTENSION_SETUP.md)
-- employee rollout: [EMPLOYEE_ACCESS.md](../../docs/EMPLOYEE_ACCESS.md)
-- icons: [ICONS-GUIDE.md](ICONS-GUIDE.md)
+- запуск веб-продукта: [WEB_APP_SETUP.md](../../docs/WEB_APP_SETUP.md)
+- настройка расширения: [EXTENSION_SETUP.md](../../docs/EXTENSION_SETUP.md)
+- доступ для сотрудников: [EMPLOYEE_ACCESS.md](../../docs/EMPLOYEE_ACCESS.md)
+- иконки: [ICONS-GUIDE.md](ICONS-GUIDE.md)

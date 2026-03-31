@@ -1,41 +1,41 @@
 # VPS Docker Deployment
 
-This deployment path is the default Linux VPS setup for `qreata-box`.
+Это стандартный вариант запуска `qreata-box` на Linux VPS.
 
-## What runs
+## Что запускается
 
-- `proxy` — single public reverse proxy for the app and `/api`
+- `proxy` — единый публичный reverse proxy для приложения и `/api`
 - `web` — Next.js product UI
 - `api` — box backend, auth, uploads, video library, AI, transcript/chapter orchestration
-- `stt` — bundled local CPU-friendly `faster-whisper` service
+- `stt` — встроенный локальный CPU-friendly `faster-whisper` сервис
 
-Persistent data is stored in Docker volumes:
+Постоянные данные хранятся в Docker volumes:
 
-- `qreata_box_api_data` — uploaded videos, runtime state, rendered outputs
-- `qreata_box_stt_models` — downloaded STT models
+- `qreata_box_api_data` — загруженные видео, runtime state и rendered outputs
+- `qreata_box_stt_models` — скачанные STT models
 
-## Requirements
+## Требования
 
 - Docker
 - Docker Compose v2
-- enough disk for uploaded videos and STT model cache
-- an OpenAI-compatible LLM provider key if AI document/scenario generation is needed
+- достаточно места на диске для видео и STT model cache
+- ключ от OpenAI-compatible LLM provider, если нужны AI document/scenario generation
 
-## Setup
+## Настройка
 
-1. Initialize the env file:
+1. Создайте env-файл:
 
 ```bash
 npm run box:env:init
 ```
 
-2. Edit `deploy/docker/.env`.
+2. Откройте `deploy/docker/.env`.
 
-Minimum useful change:
+Минимально полезное изменение:
 
-- set `QREATA_BOX_LLM_API_KEY` if you want AI generation
+- задайте `QREATA_BOX_LLM_API_KEY`, если нужны AI-функции
 
-Optional production changes:
+Опциональные production-настройки:
 
 - `QREATA_BOX_APP_URL`
 - `QREATA_BOX_API_URL`
@@ -43,11 +43,11 @@ Optional production changes:
 - `QREATA_BOX_PROXY_SERVER_NAME`
 - `QREATA_BOX_LLM_BASE_URL`
 
-For OpenRouter, use:
+Для OpenRouter:
 
 - `QREATA_BOX_LLM_BASE_URL=https://openrouter.ai/api/v1`
 
-For a single-domain VPS setup, use:
+Для single-domain VPS setup:
 
 - `QREATA_BOX_APP_URL=https://your-domain.com`
 - `QREATA_BOX_API_URL=https://your-domain.com/api`
@@ -55,18 +55,18 @@ For a single-domain VPS setup, use:
 - `QREATA_BOX_CORS_ALLOWED_ORIGINS=https://your-domain.com`
 - `QREATA_BOX_PROXY_SERVER_NAME=your-domain.com`
 
-For HTTPS, terminate TLS either:
+Для HTTPS завершайте TLS:
 
-- in an external load balancer / Cloudflare tunnel / managed ingress
-- or by extending the `proxy` service with mounted certificates and an HTTPS server block
+- во внешнем load balancer / Cloudflare tunnel / managed ingress
+- или расширьте `proxy` service, примонтировав сертификаты и добавив HTTPS server block
 
-3. Build and start the stack:
+3. Соберите и запустите стек:
 
 ```bash
 npm run box:up
 ```
 
-4. Check service health:
+4. Проверьте health сервисов:
 
 ```bash
 docker compose --env-file deploy/docker/.env -f deploy/docker/docker-compose.yml ps
@@ -75,24 +75,24 @@ curl http://127.0.0.1:4000/healthz
 curl http://127.0.0.1:8080/healthz
 ```
 
-5. Open the product:
+5. Откройте продукт:
 
 - `http://<your-host>/auth`
 
-6. Run the product smoke check:
+6. Прогоните smoke-check:
 
 ```bash
 ./deploy/docker/run-smoke.sh
 ```
 
-## Notes
+## Примечания
 
-- The `proxy` service exposes the product on a single public port and routes `/api` to the backend.
-- The `api` image includes `ffmpeg`, so upload normalization to `mp4`, timeline save flows, and render foundation work inside the container.
-- The `stt` service runs locally inside the stack and does not require a third-party speech API.
-- The first STT start may take longer because the model is downloaded into `qreata_box_stt_models`.
-- The bundled proxy setup is HTTP-first; for production internet exposure, add TLS termination.
-- To stop the stack:
+- `proxy` service публикует продукт на одном публичном порту и маршрутизирует `/api` в backend.
+- `api` image уже включает `ffmpeg`, поэтому upload normalization в `mp4`, timeline save flows и базовый render работают внутри контейнера.
+- `stt` service работает локально внутри стека и не требует стороннего speech API.
+- первый запуск STT может быть дольше, потому что модель скачивается в `qreata_box_stt_models`.
+- встроенный proxy setup работает в HTTP-first режиме, поэтому для публичного интернета добавьте TLS termination.
+- чтобы остановить стек:
 
 ```bash
 npm run box:down
