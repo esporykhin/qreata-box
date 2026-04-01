@@ -1,28 +1,31 @@
-# Руководство по иконкам для Qreata
+# Qreata Extension Icons Guide
 
-## Где разместить иконки
+## Where To Place Icons
 
-Все иконки должны лежать в папке: `apps/extension-box/assets/`
+All icons should be stored in: `apps/extension-box/assets/`
 
-## Необходимые иконки
+## Required Icons
 
-### 1. Основные иконки расширения (обязательные)
+### 1. Main Extension Icons
 
-Эти иконки отображаются в Chrome и должны быть в формате **PNG** или **SVG**:
+These icons are shown by Chrome and should be provided in **PNG** or **SVG** format:
 
-#### Файлы:
-- `icon-16.png` или `icon-16.svg` — 16×16 пикселей
-- `icon-32.png` или `icon-32.svg` — 32×32 пикселя
-- `icon-48.png` или `icon-48.svg` — 48×48 пикселей
-- `icon-128.png` или `icon-128.svg` — 128×128 пикселей
+Files:
 
-#### Где используются:
-- **16px** — в панели инструментов браузера (toolbar)
-- **32px** — в панели инструментов на Retina-дисплеях
-- **48px** — на странице управления расширениями (chrome://extensions/)
-- **128px** — при установке расширения и в Chrome Web Store
+- `icon-16.png` or `icon-16.svg` - 16x16 pixels
+- `icon-32.png` or `icon-32.svg` - 32x32 pixels
+- `icon-48.png` or `icon-48.svg` - 48x48 pixels
+- `icon-128.png` or `icon-128.svg` - 128x128 pixels
 
-#### Путь:
+Where they are used:
+
+- **16px** - browser toolbar
+- **32px** - toolbar on Retina displays
+- **48px** - extensions management page (`chrome://extensions/`)
+- **128px** - installation flow and Chrome Web Store
+
+Paths:
+
 ```text
 apps/extension-box/assets/icon-16.png
 apps/extension-box/assets/icon-16.svg
@@ -34,19 +37,19 @@ apps/extension-box/assets/icon-128.png
 apps/extension-box/assets/icon-128.svg
 ```
 
----
+### 2. Recording State Icons
 
-### 2. Иконки для состояния "Идет запись" (опционально)
+These icons are shown while screen recording is active:
 
-Эти иконки показываются, когда идет запись экрана:
+Files:
 
-#### Файлы:
-- `icon-recording-16.svg` — 16×16 пикселей
-- `icon-recording-32.svg` — 32×32 пикселя
-- `icon-recording-48.svg` — 48×48 пикселей
-- `icon-recording-128.svg` — 128×128 пикселей
+- `icon-recording-16.svg` - 16x16 pixels
+- `icon-recording-32.svg` - 32x32 pixels
+- `icon-recording-48.svg` - 48x48 pixels
+- `icon-recording-128.svg` - 128x128 pixels
 
-#### Путь:
+Paths:
+
 ```text
 apps/extension-box/assets/icon-recording-16.svg
 apps/extension-box/assets/icon-recording-32.svg
@@ -54,42 +57,40 @@ apps/extension-box/assets/icon-recording-48.svg
 apps/extension-box/assets/icon-recording-128.svg
 ```
 
----
+## Icon Design Recommendations
 
-## Рекомендации по дизайну иконок
+### Main Icon
 
-### Основная иконка (icon-*.png/svg):
-- Должна отражать бренд Qreata
-- Простой, узнаваемый дизайн
-- Хорошо читается в маленьком размере (16px)
-- Рекомендуется использовать фирменные цвета Qreata
+- should reflect the Qreata brand
+- should stay simple and recognizable
+- should remain readable at 16px
+- should use Qreata brand colors when possible
 
-### Иконка записи (icon-recording-*.svg):
-- Визуально отличается от основной иконки
-- Обычно добавляют красную точку или красный акцент
-- Показывает, что идет активная запись
-- Пример: основная иконка + красный круг в углу
+### Recording Icon
 
----
+- should look visually different from the main icon
+- usually includes a red dot or red accent
+- should clearly signal active recording
+- a common pattern is the main icon with a red circle in one corner
 
-## Форматы файлов
+## File Formats
 
-### PNG (растровый формат):
-- ✅ Поддерживается везде
-- ✅ Хорошо для фотореалистичных иконок
-- ❌ Может выглядеть размыто на Retina-дисплеях
-- **Рекомендация**: используйте PNG с удвоенным разрешением (например, 32px физически для 16px логически)
+### PNG
 
-### SVG (векторный формат):
-- ✅ Масштабируется без потери качества
-- ✅ Идеально для Retina-дисплеев
-- ✅ Меньший размер файла
-- ❌ Не поддерживает сложные эффекты
-- **Рекомендация**: предпочтительный формат для иконок расширений
+- supported everywhere
+- useful for photo-realistic artwork
+- may look less crisp on Retina displays
+- recommendation: export at higher physical resolution if needed
 
----
+### SVG
 
-## Текущая конфигурация в manifest.json
+- scales without quality loss
+- ideal for Retina displays
+- usually smaller in file size
+- does not fit every advanced effect
+- recommendation: preferred format for extension icons
+
+## Current Manifest Configuration
 
 ```json
 {
@@ -110,42 +111,35 @@ apps/extension-box/assets/icon-recording-128.svg
 }
 ```
 
----
+## How To Replace Icons
 
-## Как заменить иконки
+1. Prepare the Qreata icons in the required sizes.
+2. Save them into `apps/extension-box/assets/`.
+3. Use the exact file names listed above.
+4. Rebuild the extension with `npm run build`.
+5. Reload the extension in Chrome.
 
-1. Подготовьте иконки Qreata в нужных размерах
-2. Сохраните их в папку `apps/extension-box/assets/`
-3. Используйте точные названия файлов, указанные выше
-4. Пересоберите расширение: `npm run build`
-5. Перезагрузите расширение в Chrome
+## Helpful Tools
 
----
+- **Figma** for design
+- **SVGOMG** ([jakearchibald.github.io/svgomg](https://jakearchibald.github.io/svgomg/)) for SVG optimization
+- **ImageOptim** for PNG compression on macOS
+- **TinyPNG** ([tinypng.com](https://tinypng.com/)) for online PNG compression
 
-## Инструменты для создания иконок
+## Icon Checklist
 
-- **Figma** — для дизайна
-- **SVGOMG** (https://jakearchibald.github.io/svgomg/) — для оптимизации SVG
-- **ImageOptim** — для сжатия PNG (macOS)
-- **TinyPNG** (https://tinypng.com/) — для сжатия PNG онлайн
+After replacing the icons, verify:
 
----
+1. the toolbar icon in the browser at 16px and 32px
+2. the icon on `chrome://extensions/` at 48px
+3. the extension popup
+4. the recording-state icon, if you use `icon-recording-*`
 
-## Проверка иконок
+## Notes
 
-После замены иконок проверьте:
-1. Иконка в toolbar браузера (16px/32px)
-2. Страница chrome://extensions/ (48px)
-3. Popup расширения
-4. Иконка при записи (если используете icon-recording-*)
-
----
-
-## Примечания
-
-- Сейчас в проекте уже есть SVG-иконки, но они могут содержать placeholder-дизайн
-- Замените их на фирменные иконки Qreata
-- Убедитесь, что иконки хорошо видны на светлом и темном фоне
-- Для Chrome Web Store потребуется дополнительно:
-  - Промо-изображение 440×280 px
-  - Скриншоты 1280×800 px или 640×400 px
+- the repository already includes SVG icons, but they may still be placeholders
+- replace them with final Qreata brand assets
+- make sure the icons are readable on both light and dark backgrounds
+- for Chrome Web Store distribution you will also need:
+  - a 440x280 promotional image
+  - screenshots at 1280x800 or 640x400

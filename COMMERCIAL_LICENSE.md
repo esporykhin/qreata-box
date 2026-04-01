@@ -1,31 +1,31 @@
 # Commercial License
 
-## Dual-license модель
+## Dual-License Model
 
-Этот репозиторий распространяется по dual-license модели:
+This repository is distributed under a dual-license model:
 
-1. `PolyForm Noncommercial 1.0.0` для noncommercial и personal use.
-2. Отдельная commercial license для любого коммерческого использования.
+1. `PolyForm Noncommercial 1.0.0` for noncommercial and personal use.
+2. A separate commercial license for any commercial use.
 
-## Когда нужна коммерческая лицензия
+## When a Commercial License Is Required
 
-Коммерческая лицензия обязательна, если вы:
+A commercial license is required if you are:
 
 - a company or other legal entity using this software for internal business operations;
 - an individual using this software to provide paid services;
 - using this software in connection with a paid product, paid service, or revenue-generating activity;
-- distributing this software (or a modified version) as part of a commercial offering;
+- distributing this software, or a modified version of it, as part of a commercial offering;
 - offering a hosted, managed, OEM, embedded, or white-label version.
 
-## Предоставление коммерческих прав
+## Grant of Commercial Rights
 
-Коммерческие права предоставляются только по отдельному письменному соглашению с правообладателем.
-Пока такое соглашение не подписано, ваши права ограничены тем, что указано в `LICENSE`.
+Commercial rights are granted only through a separate written agreement with the copyright holder.
+Until such an agreement is signed, your rights are limited to what is described in `LICENSE`.
 
-## Как получить
+## How To Get Commercial Terms
 
-Чтобы запросить коммерческие условия, цену, поддержку и scope deployment, свяжитесь с владельцем репозитория.
+To request commercial terms, pricing, support, or deployment scope, contact the repository owner.
 
-## Примечание
+## Note
 
-Этот файл - краткое описание коммерческой модели простым языком. Юридически обязательные коммерческие условия должны быть согласованы отдельно: в договоре, order form или enterprise agreement.
+This file is a plain-language summary of the commercial model. Legally binding commercial terms must be agreed separately in a contract, order form, or enterprise agreement.

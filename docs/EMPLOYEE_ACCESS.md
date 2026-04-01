@@ -1,61 +1,61 @@
 # Employee Access
 
-Этот гайд объясняет, как сотрудники получают доступ к веб-продукту и приватному Chrome-расширению.
+This guide explains how employees get access to the web product and the private Chrome extension.
 
-## Доступ к веб-версии
+## Web Access
 
-Сотрудники открывают продукт по адресу:
+Employees open the product at:
 
 ```text
 https://box.company.com/auth
 ```
 
-Для локального теста:
+For local testing:
 
 ```text
 http://localhost/auth
 ```
 
-## Создание аккаунтов
+## Account Creation
 
-Сейчас в продукте есть и вход, и самостоятельная регистрация на странице `/auth`.
+Right now the product includes both sign-in and self-service registration on `/auth`.
 
-Это значит:
+That means:
 
-- сотрудники могут сами создавать аккаунты прямо на странице входа
-- отдельный invite flow пока не нужен
-- одни и те же учетные данные используются и в вебе, и в расширении
+- employees can create accounts directly on the sign-in page
+- a separate invite flow is not required yet
+- the same credentials work in both the web app and the extension
 
-## Как выдавать расширение сотрудникам
+## How To Distribute the Extension
 
-Рекомендуемые варианты:
+Recommended options:
 
-1. Chrome Enterprise или Google Admin deployment внутри компании
-2. Private или unlisted публикация в Chrome Web Store
-3. Внутренняя раздача ZIP-файла для пилотов
-4. `Load unpacked` только для разработчиков и внутреннего тестирования
+1. Chrome Enterprise or Google Admin deployment inside the company
+2. Private or unlisted publishing in the Chrome Web Store
+3. Internal ZIP distribution for pilot users
+4. `Load unpacked` only for developers and internal testing
 
-## Рекомендуемый сценарий rollout
+## Recommended Rollout
 
-Для небольшой внутренней команды:
+For a small internal team:
 
-1. Поднимите веб-продукт и убедитесь, что логин работает
-2. Соберите extension package под свою компанию
-3. Дайте сотрудникам URL веб-продукта
-4. Распространите расширение через выбранный внутренний канал
-5. Попросите сотрудников войти в расширение с тем же email и паролем, что и в вебе
+1. Bring up the web product and make sure sign-in works
+2. Build the extension package for your company
+3. Share the web product URL with employees
+4. Distribute the extension through your internal channel
+5. Ask employees to sign in to the extension with the same email and password they use in the web app
 
-## Что делает сотрудник
+## Employee Flow
 
-1. Открывает веб-продукт и создает аккаунт на `/auth`
-2. Устанавливает расширение
-3. Входит в расширение
-4. Записывает и загружает видео
-5. Открывает видео, транскрипты и AI-документы в веб-приложении
+1. Open the web product and create an account on `/auth`
+2. Install the extension
+3. Sign in to the extension
+4. Record and upload videos
+5. Open videos, transcripts, and AI documents in the web app
 
-## Чеклист для администратора
+## Admin Checklist
 
-- веб-продукт доступен с компьютеров сотрудников
-- расширение собрано с правильными `app` и `api` origin
-- health-check API и STT зеленые
-- AI key настроен, если AI-функции должны быть включены
+- the web product is reachable from employee devices
+- the extension is built with the correct `app` and `api` origins
+- API and STT health checks are green
+- the AI key is configured if AI features should be enabled

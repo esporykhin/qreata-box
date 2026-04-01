@@ -1,34 +1,34 @@
 # License FAQ
 
-Проект использует source-available dual-license модель:
+This project uses a source-available dual-license model:
 
-- noncommercial use разрешен по `PolyForm Noncommercial 1.0.0`
-- коммерческое использование требует отдельной коммерческой лицензии
+- noncommercial use is allowed under `PolyForm Noncommercial 1.0.0`
+- commercial use requires a separate commercial license
 
-## Можно использовать для себя?
+## Can I use it personally?
 
-Да, если это личное использование, хобби, исследование, тестирование или другой noncommercial сценарий.
+Yes, if it is personal use, a hobby project, research, testing, or another noncommercial scenario.
 
-## Можно установить внутри компании?
+## Can I install it inside a company?
 
-Не по noncommercial license. Использование внутри компании для рабочих задач требует коммерческой лицензии.
+Not under the noncommercial license. Company use for business operations requires a commercial license.
 
-## Можно ли сначала оценить продукт перед покупкой?
+## Can I evaluate the product before buying?
 
-Да, разумная личная оценка, исследование и тестирование разрешены по noncommercial license.
+Yes. Reasonable personal evaluation, research, and testing are allowed under the noncommercial license.
 
-## Может ли агентство или фрилансер использовать это для клиента?
+## Can an agency or freelancer use it for a client?
 
-Не для оплачиваемой клиентской работы без коммерческой лицензии.
+Not for paid client work without a commercial license.
 
-## Можно ли менять код?
+## Can I modify the code?
 
-Да, для разрешенных noncommercial целей по `LICENSE`.
+Yes, for permitted noncommercial purposes under `LICENSE`.
 
-## Можно ли запускать это как hosted service?
+## Can I run it as a hosted service?
 
-Не в коммерческом режиме без коммерческой лицензии.
+Not for commercial operation without a commercial license.
 
-## Это OSI open source?
+## Is it OSI open source?
 
-Нет. Исходный код публичный, но коммерческое использование ограничено, если на него не выдана отдельная лицензия.
+No. The source code is public, but commercial use is restricted unless a separate license is granted.

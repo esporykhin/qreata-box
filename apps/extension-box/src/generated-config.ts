@@ -2,5 +2,5 @@
 export const GENERATED_CONFIG = {
   PRODUCT_NAME: "Qreata Box",
   BOX_APP_URL: "http://localhost:3010",
-  BOX_API_URL: "http://localhost:4010"
+  BOX_API_URL: "http://localhost:4000"
 } as const;

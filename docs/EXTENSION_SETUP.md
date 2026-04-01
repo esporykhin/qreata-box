@@ -1,25 +1,25 @@
 # Extension Setup
 
-Этот гайд объясняет, как собрать, настроить, протестировать и упаковать приватное Chrome-расширение для `qreata-box`.
+This guide explains how to build, configure, test, and package the private Chrome extension for `qreata-box`.
 
-## Что нужно для сборки
+## Build Requirements
 
-Сборка использует три переменные окружения:
+The build uses three environment variables:
 
 - `QREATA_BOX_EXTENSION_PRODUCT_NAME`
 - `QREATA_BOX_EXTENSION_APP_URL`
 - `QREATA_BOX_EXTENSION_API_URL`
 
-Важно:
+Important:
 
-- `QREATA_BOX_EXTENSION_APP_URL` должен быть origin веб-приложения
-- `QREATA_BOX_EXTENSION_API_URL` должен быть origin API
-- используйте только origin, без путей
-- если у вас single-domain deployment через встроенный proxy, оба значения должны быть одинаковыми
+- `QREATA_BOX_EXTENSION_APP_URL` must be the origin of the web app
+- `QREATA_BOX_EXTENSION_API_URL` must be the origin of the API
+- use origins only, without paths
+- if you use the built-in proxy in a single-domain deployment, both values should be the same
 
-## Локальная сборка
+## Local Build
 
-Если веб-продукт доступен на `http://localhost` через встроенный proxy:
+If the web product is available at `http://localhost` through the built-in proxy:
 
 ```bash
 cd apps/extension-box
@@ -29,22 +29,22 @@ QREATA_BOX_EXTENSION_API_URL="http://localhost" \
 npm run build
 ```
 
-После этого загружайте unpacked extension из:
+Then load the unpacked extension from:
 
 ```text
 apps/extension-box/dist
 ```
 
-В Chrome:
+In Chrome:
 
-1. Откройте `chrome://extensions`
-2. Включите `Developer mode`
-3. Нажмите `Load unpacked`
-4. Выберите `apps/extension-box/dist`
+1. Open `chrome://extensions`
+2. Enable `Developer mode`
+3. Click `Load unpacked`
+4. Select `apps/extension-box/dist`
 
-## Локальная сборка без встроенного proxy
+## Local Build Without the Built-In Proxy
 
-Если веб работает на `http://localhost:3010`, а API на `http://localhost:4000`:
+If the web app runs on `http://localhost:3010` and the API runs on `http://localhost:4000`:
 
 ```bash
 cd apps/extension-box
@@ -54,9 +54,9 @@ QREATA_BOX_EXTENSION_API_URL="http://localhost:4000" \
 npm run build
 ```
 
-## Production-пакет
+## Production Package
 
-Пример сборки под компанию:
+Example build for a company deployment:
 
 ```bash
 cd apps/extension-box
@@ -66,21 +66,21 @@ QREATA_BOX_EXTENSION_API_URL="https://box.company.com" \
 npm run package
 ```
 
-Результат:
+Output:
 
 ```text
 apps/extension-box/qreata-box-extension.zip
 ```
 
-## Как это работает во время использования
+## Runtime Behavior
 
-- сотрудники входят с обычными box-учетками
-- расширение хранит токены локально в браузере
-- когда оно открывает веб-приложение, оно обменивает сессию через `/api/extension/auth/session`
-- веб-приложение завершает вход на `/auth/extension-login`
+- employees sign in with their regular box accounts
+- the extension stores tokens locally in the browser
+- when it opens the web app, it exchanges the session through `/api/extension/auth/session`
+- the web app completes sign-in on `/auth/extension-login`
 
-## Полезные файлы
+## Useful Files
 
-- сгенерированный build config: [generated-config.ts](../apps/extension-box/src/generated-config.ts)
-- генератор build-time конфигурации: [prepare-build.mjs](../apps/extension-box/scripts/prepare-build.mjs)
+- generated build config: [generated-config.ts](../apps/extension-box/src/generated-config.ts)
+- build-time config generator: [prepare-build.mjs](../apps/extension-box/scripts/prepare-build.mjs)
 - runtime config: [config.ts](../apps/extension-box/src/config.ts)

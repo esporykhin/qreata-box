@@ -1,142 +1,142 @@
 # Qreata Box Product Specification
 
-## Обзор продукта
+## Product Overview
 
-`qreata-box` - self-hosted видеоплатформа для команд, которым нужны запись экрана, совместная работа с видео, транскрипция и AI-документы на собственной инфраструктуре.
+`qreata-box` is a self-hosted video platform for teams that need screen recording, video collaboration, transcription, and AI documents on their own infrastructure.
 
-Продукт рассчитан на корпоративное развертывание с простой операционной моделью:
+The product is designed for company deployments with a simple operating model:
 
-- браузерное веб-приложение;
-- приватное Chrome-расширение для записи и загрузки;
-- локальный speech-to-text runtime;
-- интеграция с OpenAI-compatible AI-провайдером;
-- хранение данных и runtime в инфраструктуре клиента.
+- browser-based web application;
+- private Chrome extension for recording and uploads;
+- local speech-to-text runtime;
+- integration with an OpenAI-compatible AI provider;
+- customer-controlled data and runtime.
 
-## Цели продукта
+## Product Goals
 
-- дать командам внутренний инструмент для записи экрана и обмена видео;
-- обеспечить транскрипты, главы и AI-документы без зависимости от управляемого внешнего backend;
-- поддерживать on-prem, VPS и другие deployment-модели с полным контролем клиента;
-- сделать установку, обновление и эксплуатацию максимально простыми.
+- give teams an internal tool for screen recording and video sharing;
+- provide transcripts, chapters, and AI documents without relying on a managed external backend;
+- support on-prem, VPS, and similar deployment models with full customer control;
+- make installation, updates, and operations as simple as possible.
 
-## Ключевые возможности
+## Core Capabilities
 
-В состав продукта входят:
+The product includes:
 
-- аутентификация пользователей и сессии;
-- загрузка, хранение, стриминг и воспроизведение видео;
-- папки, теги и организация библиотеки;
-- публичные и встраиваемые share pages;
-- edit state и render pipeline;
-- генерация транскриптов и глав;
-- AI scenarios и generated documents;
-- запись и upload flows через extension;
-- административные и deployment-настройки;
-- licensing и edition controls.
+- user authentication and sessions;
+- video upload, storage, streaming, and playback;
+- folders, tags, and library organization;
+- public and embeddable share pages;
+- edit state and render pipeline;
+- transcript and chapter generation;
+- AI scenarios and generated documents;
+- recording and upload flows through the extension;
+- administrative and deployment settings;
+- licensing and edition controls.
 
-Вне scope:
+Out of scope:
 
-- платежи и billing;
-- маркетинговый сайт и public growth pages;
-- newsletter или blog platform features;
-- посторонние CMS и publishing-функции.
+- payments and billing;
+- marketing site and public growth pages;
+- newsletter or blog platform features;
+- unrelated CMS and publishing features.
 
-## Архитектура продукта
+## Product Architecture
 
 ### `apps/web`
 
-Ответственность:
+Responsibilities:
 
 - product UI;
 - authenticated workspace flows;
-- share и embed surfaces;
-- editor и document interfaces;
-- admin и setup surfaces.
+- share and embed surfaces;
+- editor and document interfaces;
+- admin and setup surfaces.
 
-Правила:
+Rules:
 
-- браузерные клиенты не должны ходить напрямую в базу данных;
-- браузерные клиенты не должны ходить напрямую в object storage;
-- все бизнес-операции проходят через `apps/api`.
+- browser clients must not talk directly to the database;
+- browser clients must not talk directly to object storage;
+- all business operations go through `apps/api`.
 
 ### `apps/api`
 
-Ответственность:
+Responsibilities:
 
-- auth и session API;
-- video library и share API;
+- auth and session API;
+- video library and share API;
 - extension-facing API;
-- orchestration для transcript, chapters и render;
+- orchestration for transcripts, chapters, and render;
 - AI generation API;
-- admin и system API.
+- admin and system API.
 
-Правила:
+Rules:
 
-- владеет публичным API-контрактом продукта;
-- принимает решения по authentication и authorization;
-- изолирует storage, provider и infrastructure details от клиентов.
+- owns the public API contract of the product;
+- makes authentication and authorization decisions;
+- isolates storage, provider, and infrastructure details from clients.
 
 ### `apps/worker`
 
-Ответственность:
+Responsibilities:
 
-- долгие media и AI jobs;
-- transcript и chapter jobs;
-- render и maintenance jobs.
+- long-running media and AI jobs;
+- transcript and chapter jobs;
+- render and maintenance jobs.
 
-Правила:
+Rules:
 
-- только durable background processing;
-- явная обработка retry и failure-состояний;
-- сохранение progress state.
+- durable background processing only;
+- explicit retry and failure-state handling;
+- persisted progress state.
 
-## Модель деплоя
+## Deployment Model
 
-Рекомендуемая схема развертывания:
+Recommended deployment shape:
 
 - reverse proxy;
 - web service;
 - API service;
 - STT service;
-- постоянный volume для runtime data;
-- постоянный volume для кэша STT-моделей.
+- persistent volume for runtime data;
+- persistent volume for STT model cache.
 
-Референсная инфраструктура:
+Reference infrastructure:
 
-- Docker Compose для single-node deployment;
-- VPS или on-prem Linux host под управлением клиента;
+- Docker Compose for single-node deployment;
+- VPS or on-prem Linux host operated by the customer;
 - OpenAI-compatible LLM endpoint;
 - self-hosted CPU-friendly STT runtime.
 
-## Правила интеграции
+## Integration Rules
 
-### AI provider
+### AI Provider
 
-На уровне продуктового контракта поддерживаются только OpenAI-compatible API.
+At the product contract level, only OpenAI-compatible APIs are supported.
 
-Типичные варианты:
+Typical options:
 
 - OpenAI;
 - OpenRouter;
 - vLLM-based gateways;
-- enterprise AI gateways с совместимым API;
-- локальные или private gateways с OpenAI-compatible интерфейсом.
+- enterprise AI gateways with a compatible API;
+- local or private gateways with an OpenAI-compatible interface.
 
-### Speech-to-text
+### Speech-to-Text
 
-STT должен поддерживать:
+STT must support:
 
 - self-hosted deployment;
-- open-source runtime path;
-- работу на CPU.
+- an open-source runtime path;
+- CPU execution.
 
-Встроенный дефолт - локальный `faster-whisper` runtime.
+The built-in default is a local `faster-whisper` runtime.
 
-### Browser extension
+### Browser Extension
 
-Расширение должно общаться только с `box-api`.
+The extension must talk only to `box-api`.
 
-Обязательные extension API:
+Required extension API endpoints:
 
 - `POST /api/extension/auth/session`
 - `POST /api/extension/auth/exchange`
@@ -148,42 +148,42 @@ STT должен поддерживать:
 - `GET /api/extension/videos`
 - `GET /api/extension/videos/{id}`
 
-## Данные продукта
+## Product Data
 
-Основные сущности:
+Primary entities:
 
 - users;
 - sessions;
-- organizations и memberships;
+- organizations and memberships;
 - videos;
-- views и comments;
-- folders и tags;
-- transcripts и transcript segments;
+- views and comments;
+- folders and tags;
+- transcripts and transcript segments;
 - chapters;
 - render jobs;
 - AI scenarios;
 - generated documents;
-- feature и license flags.
+- feature and license flags.
 
-Исключенные домены:
+Excluded domains:
 
-- billing и subscription objects;
-- публичный marketing content;
-- newsletter и campaign entities;
-- посторонние CMS structures.
+- billing and subscription objects;
+- public marketing content;
+- newsletter and campaign entities;
+- unrelated CMS structures.
 
-## Эксплуатационные требования
+## Operational Requirements
 
-- long-running jobs должны переживать рестарты;
-- загруженные файлы и generated outputs должны храниться в storage под контролем клиента;
-- AI-провайдер должен переключаться только через endpoint и key settings;
-- STT должен работать локально без зависимости от стороннего speech API;
-- deployment должен оставаться посильным для небольшой команды на одном Linux-хосте.
+- long-running jobs must survive restarts;
+- uploaded files and generated outputs must stay in customer-controlled storage;
+- the AI provider must be switchable through endpoint and key settings only;
+- STT must run locally without dependency on a third-party speech API;
+- deployment must remain manageable for a small team on a single Linux host.
 
-## Критерии успеха
+## Success Criteria
 
-- новый deployment можно запустить через минимальный setup flow;
-- web и extension flows работают поверх одного backend contract;
-- transcripts, chapters и AI generation работают без управляемого внешнего backend;
-- данные продукта остаются под контролем клиента;
-- систему может понять и поддерживать внутренняя engineering или IT-команда.
+- a new deployment can be launched through a minimal setup flow;
+- web and extension flows work on top of one backend contract;
+- transcripts, chapters, and AI generation work without a managed external backend;
+- product data stays under customer control;
+- the system can be understood and maintained by an internal engineering or IT team.
