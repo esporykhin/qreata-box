@@ -16,6 +16,7 @@ import {
   Settings,
   Sparkles,
   Trash2,
+  User2,
   Video,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -126,7 +127,10 @@ export function Sidebar() {
     { icon: Sparkles, label: "Промпты", path: "/scenarios" },
   ];
 
-  const bottomMenuItems = [{ icon: Settings, label: "Аккаунт", path: "/account" }];
+  const bottomMenuItems = [
+    { icon: Settings, label: "Настройки", path: "/settings" },
+    { icon: User2, label: "Аккаунт", path: "/account" },
+  ];
 
   const selectedFolderId = searchParams.get("folder");
   const isVideosPage = pathname.startsWith("/my-videos");

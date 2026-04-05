@@ -156,6 +156,16 @@ interface BoxState {
   scenarios: ScenarioRecord[];
   documents: DocumentRecord[];
   renderJobs: RenderJobRecord[];
+  llmSettings?: {
+    provider: "openrouter" | "openai" | "custom";
+    baseUrl: string;
+    apiKey: string;
+    chaptersModel: string;
+    documentsModel: string;
+  };
+  brandingSettings?: {
+    productName: string;
+  };
 }
 
 const STATE_VERSION = 1;
@@ -444,7 +454,9 @@ class JsonStateStore {
       chapters: [],
       scenarios: defaultSystemScenarios(),
       documents: [],
-      renderJobs: []
+      renderJobs: [],
+      llmSettings: undefined,
+      brandingSettings: undefined,
     };
   }
 
@@ -485,7 +497,9 @@ class JsonStateStore {
         chapters: parsed.chapters ?? [],
         scenarios: parsed.scenarios?.length ? parsed.scenarios : defaultSystemScenarios(),
         documents: parsed.documents ?? [],
-        renderJobs: parsed.renderJobs ?? []
+        renderJobs: parsed.renderJobs ?? [],
+        llmSettings: parsed.llmSettings ?? undefined,
+        brandingSettings: parsed.brandingSettings ?? undefined,
       };
       this.cache.scenarios = mergeSystemScenarios(this.cache.scenarios);
     } catch {
@@ -754,6 +768,12 @@ export interface ApiRuntime {
   requestPasswordReset(input: { email: string }): Promise<ForgotPasswordResponse>;
   resetPassword(input: ResetPasswordRequest): Promise<ResetPasswordResponse>;
   getDashboardStats(accessToken: string, period: number): Promise<DashboardStats>;
+  getLlmSettings(accessToken: string): Promise<{ provider: "openrouter" | "openai" | "custom"; baseUrl: string; apiKey: string; chaptersModel: string; documentsModel: string }>;
+  updateLlmSettings(accessToken: string, input: { provider: string; baseUrl: string; apiKey?: string; chaptersModel: string; documentsModel: string }): Promise<{ provider: string; baseUrl: string; apiKey: string; chaptersModel: string; documentsModel: string }>;
+  fetchLlmModels(accessToken: string): Promise<{ models: Array<{ id: string; name: string }>; error?: string }>;
+  getBrandingSettings(accessToken: string): Promise<{ productName: string; hasLogo: boolean }>;
+  updateBrandingSettings(accessToken: string, input: { productName?: string }): Promise<{ productName: string }>;
+  uploadBrandingLogo(accessToken: string, logoBuffer: Buffer): Promise<{ success: boolean }>;
 }
 
 function parseVideoTitle(input: ExtensionUploadInitRequest): string {
@@ -819,6 +839,34 @@ async function ensureDocumentBelongsToUser(store: JsonStateStore, documentId: st
 function formatDocumentTitle(scenario: GenerationScenario, video: VideoListItem): string {
   return `${scenario.name} · ${video.title}`.slice(0, 120);
 }
+
+async function existsFile(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function resolveLlmConfig(
+  stateSettings: BoxState["llmSettings"],
+  env: BoxEnvironmentShape
+): { baseUrl: string; apiKey: string; chaptersModel: string; documentsModel: string } {
+  return {
+    baseUrl: stateSettings?.baseUrl || env.llmBaseUrl,
+    apiKey: stateSettings?.apiKey || env.llmApiKey,
+    chaptersModel: stateSettings?.chaptersModel || "google/gemini-2.0-flash-001",
+    documentsModel: stateSettings?.documentsModel || "deepseek/deepseek-v3.2",
+  };
+}
+
+function maskApiKey(key: string): string {
+  if (!key || key.length <= 8) return key ? "****" : "";
+  return `${key.slice(0, 6)}...****${key.slice(-4)}`;
+}
+
+const VALID_LLM_PROVIDERS = new Set(["openrouter", "openai", "custom"]);
 
 export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEnvironment()): ApiRuntime {
   const passwords = new ScryptPasswordHasher();
@@ -1201,7 +1249,10 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
       return [];
     }
 
-    const drafts = await buildChaptersFromTranscript(transcript, environment);
+    const currentState = await store.read();
+    const llmConfig = resolveLlmConfig(currentState.llmSettings, environment);
+    const effectiveEnv = { ...environment, llmBaseUrl: llmConfig.baseUrl, llmApiKey: llmConfig.apiKey };
+    const drafts = await buildChaptersFromTranscript(transcript, effectiveEnv, llmConfig.chaptersModel);
     const now = context.clock.now().toISOString();
 
     return store.update((state) => {
@@ -1701,7 +1752,10 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
       const scenario = await findAccessibleScenario(accessToken, input.scenarioId);
       const transcript = await ensureCompletedTranscript(accessToken, input.videoId);
       const chapters = await this.listChapters(accessToken, input.videoId);
-      const generated = await resolveGeneratedDocument(environment, {
+      const docState = await store.read();
+      const docLlmConfig = resolveLlmConfig(docState.llmSettings, environment);
+      const docEffectiveEnv = { ...environment, llmBaseUrl: docLlmConfig.baseUrl, llmApiKey: docLlmConfig.apiKey };
+      const generated = await resolveGeneratedDocument(docEffectiveEnv, {
         request: input,
         video,
         transcript,
@@ -2303,7 +2357,113 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
         topVideos,
         period: periodDays
       };
-    }
+    },
+
+    async getLlmSettings(accessToken: string) {
+      await context.ensureUser(accessToken);
+      const state = await store.read();
+      const config = resolveLlmConfig(state.llmSettings, environment);
+      return {
+        provider: (state.llmSettings?.provider ?? "openrouter") as "openrouter" | "openai" | "custom",
+        baseUrl: config.baseUrl,
+        apiKey: maskApiKey(config.apiKey),
+        chaptersModel: config.chaptersModel,
+        documentsModel: config.documentsModel,
+      };
+    },
+
+    async updateLlmSettings(accessToken: string, input: { provider: string; baseUrl: string; apiKey?: string; chaptersModel: string; documentsModel: string }) {
+      await context.ensureUser(accessToken);
+      if (!VALID_LLM_PROVIDERS.has(input.provider)) {
+        throw new DomainError("Invalid LLM provider.", "INVALID_INPUT", 400);
+      }
+      if (!input.baseUrl?.trim()) {
+        throw new DomainError("Base URL is required.", "INVALID_INPUT", 400);
+      }
+      if (!input.chaptersModel?.trim()) {
+        throw new DomainError("Chapters model is required.", "INVALID_INPUT", 400);
+      }
+      if (!input.documentsModel?.trim()) {
+        throw new DomainError("Documents model is required.", "INVALID_INPUT", 400);
+      }
+
+      return store.update((state) => {
+        const existingKey = state.llmSettings?.apiKey || environment.llmApiKey;
+        state.llmSettings = {
+          provider: input.provider as "openrouter" | "openai" | "custom",
+          baseUrl: input.baseUrl.trim().replace(/\/$/, ""),
+          apiKey: input.apiKey?.trim() || existingKey,
+          chaptersModel: input.chaptersModel.trim(),
+          documentsModel: input.documentsModel.trim(),
+        };
+        return {
+          provider: state.llmSettings.provider,
+          baseUrl: state.llmSettings.baseUrl,
+          apiKey: maskApiKey(state.llmSettings.apiKey),
+          chaptersModel: state.llmSettings.chaptersModel,
+          documentsModel: state.llmSettings.documentsModel,
+        };
+      });
+    },
+
+    async fetchLlmModels(accessToken: string) {
+      await context.ensureUser(accessToken);
+      const state = await store.read();
+      const config = resolveLlmConfig(state.llmSettings, environment);
+      const baseUrl = config.baseUrl.trim().replace(/\/$/, "");
+      const apiKey = config.apiKey;
+
+      if (!baseUrl || !apiKey || apiKey === "dev-key") {
+        return { models: [] as Array<{id: string; name: string}>, error: "LLM not configured. Set API key first." };
+      }
+
+      try {
+        const response = await fetch(`${baseUrl}/models`, {
+          headers: { Authorization: `Bearer ${apiKey}` },
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (!response.ok) {
+          return { models: [] as Array<{id: string; name: string}>, error: `Provider returned ${response.status}` };
+        }
+        const payload = (await response.json()) as { data?: Array<{ id: string; name?: string }> };
+        const models = (payload.data ?? [])
+          .filter((m: { id: string; name?: string }) => m.id)
+          .map((m: { id: string; name?: string }) => ({ id: m.id, name: m.name || m.id }))
+          .sort((a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name));
+        return { models };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Unknown error";
+        return { models: [] as Array<{id: string; name: string}>, error: `Failed to fetch models: ${message}` };
+      }
+    },
+
+    async getBrandingSettings(accessToken: string) {
+      await context.ensureUser(accessToken);
+      const state = await store.read();
+      const hasLogo = await existsFile(join(environment.dataDir, "branding", "logo.png"));
+      return {
+        productName: state.brandingSettings?.productName || "Qreata Box",
+        hasLogo,
+      };
+    },
+
+    async updateBrandingSettings(accessToken: string, input: { productName?: string }) {
+      await context.ensureUser(accessToken);
+      return store.update((state) => {
+        state.brandingSettings = {
+          productName: (input.productName?.trim() || state.brandingSettings?.productName || "Qreata Box"),
+        };
+        return { productName: state.brandingSettings.productName };
+      });
+    },
+
+    async uploadBrandingLogo(accessToken: string, logoBuffer: Buffer) {
+      await context.ensureUser(accessToken);
+      const brandingDir = join(environment.dataDir, "branding");
+      await mkdir(brandingDir, { recursive: true });
+      await writeFile(join(brandingDir, "logo.png"), logoBuffer);
+      return { success: true };
+    },
   };
 }
 

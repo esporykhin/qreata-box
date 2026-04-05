@@ -99,3 +99,48 @@ export interface StreamErrorEvent {
 }
 
 export type StreamEvent = StreamStartEvent | StreamChunkEvent | StreamDoneEvent | StreamErrorEvent;
+
+export type LlmProvider = "openrouter" | "openai" | "custom";
+
+export interface LlmSettings {
+  provider: LlmProvider;
+  baseUrl: string;
+  apiKey: string;
+  chaptersModel: string;
+  documentsModel: string;
+}
+
+export interface LlmSettingsResponse {
+  settings: LlmSettings;
+}
+
+export interface UpdateLlmSettingsRequest {
+  provider: LlmProvider;
+  baseUrl: string;
+  apiKey?: string;
+  chaptersModel: string;
+  documentsModel: string;
+}
+
+export interface LlmModelItem {
+  id: string;
+  name: string;
+}
+
+export interface LlmModelsResponse {
+  models: LlmModelItem[];
+  error?: string;
+}
+
+export interface BrandingSettings {
+  productName: string;
+  hasLogo: boolean;
+}
+
+export interface BrandingSettingsResponse {
+  settings: BrandingSettings;
+}
+
+export interface UpdateBrandingRequest {
+  productName?: string;
+}

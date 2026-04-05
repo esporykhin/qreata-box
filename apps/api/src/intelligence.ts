@@ -139,7 +139,8 @@ function buildChaptersFallback(transcript: Transcript): Array<Omit<VideoChapter,
 
 export async function buildChaptersFromTranscript(
   transcript: Transcript,
-  environment?: BoxEnvironmentShape
+  environment?: BoxEnvironmentShape,
+  chaptersModel?: string
 ): Promise<Array<Omit<VideoChapter, "id" | "videoId" | "createdAt" | "updatedAt">>> {
   const segments = [...transcript.segments].sort((left, right) => left.index - right.index);
   if (!segments.length) {
@@ -186,7 +187,7 @@ Rules:
       method: "POST",
       headers,
       body: JSON.stringify({
-        model: "google/gemini-2.0-flash-001",
+        model: chaptersModel || "google/gemini-2.0-flash-001",
         stream: false,
         temperature: 0.3,
         max_tokens: 2000,

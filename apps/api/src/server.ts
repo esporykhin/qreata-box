@@ -1,5 +1,6 @@
 import { createReadStream, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { join } from "node:path";
 import { resolveBoxEnvironment } from "@qreata-box/config";
 import type {
   ChaptersResponse,
@@ -634,6 +635,52 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse)
     if (videoEditStateMatch && method === "DELETE") {
       await runtime.clearEditState(requireAccessToken(accessToken), decodeURIComponent(videoEditStateMatch[1]));
       writeJson(response, 200, { success: true });
+      return;
+    }
+
+    if (method === "GET" && path === "/api/settings/llm") {
+      writeJson(response, 200, { settings: await runtime.getLlmSettings(requireAccessToken(accessToken)) });
+      return;
+    }
+
+    if (method === "PUT" && path === "/api/settings/llm") {
+      writeJson(response, 200, { settings: await runtime.updateLlmSettings(requireAccessToken(accessToken), await readJson(request)) });
+      return;
+    }
+
+    if (method === "GET" && path === "/api/settings/llm/models") {
+      writeJson(response, 200, await runtime.fetchLlmModels(requireAccessToken(accessToken)));
+      return;
+    }
+
+    if (method === "GET" && path === "/api/settings/branding") {
+      writeJson(response, 200, { settings: await runtime.getBrandingSettings(requireAccessToken(accessToken)) });
+      return;
+    }
+
+    if (method === "PUT" && path === "/api/settings/branding") {
+      writeJson(response, 200, { settings: await runtime.updateBrandingSettings(requireAccessToken(accessToken), await readJson(request)) });
+      return;
+    }
+
+    if (method === "POST" && path === "/api/settings/branding/logo") {
+      const buffer = await readBuffer(request);
+      writeJson(response, 200, await runtime.uploadBrandingLogo(requireAccessToken(accessToken), buffer));
+      return;
+    }
+
+    if (method === "GET" && path === "/api/branding/logo") {
+      try {
+        const logoPath = join(environment.dataDir, "branding", "logo.png");
+        const logoStat = statSync(logoPath);
+        response.statusCode = 200;
+        response.setHeader("Content-Type", "image/png");
+        response.setHeader("Content-Length", logoStat.size);
+        response.setHeader("Cache-Control", "public, max-age=3600");
+        createReadStream(logoPath).pipe(response);
+      } catch {
+        writeJson(response, 404, { error: "Logo not found." });
+      }
       return;
     }
 
