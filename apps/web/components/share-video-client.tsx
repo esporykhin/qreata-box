@@ -1103,7 +1103,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
           <div className="container mx-auto px-4">
             <div className="flex h-14 items-center justify-between">
               <Link href={session ? "/my-videos" : "/auth"} className="flex items-center gap-2">
-                <Image src={branding.logoUrl} alt={branding.productName} width={32} height={32} className="rounded-lg" />
+                <img src={branding.logoUrl} alt={branding.productName} width={32} height={32} className="rounded-lg" />
                 <span className="text-lg font-semibold text-qreata-dark">{branding.productName}</span>
               </Link>
               <h1 className="max-w-md truncate text-sm font-medium text-qreata-dark">{video.title}</h1>
@@ -1164,7 +1164,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
         <div className="container mx-auto px-3 lg:px-4">
           <div className="flex h-12 items-center justify-between lg:h-14">
             <Link href={session ? "/my-videos" : "/auth"} className="flex items-center gap-2">
-              <Image src={branding.logoUrl} alt={branding.productName} width={28} height={28} className="rounded-lg lg:w-8 lg:h-8" />
+              <img src={branding.logoUrl} alt={branding.productName} width={28} height={28} className="rounded-lg lg:w-8 lg:h-8" />
               <span className="hidden text-base font-semibold text-qreata-dark sm:inline lg:text-lg">{branding.productName}</span>
             </Link>
 

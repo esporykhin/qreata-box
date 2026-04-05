@@ -28,7 +28,7 @@ function fetchBranding(): Promise<Branding> {
       const b: Branding = {
         productName: data.productName || DEFAULT_BRANDING.productName,
         hasLogo: data.hasLogo ?? false,
-        logoUrl: data.hasLogo ? `${BOX_API_URL}/api/branding/logo` : "/logo.png",
+        logoUrl: data.hasLogo ? "/api/branding/logo" : "/logo.png",
       };
       cachedBranding = b;
       return b;

@@ -301,7 +301,7 @@ export function Sidebar() {
     <div className="flex h-full flex-col px-3 py-6">
       <Link href="/" className="mb-8 px-3" onClick={onItemClick}>
         <div className="flex items-center gap-3">
-          <Image src={branding?.hasLogo ? `${BOX_API_URL}/api/branding/logo` : "/logo.png"} alt={productName} width={40} height={40} className="rounded-xl shadow-lg" />
+          <img src={branding?.hasLogo ? "/api/branding/logo" : "/logo.png"} alt={productName} width={40} height={40} className="rounded-xl shadow-lg" />
           <h1 className="text-2xl font-bold text-qreata-dark">{productName}</h1>
         </div>
       </Link>

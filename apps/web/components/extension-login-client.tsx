@@ -50,7 +50,7 @@ export function ExtensionLoginClient() {
       <Card className="relative z-10 w-full max-w-md border-slate-200 shadow-xl">
         <CardHeader className="space-y-3">
           <div className="mb-2 flex justify-center">
-            <Image src={branding.logoUrl} alt={branding.productName} width={48} height={48} className="rounded-xl" />
+            <img src={branding.logoUrl} alt={branding.productName} width={48} height={48} className="rounded-xl" />
           </div>
           <CardTitle className={`text-center text-xl ${error ? "text-red-600" : "text-qreata-dark"}`}>
             {error ? "Ошибка входа из расширения" : "Вход из расширения..."}
