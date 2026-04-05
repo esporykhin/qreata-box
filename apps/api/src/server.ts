@@ -138,7 +138,7 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse)
     }
 
     if (method === "GET" && path === "/api/extension/download") {
-      const zipPath = new URL("../../extension/qreata-box-extension.zip", import.meta.url).pathname;
+      const zipPath = "/app/extension/qreata-box-extension.zip";
       try {
         const stat = statSync(zipPath);
         response.statusCode = 200;
