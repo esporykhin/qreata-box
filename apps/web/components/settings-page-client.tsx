@@ -106,11 +106,14 @@ export function SettingsPageClient() {
   useEffect(() => {
     void (async () => {
       try {
-        const [llmResponse, brandingResponse, smtpResponse] = await Promise.all([
-          boxApiFetch<LlmSettings>("/api/settings/llm"),
-          boxApiFetch<BrandingSettings>("/api/settings/branding"),
-          boxApiFetch<SmtpSettings>("/api/settings/smtp").catch(() => null),
+        const [llmWrapper, brandingWrapper, smtpWrapper] = await Promise.all([
+          boxApiFetch<{ settings: LlmSettings }>("/api/settings/llm"),
+          boxApiFetch<{ settings: BrandingSettings }>("/api/settings/branding"),
+          boxApiFetch<{ settings: Record<string, unknown> }>("/api/settings/smtp").catch(() => null),
         ]);
+        const llmResponse = llmWrapper.settings;
+        const brandingResponse = brandingWrapper.settings;
+        const smtpResponse = smtpWrapper?.settings ?? null;
 
         setLlm({
           provider: llmResponse.provider || "openrouter",
@@ -130,7 +133,7 @@ export function SettingsPageClient() {
         }
 
         if (smtpResponse) {
-          const r = smtpResponse as unknown as Record<string, unknown>;
+          const r = smtpResponse;
           setSmtp({
             enabled: (r.enabled as boolean) ?? false,
             host: (r.host as string) || "",
