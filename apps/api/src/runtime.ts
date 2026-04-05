@@ -782,6 +782,8 @@ export interface ApiRuntime {
   getLlmSettings(accessToken: string): Promise<{ provider: "openrouter" | "openai" | "custom"; baseUrl: string; apiKey: string; chaptersModel: string; documentsModel: string }>;
   updateLlmSettings(accessToken: string, input: { provider: string; baseUrl: string; apiKey?: string; chaptersModel: string; documentsModel: string }): Promise<{ provider: string; baseUrl: string; apiKey: string; chaptersModel: string; documentsModel: string }>;
   fetchLlmModels(accessToken: string): Promise<{ models: Array<{ id: string; name: string }>; error?: string }>;
+  getUserRole(userId: string): Promise<"admin" | "user">;
+  getPublicBranding(): Promise<{ productName: string; hasLogo: boolean }>;
   getBrandingSettings(accessToken: string): Promise<{ productName: string; hasLogo: boolean }>;
   updateBrandingSettings(accessToken: string, input: { productName?: string }): Promise<{ productName: string }>;
   uploadBrandingLogo(accessToken: string, logoBuffer: Buffer): Promise<{ success: boolean }>;
