@@ -135,7 +135,9 @@ If you want a development workflow instead of Docker:
    `npm run dev:stt`
 3. Start the API:
    `npm run dev:api`
-4. Start the web app:
+4. Start the worker:
+   `npm run dev:worker`
+5. Start the web app:
    `NEXT_PUBLIC_BOX_API_URL=http://localhost:4000 npm run dev:web`
 
 Local production-mode startup:
@@ -143,16 +145,12 @@ Local production-mode startup:
 1. `npm run build`
 2. `npm run start:stt`
 3. `npm run start:api`
-4. `npm run start:web`
+4. `npm run start:worker`
+5. `npm run start:web`
 
 Smoke test:
 
 - `npm run smoke:user-flow`
-
-Default test account:
-
-- `demo@qreata.box`
-- `demo12345`
 
 Persistent local state is stored in `.qreata-box-data` by default.
 
@@ -182,6 +180,7 @@ This stack includes:
 - `proxy` - one public entry point for `/` and `/api`;
 - `web` - Next.js UI;
 - `api` - box backend with persistent `/data`;
+- `worker` - durable background processing for render and transcript/chapter jobs;
 - `stt` - built-in local `faster-whisper` service with persistent model cache.
 
 The API container already includes `ffmpeg`, so ingest normalization, timeline persistence, and baseline render flows work in the container deployment too.

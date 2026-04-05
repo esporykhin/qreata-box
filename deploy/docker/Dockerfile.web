@@ -30,6 +30,8 @@ COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/packages ./packages
 COPY --from=builder /app/apps/web ./apps/web
 
+WORKDIR /app/apps/web
+
 EXPOSE 3000
 
 CMD ["npx", "next", "start", "--port", "3000"]

@@ -12,7 +12,9 @@ import {
   Eye,
   FileText,
   FolderOpen,
+  Globe,
   Loader2,
+  Lock,
   MessageCircle,
   PanelRight,
   PanelRightClose,
@@ -148,6 +150,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
   const [editingTitle, setEditingTitle] = useState(false);
   const [editedTitle, setEditedTitle] = useState("");
   const [savingTitle, setSavingTitle] = useState(false);
+  const [savingAccess, setSavingAccess] = useState(false);
   const [commentDraft, setCommentDraft] = useState("");
   const [isSavingComment, setIsSavingComment] = useState(false);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
@@ -289,11 +292,17 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
               viewerId: session.user.id,
               userAgent: navigator.userAgent
             }
-          : {
-              videoId,
-              anonymousId: getAnonymousViewerId(),
-              userAgent: navigator.userAgent
-            };
+          : video.access === "public"
+            ? {
+                videoId,
+                anonymousId: getAnonymousViewerId(),
+                userAgent: navigator.userAgent
+              }
+            : null;
+
+      if (!body) {
+        return;
+      }
 
       void boxApiFetch<RecordViewResponse>("/api/views/record", {
         method: "POST",
@@ -511,6 +520,31 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
       setError(getApiErrorMessage(requestError));
     } finally {
       setSavingTitle(false);
+    }
+  }
+
+  async function toggleVideoAccess() {
+    if (!video || !isOwner) {
+      return;
+    }
+
+    const nextAccess = video.access === "public" ? "authenticated" : "public";
+    setSavingAccess(true);
+    setStatus("Сохраняем доступ к видео...");
+    setError("");
+
+    try {
+      const response = await boxApiFetch<VideoResponse>(`/api/videos/${videoId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ access: nextAccess })
+      });
+      setVideo((current) => (current ? { ...current, access: response.video.access } : current));
+      setStatus(nextAccess === "public" ? "Видео доступно всем по ссылке." : "Видео доступно только авторизованным.");
+    } catch (requestError) {
+      setStatus("");
+      setError(getApiErrorMessage(requestError));
+    } finally {
+      setSavingAccess(false);
     }
   }
 
@@ -789,7 +823,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
     return (
       <section className="space-y-4">
         <h3 className="text-sm font-semibold text-qreata-dark">Комментарии</h3>
-        {session ? (
+        {session || video?.access === "public" ? (
           <div className="rounded-2xl border border-slate-200 bg-white p-4">
             <div className="mb-3 flex items-center justify-between gap-3">
               <strong className="text-sm text-qreata-dark">Новый комментарий</strong>
@@ -814,7 +848,9 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
                 }}
               />
               <div className="flex items-center justify-between gap-3">
-                <p className="text-xs text-slate-500">Ctrl/Cmd + Enter для быстрой отправки</p>
+                <p className="text-xs text-slate-500">
+                  {session ? "Ctrl/Cmd + Enter для быстрой отправки" : "Комментарий будет опубликован как анонимный"}
+                </p>
                 <Button type="submit" className="rounded-full bg-qreata-dark text-white hover:bg-qreata-dark-hover" disabled={isSavingComment}>
                   {isSavingComment ? "Сохраняем..." : "Сохранить комментарий"}
                 </Button>
@@ -1180,6 +1216,29 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
               <Button type="button" variant="ghost" size="sm" onClick={() => void copyLink()} className="h-7 w-7 px-1.5 text-slate-500 lg:w-auto lg:px-2">
                 <Copy className="h-3.5 w-3.5" />
               </Button>
+
+              {isOwner ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void toggleVideoAccess()}
+                  disabled={savingAccess}
+                  className="h-7 gap-1.5 px-2 text-slate-500"
+                  title={video.access === "public" ? "Открыто для всех" : "Только авторизованные"}
+                >
+                  {savingAccess ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : video.access === "public" ? (
+                    <Globe className="h-3.5 w-3.5" />
+                  ) : (
+                    <Lock className="h-3.5 w-3.5" />
+                  )}
+                  <span className="hidden text-xs lg:inline">
+                    {video.access === "public" ? "Доступно всем" : "Только авторизованные"}
+                  </span>
+                </Button>
+              ) : null}
 
               <Dialog>
                 <DialogTrigger asChild>

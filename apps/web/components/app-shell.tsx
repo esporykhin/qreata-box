@@ -65,12 +65,6 @@ export function AppShell({ eyebrow, title, subtitle, children }: AppShellProps) 
               );
             })}
           </nav>
-
-          <div className="sidebar-card">
-            <strong>Демо-доступ</strong>
-            <span>demo@qreata.box</span>
-            <span>demo12345</span>
-          </div>
         </aside>
 
         <div className="shell">

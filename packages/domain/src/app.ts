@@ -11,6 +11,8 @@ import { createMemoryFoundation } from "./memory.js";
 import type { UserRecord } from "./entities.js";
 import type { BoxContext, BoxFoundation } from "./ports.js";
 
+const DEFAULT_ORGANIZATION_ID = "org_default";
+
 function toPublicUser(user: Pick<UserRecord, "id" | "email" | "displayName" | "organizationId" | "isAnonymous" | "createdAt">): AuthUser {
   return {
     id: user.id,
@@ -53,9 +55,16 @@ function sanitizeDisplayName(email: string, displayName?: string): string {
   return email.split("@")[0] || "Qreata User";
 }
 
-function ensureVideoOwnership(video: VideoListItem, user: AuthUser) {
-  if (video.ownerUserId !== user.id) {
+function ensureVideoReadable(video: VideoListItem, user: AuthUser) {
+  if (video.organizationId !== user.organizationId) {
     throw new DomainError("Video not found.", "VIDEO_NOT_FOUND", 404);
+  }
+}
+
+function ensureVideoOwnership(video: VideoListItem, user: AuthUser) {
+  ensureVideoReadable(video, user);
+  if (video.ownerUserId !== user.id) {
+    throw new DomainError("Only the owner can modify this video.", "FORBIDDEN", 403);
   }
 }
 
@@ -129,7 +138,7 @@ export function createBoxContextFromFoundation(
         id: foundation.ids.id("user"),
         email: normalizedEmail,
         displayName: sanitizeDisplayName(normalizedEmail, input.displayName),
-        organizationId: foundation.ids.id("org"),
+        organizationId: DEFAULT_ORGANIZATION_ID,
         isAnonymous: false,
         createdAt: foundation.clock.now().toISOString(),
         passwordHash: foundation.passwords.hash(input.password)
@@ -200,7 +209,7 @@ export function createBoxContextFromFoundation(
         throw new DomainError("Video not found.", "VIDEO_NOT_FOUND", 404);
       }
 
-      ensureVideoOwnership(video, user);
+      ensureVideoReadable(video, user);
       return video;
     },
     async createVideo(accessToken, input: CreateVideoRequest) {
@@ -227,6 +236,7 @@ export function createBoxContextFromFoundation(
         folderId: null,
         folderName: null,
         tags: [],
+        access: "authenticated",
         thumbnailUrl: null,
         playbackUrl: null,
         createdAt: now,
@@ -236,7 +246,9 @@ export function createBoxContextFromFoundation(
       return created;
     },
     async updateVideo(accessToken, id, patch: UpdateVideoRequest) {
+      const user = await ensureUser(accessToken);
       const existing = await this.getVideo(accessToken, id);
+      ensureVideoOwnership(existing, user);
       const updated = await foundation.videos.update(id, {
         ...patch,
         title: patch.title?.trim() || existing.title,
@@ -250,7 +262,9 @@ export function createBoxContextFromFoundation(
       return updated;
     },
     async deleteVideo(accessToken, id) {
-      await this.getVideo(accessToken, id);
+      const user = await ensureUser(accessToken);
+      const video = await this.getVideo(accessToken, id);
+      ensureVideoOwnership(video, user);
       const deleted = await foundation.videos.delete(id);
       if (!deleted) {
         throw new DomainError("Video not found.", "VIDEO_NOT_FOUND", 404);

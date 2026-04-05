@@ -1,5 +1,6 @@
 export type VideoStatus = "uploading" | "processing" | "ready" | "failed";
 export type VideoSource = "web" | "extension";
+export type VideoAccess = "authenticated" | "public";
 
 export interface VideoListItem {
   id: string;
@@ -16,6 +17,7 @@ export interface VideoListItem {
   folderId: string | null;
   folderName: string | null;
   tags: string[];
+  access: VideoAccess;
   thumbnailUrl: string | null;
   playbackUrl: string | null;
   createdAt: string;
@@ -38,6 +40,7 @@ export interface UpdateVideoRequest {
   folderId?: string | null;
   folderName?: string | null;
   tags?: string[];
+  access?: VideoAccess;
 }
 
 export interface VideoListResponse {

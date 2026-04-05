@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@qreata-box/config": "*",
     "@qreata-box/contracts": "*",
     "@qreata-box/domain": "*"
   },

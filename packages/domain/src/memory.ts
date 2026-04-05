@@ -12,6 +12,7 @@ import type {
   VideoRepository
 } from "./ports.js";
 
+
 class MemoryUserRepository implements UserRepository {
   private readonly users = new Map<string, UserRecord>();
 
@@ -213,75 +214,16 @@ class DefaultLimitsPolicy implements LimitsPolicy {
   }
 }
 
-function createSeedUser(passwords: PasswordHasher): UserRecord {
-  const createdAt = "2026-03-19T09:00:00.000Z";
-  return {
-    id: "user_demo",
-    email: "demo@qreata.box",
-    displayName: "Qreata Demo",
-    organizationId: "org_demo",
-    isAnonymous: false,
-    createdAt,
-    passwordHash: passwords.hash("demo12345")
-  };
-}
-
-function createSeedVideos(user: UserRecord): VideoRecord[] {
-  return [
-    {
-      id: "video_demo_1",
-      title: "Обзор продукта",
-      originalFilename: "product-walkthrough.webm",
-      storageKey: `${user.id}/product-walkthrough.webm`,
-      mimeType: "video/webm",
-      fileSizeBytes: 18_200_321,
-      durationSeconds: 186,
-      status: "ready",
-      source: "extension",
-      ownerUserId: user.id,
-      organizationId: user.organizationId,
-      folderId: null,
-      folderName: null,
-      tags: ["демо", "онбординг"],
-      thumbnailUrl: null,
-      playbackUrl: `${user.id}/product-walkthrough.webm`,
-      createdAt: "2026-03-18T13:00:00.000Z",
-      updatedAt: "2026-03-18T13:10:00.000Z"
-    },
-    {
-      id: "video_demo_2",
-      title: "Квартальный синк",
-      originalFilename: "quarterly-sync.mp4",
-      storageKey: `${user.id}/quarterly-sync.mp4`,
-      mimeType: "video/mp4",
-      fileSizeBytes: 42_400_000,
-      durationSeconds: 542,
-      status: "processing",
-      source: "web",
-      ownerUserId: user.id,
-      organizationId: user.organizationId,
-      folderId: null,
-      folderName: null,
-      tags: ["команда"],
-      thumbnailUrl: null,
-      playbackUrl: null,
-      createdAt: "2026-03-17T11:15:00.000Z",
-      updatedAt: "2026-03-17T11:16:00.000Z"
-    }
-  ];
-}
-
 export function createMemoryFoundation(extensionConfig: ExtensionConfigResponse) {
   const clock = new SystemClock();
   const ids = new RandomIdGenerator();
   const passwords = new ScryptPasswordHasher();
-  const seedUser = createSeedUser(passwords);
 
   return {
-    users: new MemoryUserRepository([seedUser]),
+    users: new MemoryUserRepository(),
     sessions: new MemorySessionRepository(),
     extensionCodes: new MemoryExtensionCodeRepository(),
-    videos: new MemoryVideoRepository(createSeedVideos(seedUser)),
+    videos: new MemoryVideoRepository(),
     clock,
     ids,
     passwords,

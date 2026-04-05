@@ -41,6 +41,17 @@ export interface ForgotPasswordRequest {
 export interface ForgotPasswordResponse {
   success: true;
   message: string;
+  resetToken?: string;
+}
+
+export interface ResetPasswordRequest {
+  token: string;
+  newPassword: string;
+}
+
+export interface ResetPasswordResponse {
+  success: true;
+  message: string;
 }
 
 export interface AuthSuccessResponse {

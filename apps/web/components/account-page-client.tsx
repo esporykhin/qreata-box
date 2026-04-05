@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Building2,
   Calendar,
+  Download,
   HardDrive,
   Loader2,
   LogOut,
@@ -16,8 +17,9 @@ import { AppLayout } from "@/components/layout/app-layout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Progress } from "@/components/ui/progress";
-import { boxApiFetch, getApiErrorMessage } from "@/lib/box-api";
+import { BOX_API_URL, boxApiFetch, getApiErrorMessage } from "@/lib/box-api";
 import type { SessionResponse, VideoListItem } from "@qreata-box/contracts";
 
 interface AccountData {
@@ -41,6 +43,7 @@ export function AccountPageClient() {
   const [error, setError] = useState("");
   const [data, setData] = useState<AccountData | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [showExtensionGuide, setShowExtensionGuide] = useState(false);
 
   useEffect(() => {
     void (async () => {
@@ -310,6 +313,66 @@ export function AccountPageClient() {
                 </CardContent>
               </Card>
             </div>
+
+            <Card className="rounded-2xl border-slate-200 shadow-sm">
+              <CardHeader className="p-4 sm:p-6">
+                <CardTitle className="text-lg">Chrome-расширение</CardTitle>
+                <CardDescription>
+                  Записывайте экран и загружайте видео прямо из браузера. Расширение уже настроено для вашей инсталляции.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0">
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    onClick={() => {
+                      window.location.href = `${BOX_API_URL}/api/extension/download`;
+                    }}
+                  >
+                    <Download className="mr-2 h-4 w-4" />
+                    Скачать расширение
+                  </Button>
+                  <Button variant="outline" onClick={() => setShowExtensionGuide(true)}>
+                    Как установить
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Dialog open={showExtensionGuide} onOpenChange={setShowExtensionGuide}>
+              <DialogContent className="max-w-lg">
+                <DialogHeader>
+                  <DialogTitle>Установка расширения</DialogTitle>
+                  <DialogDescription>
+                    Chrome-расширение для записи экрана и загрузки видео в вашу инсталляцию Qreata Box.
+                  </DialogDescription>
+                </DialogHeader>
+                <ol className="space-y-3 text-sm text-slate-700">
+                  <li className="flex gap-3">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-rose-100 text-xs font-medium text-rose-700">1</span>
+                    <span>Нажмите "Скачать расширение" и распакуйте скачанный ZIP-архив в любую папку.</span>
+                  </li>
+                  <li className="flex gap-3">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-rose-100 text-xs font-medium text-rose-700">2</span>
+                    <span>
+                      Откройте в Chrome{" "}
+                      <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs font-mono">chrome://extensions</code>
+                    </span>
+                  </li>
+                  <li className="flex gap-3">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-rose-100 text-xs font-medium text-rose-700">3</span>
+                    <span>Включите переключатель "Режим разработчика" в правом верхнем углу страницы.</span>
+                  </li>
+                  <li className="flex gap-3">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-rose-100 text-xs font-medium text-rose-700">4</span>
+                    <span>Нажмите "Загрузить распакованное расширение" и выберите папку, в которую распаковали архив.</span>
+                  </li>
+                  <li className="flex gap-3">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-rose-100 text-xs font-medium text-rose-700">5</span>
+                    <span>Расширение появится на панели Chrome. Нажмите на его иконку и войдите в свой аккаунт.</span>
+                  </li>
+                </ol>
+              </DialogContent>
+            </Dialog>
           </>
         ) : (
           <div className="rounded-2xl border border-slate-200 bg-white px-5 py-4 text-sm text-slate-600 shadow-sm">

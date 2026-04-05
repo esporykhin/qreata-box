@@ -7,6 +7,7 @@ This is the standard way to run `qreata-box` on a Linux VPS.
 - `proxy` - one public reverse proxy for the app and `/api`
 - `web` - Next.js product UI
 - `api` - box backend, auth, uploads, video library, AI, and transcript/chapter orchestration
+- `worker` - durable background worker for render/transcript/chapter jobs
 - `stt` - built-in local CPU-friendly `faster-whisper` service
 
 Persistent data is stored in Docker volumes:

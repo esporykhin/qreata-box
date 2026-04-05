@@ -1,4 +1,4 @@
-import { createReadStream } from "node:fs";
+import { createReadStream, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { resolveBoxEnvironment } from "@qreata-box/config";
 import type {
@@ -19,9 +19,10 @@ import type {
   GenerateContentRequest,
   GenerateTranscriptResponse,
   ForgotPasswordRequest,
-  ForgotPasswordResponse,
   PublicVideoResponse,
   RecordViewRequest,
+  ResetPasswordRequest,
+  ResetPasswordResponse,
   RenderJobResponse,
   RenderVideoRequest,
   LoginRequest,
@@ -136,6 +137,33 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse)
       return;
     }
 
+    if (method === "GET" && path === "/api/extension/download") {
+      const zipPath = new URL("../../extension/qreata-box-extension.zip", import.meta.url).pathname;
+      try {
+        const stat = statSync(zipPath);
+        response.statusCode = 200;
+        response.setHeader("Content-Type", "application/zip");
+        response.setHeader("Content-Disposition", "attachment; filename=\"qreata-box-extension.zip\"");
+        response.setHeader("Content-Length", stat.size);
+        createReadStream(zipPath).pipe(response);
+      } catch {
+        writeJson(response, 404, { error: "Extension ZIP not found. Rebuild the API container.", code: "NOT_FOUND" });
+      }
+      return;
+    }
+
+    if (method === "POST" && path === "/api/system/background/run") {
+      const workerToken = request.headers["x-qreata-worker-token"];
+      const normalizedToken = Array.isArray(workerToken) ? workerToken[0] : workerToken;
+      if (!normalizedToken || normalizedToken !== environment.workerToken) {
+        writeJson(response, 403, { error: "Worker token is invalid.", code: "FORBIDDEN" });
+        return;
+      }
+
+      writeJson(response, 200, await runtime.runBackgroundCycle({ maxRenderJobs: 2, maxTranscriptJobs: 2, maxChapterJobs: 2 }));
+      return;
+    }
+
     if (method === "POST" && path === "/api/auth/register") {
       const session = await runtime.context.register(await readJson<RegisterRequest>(request));
       setCookie(response, {
@@ -167,10 +195,13 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse)
         return;
       }
 
-      const body: ForgotPasswordResponse = {
-        success: true,
-        message: "Если аккаунт с таким email существует, обратитесь к администратору box-инстанса для сброса пароля."
-      };
+      const body = await runtime.requestPasswordReset(payload);
+      writeJson(response, 200, body);
+      return;
+    }
+
+    if (method === "POST" && path === "/api/auth/reset-password") {
+      const body: ResetPasswordResponse = await runtime.resetPassword(await readJson<ResetPasswordRequest>(request));
       writeJson(response, 200, body);
       return;
     }
@@ -402,36 +433,36 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse)
     const publicVideoDocumentsMatch = path.match(/^\/api\/public\/videos\/([^/]+)\/documents$/);
 
     if (publicVideoStreamMatch && (method === "GET" || method === "HEAD")) {
-      const resolved = await runtime.resolvePublicVideoFile(decodeURIComponent(publicVideoStreamMatch[1]));
+      const resolved = await runtime.resolvePublicVideoFile(decodeURIComponent(publicVideoStreamMatch[1]), accessToken);
       await streamVideo(request, response, resolved);
       return;
     }
 
     if (publicVideoMatch && method === "GET") {
-      writeJson(response, 200, await runtime.getPublicVideo(decodeURIComponent(publicVideoMatch[1])));
+      writeJson(response, 200, await runtime.getPublicVideo(decodeURIComponent(publicVideoMatch[1]), accessToken));
       return;
     }
 
     if (publicVideoTranscriptMatch && method === "GET") {
-      const body: TranscriptResponse = await runtime.getPublicTranscript(decodeURIComponent(publicVideoTranscriptMatch[1]));
+      const body: TranscriptResponse = await runtime.getPublicTranscript(decodeURIComponent(publicVideoTranscriptMatch[1]), accessToken);
       writeJson(response, 200, body);
       return;
     }
 
     if (publicVideoChaptersMatch && method === "GET") {
-      const body: ChaptersResponse = { chapters: await runtime.listPublicChapters(decodeURIComponent(publicVideoChaptersMatch[1])) };
+      const body: ChaptersResponse = { chapters: await runtime.listPublicChapters(decodeURIComponent(publicVideoChaptersMatch[1]), accessToken) };
       writeJson(response, 200, body);
       return;
     }
 
     if (publicVideoDocumentsMatch && method === "GET") {
-      const body: DocumentsResponse = { documents: await runtime.listPublicDocuments(decodeURIComponent(publicVideoDocumentsMatch[1])) };
+      const body: DocumentsResponse = { documents: await runtime.listPublicDocuments(decodeURIComponent(publicVideoDocumentsMatch[1]), accessToken) };
       writeJson(response, 200, body);
       return;
     }
 
     if (path === "/api/views/record" && method === "POST") {
-      writeJson(response, 200, await runtime.recordView(await readJson<RecordViewRequest>(request)));
+      writeJson(response, 200, await runtime.recordView(accessToken, await readJson<RecordViewRequest>(request)));
       return;
     }
 
@@ -442,7 +473,7 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse)
         return;
       }
 
-      const body: ViewStatsResponse = await runtime.getViewStats(videoId);
+      const body: ViewStatsResponse = await runtime.getViewStats(requireAccessToken(accessToken), videoId);
       writeJson(response, 200, body);
       return;
     }
@@ -495,14 +526,14 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse)
     }
 
     if (videoCommentsMatch && method === "GET") {
-      const body: VideoCommentsResponse = { comments: await runtime.listComments(decodeURIComponent(videoCommentsMatch[1])) };
+      const body: VideoCommentsResponse = { comments: await runtime.listComments(decodeURIComponent(videoCommentsMatch[1]), accessToken) };
       writeJson(response, 200, body);
       return;
     }
 
     if (videoCommentsMatch && method === "POST") {
       const comment = await runtime.createComment(
-        requireAccessToken(accessToken),
+        accessToken,
         decodeURIComponent(videoCommentsMatch[1]),
         await readJson<CreateVideoCommentRequest>(request)
       );

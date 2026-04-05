@@ -14,7 +14,9 @@ import type {
   ForgotPasswordRequest,
   ForgotPasswordResponse,
   LoginRequest,
-  RegisterRequest
+  RegisterRequest,
+  ResetPasswordRequest,
+  ResetPasswordResponse
 } from "@qreata-box/contracts";
 
 type Mode = "signin" | "signup";
@@ -35,6 +37,9 @@ export function AuthForm() {
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [resetToken, setResetToken] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [resetReady, setResetReady] = useState(false);
 
   const subtitle = useMemo(() => {
     if (view === "forgot-password") {
@@ -76,7 +81,7 @@ export function AuthForm() {
   async function handleForgotPassword() {
     setSubmitting(true);
     setError("");
-    setStatus("Отправляем запрос на сброс...");
+    setStatus("Создаём код сброса...");
 
     try {
       const payload: ForgotPasswordRequest = { email };
@@ -86,8 +91,36 @@ export function AuthForm() {
       });
 
       setStatus(response.message || "Если аккаунт с таким email существует, инструкция отправлена.");
+      setResetReady(true);
+      if (response.resetToken) {
+        setResetToken(response.resetToken);
+      }
+    } catch (requestError) {
+      setStatus("");
+      setError(getApiErrorMessage(requestError));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleResetPassword() {
+    setSubmitting(true);
+    setError("");
+    setStatus("Обновляем пароль...");
+
+    try {
+      const payload: ResetPasswordRequest = { token: resetToken, newPassword };
+      const response = await boxApiFetch<ResetPasswordResponse>("/api/auth/reset-password", {
+        method: "POST",
+        body: JSON.stringify(payload)
+      });
+      setStatus(response.message || "Пароль успешно обновлён.");
       setView("auth");
       setMode("signin");
+      setPassword("");
+      setNewPassword("");
+      setResetToken("");
+      setResetReady(false);
     } catch (requestError) {
       setStatus("");
       setError(getApiErrorMessage(requestError));
@@ -122,40 +155,79 @@ export function AuthForm() {
 
         <CardContent>
           {view === "forgot-password" ? (
-            <form
-              className="space-y-4"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void handleForgotPassword();
-              }}
-            >
-              <Input
-                type="email"
-                placeholder="Email"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                required
-                className="border-slate-200 focus-visible:ring-qreata-dark"
-              />
-              <Button
-                type="submit"
-                className="w-full bg-qreata-dark text-white hover:bg-qreata-dark-hover"
-                disabled={submitting}
+            <div className="space-y-6">
+              <form
+                className="space-y-4"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void handleForgotPassword();
+                }}
               >
-                {submitting ? "Отправка..." : "Отправить ссылку для сброса"}
-              </Button>
+                <Input
+                  type="email"
+                  placeholder="Email"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  required
+                  className="border-slate-200 focus-visible:ring-qreata-dark"
+                />
+                <Button
+                  type="submit"
+                  className="w-full bg-qreata-dark text-white hover:bg-qreata-dark-hover"
+                  disabled={submitting}
+                >
+                  {submitting ? "Создаём код..." : "Получить код сброса"}
+                </Button>
+              </form>
+
+              {resetReady ? (
+                <form
+                  className="space-y-4"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void handleResetPassword();
+                  }}
+                >
+                  <Input
+                    type="text"
+                    placeholder="Код сброса"
+                    value={resetToken}
+                    onChange={(event) => setResetToken(event.target.value)}
+                    required
+                    className="border-slate-200 focus-visible:ring-qreata-dark"
+                  />
+                  <Input
+                    type="password"
+                    placeholder="Новый пароль (минимум 8 символов)"
+                    value={newPassword}
+                    onChange={(event) => setNewPassword(event.target.value)}
+                    minLength={8}
+                    required
+                    className="border-slate-200 focus-visible:ring-qreata-dark"
+                  />
+                  <Button
+                    type="submit"
+                    className="w-full bg-qreata-dark text-white hover:bg-qreata-dark-hover"
+                    disabled={submitting}
+                  >
+                    {submitting ? "Сохраняем..." : "Сбросить пароль"}
+                  </Button>
+                </form>
+              ) : null}
+
               <button
                 type="button"
                 onClick={() => {
                   setView("auth");
                   setError("");
                   setStatus("");
+                  setResetReady(false);
                 }}
                 className="w-full text-sm text-slate-500 transition-colors hover:text-qreata-dark"
               >
                 Вернуться ко входу
               </button>
-            </form>
+            </div>
           ) : (
             <Tabs
               value={mode}

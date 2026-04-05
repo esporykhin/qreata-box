@@ -451,6 +451,7 @@ export const BoxVideoPlayer = forwardRef<BoxVideoPlayerHandle, BoxVideoPlayerPro
         ref={videoRef}
         src={currentUrl}
         poster={posterUrl ?? undefined}
+        crossOrigin="use-credentials"
         className={cn("h-full w-full object-contain", isFullscreen && "max-h-full max-w-full")}
         onClick={handlePlayPause}
         preload="metadata"

@@ -22,6 +22,8 @@ export interface BoxEnvironmentShape {
   extensionMaxUploadPartSizeBytes: number;
   minimumExtensionVersion: string;
   corsAllowedOrigins: string[];
+  workerToken: string;
+  backgroundPollMs: number;
 }
 
 export const requiredEnvironmentKeys: Array<keyof BoxEnvironmentShape> = [
@@ -150,6 +152,8 @@ export function resolveBoxEnvironment(env: NodeJS.ProcessEnv = process.env): Box
     extensionCodeTtlSeconds: asNumber(env.QREATA_BOX_EXTENSION_CODE_TTL_SECONDS, 60 * 5),
     extensionMaxUploadPartSizeBytes: asNumber(env.QREATA_BOX_EXTENSION_MAX_PART_SIZE_BYTES, 8 * 1024 * 1024),
     minimumExtensionVersion: env.QREATA_BOX_EXTENSION_MIN_VERSION ?? "0.1.0",
-    corsAllowedOrigins: asList(env.QREATA_BOX_CORS_ALLOWED_ORIGINS, defaultCorsOrigins)
+    corsAllowedOrigins: asList(env.QREATA_BOX_CORS_ALLOWED_ORIGINS, defaultCorsOrigins),
+    workerToken: env.QREATA_BOX_WORKER_TOKEN ?? "qreata-box-worker",
+    backgroundPollMs: asNumber(env.QREATA_BOX_BACKGROUND_POLL_MS, 2000)
   };
 }

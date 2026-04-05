@@ -49,6 +49,8 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.api
+      args:
+        QREATA_BOX_APP_URL: ${QREATA_BOX_APP_URL:-http://localhost}
     depends_on:
       stt:
         condition: service_healthy
@@ -62,6 +64,7 @@ services:
       QREATA_BOX_LLM_BASE_URL: ${QREATA_BOX_LLM_BASE_URL:-https://openrouter.ai/api/v1}
       QREATA_BOX_LLM_API_KEY: ${QREATA_BOX_LLM_API_KEY:-dev-key}
       QREATA_BOX_CORS_ALLOWED_ORIGINS: ${QREATA_BOX_CORS_ALLOWED_ORIGINS:-http://localhost}
+      QREATA_BOX_WORKER_TOKEN: ${QREATA_BOX_WORKER_TOKEN:-qreata-box-worker}
     ports:
       - "127.0.0.1:${QREATA_BOX_API_PUBLIC_PORT:-4000}:4000"
     volumes:
@@ -72,6 +75,20 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
+
+  worker:
+    restart: unless-stopped
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.worker
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      QREATA_BOX_API_URL: http://api:4000
+      QREATA_BOX_WORKER_TOKEN: ${QREATA_BOX_WORKER_TOKEN:-qreata-box-worker}
+      QREATA_BOX_BACKGROUND_POLL_MS: ${QREATA_BOX_BACKGROUND_POLL_MS:-2000}
 
   web:
     restart: unless-stopped

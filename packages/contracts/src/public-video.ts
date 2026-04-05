@@ -11,6 +11,7 @@ export interface PublicVideoResponse {
     | "status"
     | "thumbnailUrl"
     | "playbackUrl"
+    | "access"
     | "createdAt"
   >;
 }

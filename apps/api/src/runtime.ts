@@ -26,6 +26,9 @@ import type {
   GenerateTranscriptResponse,
   GeneratedDocument,
   GenerationScenario,
+  ForgotPasswordResponse,
+  ResetPasswordRequest,
+  ResetPasswordResponse,
   RenderJob,
   RenderVideoRequest,
   RenderVideoResponse,
@@ -119,11 +122,20 @@ interface RenderJobRecord extends RenderJob {
 interface CommentRecord {
   id: string;
   videoId: string;
-  userId: string;
+  userId: string | null;
   content: string;
   timestamp: number;
   createdAt: string;
   updatedAt: string;
+}
+
+interface PasswordResetTokenRecord {
+  id: string;
+  userId: string;
+  token: string;
+  expiresAt: string;
+  consumedAt: string | null;
+  createdAt: string;
 }
 
 interface BoxState {
@@ -131,6 +143,7 @@ interface BoxState {
   users: UserRecord[];
   sessions: SessionRecord[];
   extensionCodes: ExtensionCodeRecord[];
+  passwordResetTokens: PasswordResetTokenRecord[];
   videos: VideoRecord[];
   folders: FolderRecord[];
   tags: TagRecord[];
@@ -146,6 +159,7 @@ interface BoxState {
 }
 
 const STATE_VERSION = 1;
+const DEFAULT_ORGANIZATION_ID = "org_default";
 
 function clone<T>(value: T): T {
   return structuredClone(value);
@@ -413,74 +427,17 @@ class JsonStateStore {
   }
 
   private createSeedState(): BoxState {
-    const demoUser: UserRecord = {
-      id: "user_demo",
-      email: "demo@qreata.box",
-      displayName: "Qreata Demo",
-      organizationId: "org_demo",
-      isAnonymous: false,
-      createdAt: "2026-03-19T09:00:00.000Z",
-      passwordHash: this.passwords.hash("demo12345")
-    };
-
-    const demoVideos: VideoRecord[] = [
-      {
-        id: "video_demo_1",
-        title: "Обзор продукта",
-        originalFilename: "product-walkthrough.webm",
-        storageKey: `${demoUser.id}/product-walkthrough.webm`,
-        mimeType: "video/webm",
-        fileSizeBytes: 18_200_321,
-        durationSeconds: 186,
-        status: "ready",
-        source: "extension",
-        ownerUserId: demoUser.id,
-        organizationId: demoUser.organizationId,
-        folderId: null,
-        folderName: null,
-        tags: ["демо", "онбординг"],
-        thumbnailUrl: null,
-        playbackUrl: null,
-        createdAt: "2026-03-18T13:00:00.000Z",
-        updatedAt: "2026-03-18T13:10:00.000Z"
-      },
-      {
-        id: "video_demo_2",
-        title: "Квартальный синк",
-        originalFilename: "quarterly-sync.mp4",
-        storageKey: `${demoUser.id}/quarterly-sync.mp4`,
-        mimeType: "video/mp4",
-        fileSizeBytes: 42_400_000,
-        durationSeconds: 542,
-        status: "processing",
-        source: "web",
-        ownerUserId: demoUser.id,
-        organizationId: demoUser.organizationId,
-        folderId: null,
-        folderName: null,
-        tags: ["команда"],
-        thumbnailUrl: null,
-        playbackUrl: null,
-        createdAt: "2026-03-17T11:15:00.000Z",
-        updatedAt: "2026-03-17T11:16:00.000Z"
-      }
-    ];
-
     return {
       version: STATE_VERSION,
-      users: [demoUser],
+      users: [],
       sessions: [],
       extensionCodes: [],
-      videos: demoVideos,
+      passwordResetTokens: [],
+      videos: [],
       folders: [],
-      tags: [
-        { id: "tag_demo", userId: demoUser.id, name: "демо", createdAt: "2026-03-18T13:00:00.000Z" },
-        { id: "tag_team", userId: demoUser.id, name: "команда", createdAt: "2026-03-18T13:05:00.000Z" }
-      ],
+      tags: [],
       uploads: [],
-      editStates: {
-        video_demo_1: defaultEditState()
-      },
+      editStates: {},
       views: [],
       comments: [],
       transcripts: [],
@@ -506,10 +463,18 @@ class JsonStateStore {
       const parsed = JSON.parse(existing) as Partial<BoxState>;
       this.cache = {
         version: parsed.version ?? STATE_VERSION,
-        users: parsed.users ?? [],
+        users: (parsed.users ?? []).map((user) => ({
+          ...user,
+          organizationId: DEFAULT_ORGANIZATION_ID
+        })),
         sessions: parsed.sessions ?? [],
         extensionCodes: parsed.extensionCodes ?? [],
-        videos: parsed.videos ?? [],
+        passwordResetTokens: parsed.passwordResetTokens ?? [],
+        videos: (parsed.videos ?? []).map((video) => ({
+          ...video,
+          access: video.access === "public" ? "public" : "authenticated",
+          organizationId: video.organizationId || DEFAULT_ORGANIZATION_ID
+        })),
         folders: parsed.folders ?? [],
         tags: parsed.tags ?? [],
         uploads: parsed.uploads ?? [],
@@ -742,6 +707,11 @@ export interface ApiRuntime {
   environment: BoxEnvironmentShape;
   context: BoxContext;
   getSessionFromAccessToken(accessToken: string | null): Promise<AuthSession | null>;
+  runBackgroundCycle(input?: { maxRenderJobs?: number; maxTranscriptJobs?: number; maxChapterJobs?: number }): Promise<{
+    processedRenderJobs: number;
+    processedTranscriptJobs: number;
+    processedChapterJobs: number;
+  }>;
   listFolders(accessToken: string): Promise<VideoFolder[]>;
   createFolder(accessToken: string, input: CreateFolderRequest): Promise<VideoFolder>;
   listTags(accessToken: string): Promise<VideoTag[]>;
@@ -771,16 +741,18 @@ export interface ApiRuntime {
   createRenderJob(accessToken: string, input: RenderVideoRequest): Promise<RenderVideoResponse>;
   getRenderJob(accessToken: string, jobId: string): Promise<RenderJobResponse>;
   resolveRenderOutput(jobId: string, accessToken: string): Promise<{ job: RenderJob; absolutePath: string; size: number; mimeType: string }>;
-  getPublicVideo(videoId: string): Promise<PublicVideoResponse>;
-  getPublicTranscript(videoId: string): Promise<TranscriptResponse>;
-  listPublicChapters(videoId: string): Promise<VideoChapter[]>;
-  listPublicDocuments(videoId: string): Promise<GeneratedDocument[]>;
-  resolvePublicVideoFile(videoId: string): Promise<{ video: VideoListItem; absolutePath: string; size: number }>;
-  recordView(input: { videoId: string; viewerId?: string; anonymousId?: string; userAgent?: string }): Promise<RecordViewResponse>;
-  getViewStats(videoId: string): Promise<ViewStatsResponse>;
+  getPublicVideo(videoId: string, accessToken?: string | null): Promise<PublicVideoResponse>;
+  getPublicTranscript(videoId: string, accessToken?: string | null): Promise<TranscriptResponse>;
+  listPublicChapters(videoId: string, accessToken?: string | null): Promise<VideoChapter[]>;
+  listPublicDocuments(videoId: string, accessToken?: string | null): Promise<GeneratedDocument[]>;
+  resolvePublicVideoFile(videoId: string, accessToken?: string | null): Promise<{ video: VideoListItem; absolutePath: string; size: number }>;
+  recordView(accessToken: string | null, input: { videoId: string; viewerId?: string; anonymousId?: string; userAgent?: string }): Promise<RecordViewResponse>;
+  getViewStats(accessToken: string, videoId: string): Promise<ViewStatsResponse>;
   listViewers(accessToken: string, videoId: string): Promise<VideoViewer[]>;
-  listComments(videoId: string): Promise<VideoComment[]>;
-  createComment(accessToken: string, videoId: string, input: CreateVideoCommentRequest): Promise<VideoComment>;
+  listComments(videoId: string, accessToken: string | null): Promise<VideoComment[]>;
+  createComment(accessToken: string | null, videoId: string, input: CreateVideoCommentRequest): Promise<VideoComment>;
+  requestPasswordReset(input: { email: string }): Promise<ForgotPasswordResponse>;
+  resetPassword(input: ResetPasswordRequest): Promise<ResetPasswordResponse>;
   getDashboardStats(accessToken: string, period: number): Promise<DashboardStats>;
 }
 
@@ -1042,7 +1014,7 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
         draft.chapters = draft.chapters.filter((chapter) => chapter.videoId !== video.id);
 
         if (existingTranscript) {
-          existingTranscript.status = "processing";
+          existingTranscript.status = "pending";
           existingTranscript.errorMessage = null;
           existingTranscript.updatedAt = renderCompletedAt;
           existingTranscript.segments = [];
@@ -1051,7 +1023,7 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
             id: context.ids.id("transcript"),
             videoId: video.id,
             language: "ru",
-            status: "processing",
+            status: "pending",
             errorMessage: null,
             createdAt: renderCompletedAt,
             updatedAt: renderCompletedAt,
@@ -1068,83 +1040,6 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
         }
       });
 
-      queueMicrotask(() => {
-        void (async () => {
-          try {
-            const transcriptDraft = await resolveTranscriptDraft(environment, {
-              absoluteVideoPath: sourcePath,
-              video: {
-                id: video.id,
-                title: video.title,
-                originalFilename: video.originalFilename,
-                durationSeconds: Number.isFinite(nextDuration) ? nextDuration : video.durationSeconds,
-                tags: video.tags
-              }
-            });
-            const transcriptUpdatedAt = context.clock.now().toISOString();
-
-            const transcript = await store.update((draft) => {
-              const existing = draft.transcripts.find((item) => item.videoId === video.id);
-              const transcriptId = existing?.id ?? context.ids.id("transcript");
-              const segments: TranscriptSegment[] = transcriptDraft.segments.map((segment, index) => ({
-                id: context.ids.id("tseg"),
-                transcriptId,
-                index,
-                startTime: segment.startTime,
-                endTime: segment.endTime,
-                text: segment.text,
-                createdAt: transcriptUpdatedAt
-              }));
-
-              const next: TranscriptRecord = {
-                id: transcriptId,
-                videoId: video.id,
-                language: transcriptDraft.language,
-                status: "completed",
-                errorMessage: null,
-                createdAt: existing?.createdAt ?? transcriptUpdatedAt,
-                updatedAt: transcriptUpdatedAt,
-                segments
-              };
-
-              draft.transcripts = draft.transcripts.filter((item) => item.videoId !== video.id);
-              draft.transcripts.push(next);
-              draft.chapters = draft.chapters.filter((chapter) => chapter.videoId !== video.id);
-              return next;
-            });
-
-            const chapterDrafts = buildChaptersFromTranscript(transcript);
-            await store.update((draft) => {
-              const now = context.clock.now().toISOString();
-              draft.chapters = draft.chapters.filter((chapter) => chapter.videoId !== video.id);
-              draft.chapters.push(
-                ...chapterDrafts.map((chapter) => ({
-                  id: context.ids.id("chapter"),
-                  videoId: video.id,
-                  title: chapter.title,
-                  startTime: chapter.startTime,
-                  endTime: chapter.endTime,
-                  summary: chapter.summary,
-                  index: chapter.index,
-                  createdAt: now,
-                  updatedAt: now
-                }))
-              );
-            });
-          } catch (error) {
-            const message = error instanceof Error ? error.message : "Transcript regeneration failed.";
-            await store.update((draft) => {
-              const transcript = draft.transcripts.find((item) => item.videoId === video.id);
-              if (transcript) {
-                transcript.status = "error";
-                transcript.errorMessage = message;
-                transcript.updatedAt = context.clock.now().toISOString();
-              }
-            });
-          }
-        })();
-      });
-
       await rm(workspaceDir, { recursive: true, force: true }).catch(() => undefined);
     } catch (error) {
       await rm(workspaceDir, { recursive: true, force: true }).catch(() => undefined);
@@ -1159,11 +1054,382 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
     }
   }
 
+  async function resolveViewerSession(accessToken: string | null): Promise<AuthSession | null> {
+    if (!accessToken) {
+      return null;
+    }
+    return context.resolveSession(accessToken);
+  }
+
+  async function ensureVideoVisibleForViewer(videoId: string, accessToken: string | null): Promise<{ video: VideoListItem; session: AuthSession | null }> {
+    const video = await context.videos.findById(videoId);
+    if (!video || video.status !== "ready") {
+      throw new DomainError("Public video not found.", "PUBLIC_VIDEO_NOT_FOUND", 404);
+    }
+
+    const session = await resolveViewerSession(accessToken);
+    const sameOrganization = session?.user.organizationId === video.organizationId;
+
+    if (video.access === "public") {
+      return { video, session };
+    }
+
+    if (!session || !sameOrganization) {
+      throw new DomainError("Authentication required.", "UNAUTHORIZED", 401);
+    }
+
+    return { video, session };
+  }
+
+  async function generateTranscriptForVideo(videoId: string, input: { markProcessing: boolean }): Promise<TranscriptRecord> {
+    const video = await context.videos.findById(videoId);
+    if (!video) {
+      throw new DomainError("Video not found.", "VIDEO_NOT_FOUND", 404);
+    }
+
+    const sourcePath = store.absoluteVideoPath(video.storageKey);
+    try {
+      await stat(sourcePath);
+    } catch {
+      throw new DomainError("Video file not found on disk.", "VIDEO_FILE_NOT_FOUND", 404);
+    }
+
+    if (input.markProcessing) {
+      const processingTimestamp = context.clock.now().toISOString();
+      await store.update((state) => {
+        const existing = state.transcripts.find((item) => item.videoId === videoId);
+        if (existing) {
+          existing.status = "processing";
+          existing.errorMessage = null;
+          existing.updatedAt = processingTimestamp;
+          existing.segments = [];
+          return;
+        }
+
+        state.transcripts.push({
+          id: context.ids.id("transcript"),
+          videoId,
+          language: "ru",
+          status: "processing",
+          errorMessage: null,
+          createdAt: processingTimestamp,
+          updatedAt: processingTimestamp,
+          segments: []
+        });
+      });
+    }
+
+    let draft: Awaited<ReturnType<typeof resolveTranscriptDraft>>;
+    try {
+      draft = await resolveTranscriptDraft(environment, {
+        absoluteVideoPath: sourcePath,
+        video: {
+          id: video.id,
+          title: video.title,
+          originalFilename: video.originalFilename,
+          durationSeconds: video.durationSeconds,
+          tags: video.tags
+        }
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "STT service is unavailable. Start local STT and retry transcript generation.";
+      const failedAt = context.clock.now().toISOString();
+
+      await store.update((state) => {
+        const existing = state.transcripts.find((item) => item.videoId === videoId);
+        if (existing) {
+          existing.status = "error";
+          existing.errorMessage = message;
+          existing.updatedAt = failedAt;
+          existing.segments = [];
+          return;
+        }
+
+        state.transcripts.push({
+          id: context.ids.id("transcript"),
+          videoId,
+          language: "ru",
+          status: "error",
+          errorMessage: message,
+          createdAt: failedAt,
+          updatedAt: failedAt,
+          segments: []
+        });
+      });
+
+      throw new DomainError(message, "TRANSCRIPT_GENERATION_FAILED", 502);
+    }
+
+    const now = context.clock.now().toISOString();
+
+    return store.update((state) => {
+      const existing = state.transcripts.find((item) => item.videoId === videoId);
+      const transcriptId = existing?.id ?? context.ids.id("transcript");
+      const segments: TranscriptSegment[] = draft.segments.map((segment, index) => ({
+        id: context.ids.id("tseg"),
+        transcriptId,
+        index,
+        startTime: segment.startTime,
+        endTime: segment.endTime,
+        text: segment.text,
+        createdAt: now
+      }));
+
+      const next: TranscriptRecord = {
+        id: transcriptId,
+        videoId,
+        language: draft.language,
+        status: "completed",
+        errorMessage: null,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+        segments
+      };
+
+      state.transcripts = state.transcripts.filter((item) => item.videoId !== videoId);
+      state.transcripts.push(next);
+      return next;
+    });
+  }
+
+  async function generateChaptersForVideo(videoId: string): Promise<VideoChapter[]> {
+    const transcript = await findTranscriptRecord(videoId);
+    if (!transcript || transcript.status !== "completed") {
+      return [];
+    }
+
+    const drafts = buildChaptersFromTranscript(transcript);
+    const now = context.clock.now().toISOString();
+
+    return store.update((state) => {
+      state.chapters = state.chapters.filter((chapter) => chapter.videoId !== videoId);
+      const next = drafts.map((chapter) => ({
+        id: context.ids.id("chapter"),
+        videoId,
+        title: chapter.title,
+        startTime: chapter.startTime,
+        endTime: chapter.endTime,
+        summary: chapter.summary,
+        index: chapter.index,
+        createdAt: now,
+        updatedAt: now
+      }));
+      state.chapters.push(...next);
+      return next;
+    });
+  }
+
+  async function claimNextRenderJobId(): Promise<string | null> {
+    const staleAfterMs = 5 * 60 * 1000;
+    return store.update((draft) => {
+      const now = context.clock.now();
+      const nowIso = now.toISOString();
+      const candidate = draft.renderJobs.find((job) => {
+        if (job.status === "pending") {
+          return true;
+        }
+        if (job.status !== "processing") {
+          return false;
+        }
+        const updatedAt = new Date(job.updatedAt);
+        return Number.isFinite(updatedAt.getTime()) && now.getTime() - updatedAt.getTime() > staleAfterMs;
+      });
+
+      if (!candidate) {
+        return null;
+      }
+
+      candidate.status = "processing";
+      candidate.progress = Math.max(1, candidate.progress ?? 0);
+      candidate.error = null;
+      candidate.updatedAt = nowIso;
+      return candidate.id;
+    });
+  }
+
+  async function claimNextTranscriptVideoId(): Promise<string | null> {
+    return store.update((draft) => {
+      const now = context.clock.now().toISOString();
+      const transcript = draft.transcripts.find((item) => item.status === "pending");
+      if (!transcript) {
+        return null;
+      }
+      transcript.status = "processing";
+      transcript.errorMessage = null;
+      transcript.updatedAt = now;
+      transcript.segments = [];
+      return transcript.videoId;
+    });
+  }
+
+  async function claimNextChapterVideoId(): Promise<string | null> {
+    const state = await store.read();
+    const completedByVideoId = new Set(
+      state.transcripts
+        .filter((item) => item.status === "completed" && item.segments.length > 0)
+        .map((item) => item.videoId)
+    );
+
+    for (const videoId of completedByVideoId) {
+      const hasChapters = state.chapters.some((chapter) => chapter.videoId === videoId);
+      if (!hasChapters) {
+        return videoId;
+      }
+    }
+
+    return null;
+  }
+
   return {
     environment,
     context,
     async getSessionFromAccessToken(accessToken) {
       return accessToken ? context.resolveSession(accessToken) : null;
+    },
+    async runBackgroundCycle(input) {
+      const maxRenderJobs = Math.max(0, input?.maxRenderJobs ?? 1);
+      const maxTranscriptJobs = Math.max(0, input?.maxTranscriptJobs ?? 1);
+      const maxChapterJobs = Math.max(0, input?.maxChapterJobs ?? 1);
+
+      let processedRenderJobs = 0;
+      let processedTranscriptJobs = 0;
+      let processedChapterJobs = 0;
+
+      for (let index = 0; index < maxRenderJobs; index += 1) {
+        const jobId = await claimNextRenderJobId();
+        if (!jobId) {
+          break;
+        }
+        await processRenderJob(jobId);
+        processedRenderJobs += 1;
+      }
+
+      for (let index = 0; index < maxTranscriptJobs; index += 1) {
+        const videoId = await claimNextTranscriptVideoId();
+        if (!videoId) {
+          break;
+        }
+        try {
+          await generateTranscriptForVideo(videoId, { markProcessing: false });
+        } catch {
+          // Errors are persisted in transcript state by generateTranscriptForVideo.
+        }
+        processedTranscriptJobs += 1;
+      }
+
+      for (let index = 0; index < maxChapterJobs; index += 1) {
+        const videoId = await claimNextChapterVideoId();
+        if (!videoId) {
+          break;
+        }
+        await generateChaptersForVideo(videoId);
+        processedChapterJobs += 1;
+      }
+
+      return { processedRenderJobs, processedTranscriptJobs, processedChapterJobs };
+    },
+    async requestPasswordReset(input) {
+      const email = input.email.trim().toLowerCase();
+      if (!email) {
+        throw new DomainError("Email is required.", "INVALID_INPUT", 400);
+      }
+
+      const user = await context.users.findByEmail(email);
+      if (!user) {
+        return {
+          success: true,
+          message: "Если аккаунт с таким email существует, код сброса уже отправлен администратору."
+        };
+      }
+
+      const token = randomBytes(20).toString("hex");
+      const now = context.clock.now();
+      const nowIso = now.toISOString();
+      const expiresAt = new Date(now.getTime() + 1000 * 60 * 30).toISOString();
+
+      await store.update((draft) => {
+        draft.passwordResetTokens = draft.passwordResetTokens.filter((item) => item.userId !== user.id);
+        draft.passwordResetTokens.push({
+          id: context.ids.id("pwdreset"),
+          userId: user.id,
+          token,
+          expiresAt,
+          consumedAt: null,
+          createdAt: nowIso
+        });
+      });
+
+      if (environment.nodeEnv === "production") {
+        console.log(
+          JSON.stringify(
+            {
+              service: "qreata-box-api",
+              event: "password-reset-token-created",
+              email,
+              token,
+              expiresAt
+            },
+            null,
+            2
+          )
+        );
+      }
+
+      return {
+        success: true,
+        message:
+          environment.nodeEnv === "production"
+            ? "Код сброса создан. Обратитесь к администратору инстанса для получения кода."
+            : "Код сброса создан. Используйте его в форме нового пароля.",
+        resetToken: environment.nodeEnv === "production" ? undefined : token
+      };
+    },
+    async resetPassword(input) {
+      const token = input.token.trim();
+      const nextPassword = input.newPassword;
+      if (!token) {
+        throw new DomainError("Reset token is required.", "RESET_TOKEN_REQUIRED", 400);
+      }
+      if (nextPassword.trim().length < 8) {
+        throw new DomainError("Password must contain at least 8 characters.", "WEAK_PASSWORD", 400);
+      }
+
+      const updated = await store.update((draft) => {
+        const tokenRecord = draft.passwordResetTokens.find((item) => item.token === token && item.consumedAt === null);
+        if (!tokenRecord) {
+          return null;
+        }
+        if (new Date(tokenRecord.expiresAt) <= context.clock.now()) {
+          return null;
+        }
+
+        const user = draft.users.find((item) => item.id === tokenRecord.userId);
+        if (!user) {
+          return null;
+        }
+
+        user.passwordHash = passwords.hash(nextPassword);
+        tokenRecord.consumedAt = context.clock.now().toISOString();
+        for (const session of draft.sessions) {
+          if (session.userId === user.id) {
+            session.revokedAt = context.clock.now().toISOString();
+          }
+        }
+
+        return true;
+      });
+
+      if (!updated) {
+        throw new DomainError("Reset token is invalid or expired.", "INVALID_RESET_TOKEN", 400);
+      }
+
+      return {
+        success: true,
+        message: "Пароль успешно обновлён."
+      };
     },
     async listFolders(accessToken) {
       const user = await context.ensureUser(accessToken);
@@ -1271,101 +1537,8 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
       return { transcript: await findTranscriptRecord(videoId) };
     },
     async generateTranscript(accessToken, videoId) {
-      const video = await context.getVideo(accessToken, videoId);
-      const source = await this.resolveVideoFile(videoId, accessToken);
-      const processingTimestamp = context.clock.now().toISOString();
-
-      await store.update((state) => {
-        const existing = state.transcripts.find((item) => item.videoId === videoId);
-        if (existing) {
-          existing.status = "processing";
-          existing.errorMessage = null;
-          existing.updatedAt = processingTimestamp;
-          existing.segments = [];
-          return;
-        }
-
-        state.transcripts.push({
-          id: context.ids.id("transcript"),
-          videoId,
-          language: "ru",
-          status: "processing",
-          errorMessage: null,
-          createdAt: processingTimestamp,
-          updatedAt: processingTimestamp,
-          segments: []
-        });
-      });
-
-      let draft: Awaited<ReturnType<typeof resolveTranscriptDraft>>;
-      try {
-        draft = await resolveTranscriptDraft(environment, {
-          absoluteVideoPath: source.absolutePath,
-          video
-        });
-      } catch (error) {
-        const message =
-          error instanceof Error
-            ? error.message
-            : "STT service is unavailable. Start local STT and retry transcript generation.";
-        const failedAt = context.clock.now().toISOString();
-
-        await store.update((state) => {
-          const existing = state.transcripts.find((item) => item.videoId === videoId);
-          if (existing) {
-            existing.status = "error";
-            existing.errorMessage = message;
-            existing.updatedAt = failedAt;
-            existing.segments = [];
-            return;
-          }
-
-          state.transcripts.push({
-            id: context.ids.id("transcript"),
-            videoId,
-            language: "ru",
-            status: "error",
-            errorMessage: message,
-            createdAt: failedAt,
-            updatedAt: failedAt,
-            segments: []
-          });
-        });
-
-        throw new DomainError(message, "TRANSCRIPT_GENERATION_FAILED", 502);
-      }
-
-      const now = context.clock.now().toISOString();
-
-      const transcript = await store.update((state) => {
-        const existing = state.transcripts.find((item) => item.videoId === videoId);
-        const transcriptId = existing?.id ?? context.ids.id("transcript");
-        const segments: TranscriptSegment[] = draft.segments.map((segment, index) => ({
-          id: context.ids.id("tseg"),
-          transcriptId,
-          index,
-          startTime: segment.startTime,
-          endTime: segment.endTime,
-          text: segment.text,
-          createdAt: now
-        }));
-
-        const next: TranscriptRecord = {
-          id: transcriptId,
-          videoId,
-          language: draft.language,
-          status: "completed",
-          errorMessage: null,
-          createdAt: existing?.createdAt ?? now,
-          updatedAt: now,
-          segments
-        };
-
-        state.transcripts = state.transcripts.filter((item) => item.videoId !== videoId);
-        state.transcripts.push(next);
-        return next;
-      });
-
+      await context.getVideo(accessToken, videoId);
+      const transcript = await generateTranscriptForVideo(videoId, { markProcessing: true });
       return { success: true, transcript };
     },
     async listChapters(accessToken, videoId) {
@@ -1377,27 +1550,8 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
     },
     async generateChapters(accessToken, videoId) {
       await context.getVideo(accessToken, videoId);
-      const transcript = await ensureCompletedTranscript(accessToken, videoId);
-      const drafts = buildChaptersFromTranscript(transcript);
-      const now = context.clock.now().toISOString();
-
-      const chapters = await store.update((state) => {
-        state.chapters = state.chapters.filter((chapter) => chapter.videoId !== videoId);
-        const next = drafts.map((chapter) => ({
-          id: context.ids.id("chapter"),
-          videoId,
-          title: chapter.title,
-          startTime: chapter.startTime,
-          endTime: chapter.endTime,
-          summary: chapter.summary,
-          index: chapter.index,
-          createdAt: now,
-          updatedAt: now
-        }));
-        state.chapters.push(...next);
-        return next;
-      });
-
+      await ensureCompletedTranscript(accessToken, videoId);
+      const chapters = await generateChaptersForVideo(videoId);
       return { success: true, chapters };
     },
     async listScenarios(accessToken) {
@@ -1616,7 +1770,6 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
         return next;
       });
 
-      void processRenderJob(job.id);
       return { success: true, jobId: job.id };
     },
     async getRenderJob(accessToken, jobId) {
@@ -1787,7 +1940,7 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
       await store.update((draft) => {
         const existingTranscript = draft.transcripts.find((item) => item.videoId === video.id);
         if (existingTranscript) {
-          existingTranscript.status = "processing";
+          existingTranscript.status = "pending";
           existingTranscript.errorMessage = null;
           existingTranscript.updatedAt = transcriptProcessingTimestamp;
           existingTranscript.segments = [];
@@ -1796,7 +1949,7 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
             id: context.ids.id("transcript"),
             videoId: video.id,
             language: "ru",
-            status: "processing",
+            status: "pending",
             errorMessage: null,
             createdAt: transcriptProcessingTimestamp,
             updatedAt: transcriptProcessingTimestamp,
@@ -1808,36 +1961,6 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
       });
 
       await store.removeUploadWorkspace(uploadId);
-
-      queueMicrotask(() => {
-        void (async () => {
-          try {
-            await this.generateTranscript(accessToken, video.id);
-            await this.generateChapters(accessToken, video.id);
-          } catch (error) {
-            const message = error instanceof Error ? error.message : "Transcript generation failed.";
-            await store.update((draft) => {
-              const transcript = draft.transcripts.find((item) => item.videoId === video.id);
-              if (transcript) {
-                transcript.status = "error";
-                transcript.errorMessage = message;
-                transcript.updatedAt = context.clock.now().toISOString();
-              } else {
-                draft.transcripts.push({
-                  id: context.ids.id("transcript"),
-                  videoId: video.id,
-                  language: "ru",
-                  status: "error",
-                  errorMessage: message,
-                  createdAt: context.clock.now().toISOString(),
-                  updatedAt: context.clock.now().toISOString(),
-                  segments: []
-                });
-              }
-            });
-          }
-        })();
-      });
 
       return {
         uploadId,
@@ -1875,11 +1998,8 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
       }
       return { video, absolutePath, size: fileInfo.size };
     },
-    async getPublicVideo(videoId) {
-      const video = await context.videos.findById(videoId);
-      if (!video || video.status !== "ready") {
-        throw new DomainError("Public video not found.", "PUBLIC_VIDEO_NOT_FOUND", 404);
-      }
+    async getPublicVideo(videoId, accessToken = null) {
+      const { video } = await ensureVideoVisibleForViewer(videoId, accessToken);
 
       return {
         video: {
@@ -1891,47 +2011,36 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
           status: video.status,
           thumbnailUrl: video.thumbnailUrl,
           playbackUrl: `/api/public/videos/${video.id}/stream`,
+          access: video.access,
           createdAt: video.createdAt
         }
       };
     },
-    async getPublicTranscript(videoId) {
-      const video = await context.videos.findById(videoId);
-      if (!video || video.status !== "ready") {
-        throw new DomainError("Public video not found.", "PUBLIC_VIDEO_NOT_FOUND", 404);
-      }
+    async getPublicTranscript(videoId, accessToken = null) {
+      await ensureVideoVisibleForViewer(videoId, accessToken);
 
       const state = await store.read();
       const transcript = state.transcripts.find((item) => item.videoId === videoId) ?? null;
       return { transcript };
     },
-    async listPublicChapters(videoId) {
-      const video = await context.videos.findById(videoId);
-      if (!video || video.status !== "ready") {
-        throw new DomainError("Public video not found.", "PUBLIC_VIDEO_NOT_FOUND", 404);
-      }
+    async listPublicChapters(videoId, accessToken = null) {
+      await ensureVideoVisibleForViewer(videoId, accessToken);
 
       const state = await store.read();
       return state.chapters
         .filter((chapter) => chapter.videoId === videoId)
         .sort((left, right) => left.startTime - right.startTime);
     },
-    async listPublicDocuments(videoId) {
-      const video = await context.videos.findById(videoId);
-      if (!video || video.status !== "ready") {
-        throw new DomainError("Public video not found.", "PUBLIC_VIDEO_NOT_FOUND", 404);
-      }
+    async listPublicDocuments(videoId, accessToken = null) {
+      await ensureVideoVisibleForViewer(videoId, accessToken);
 
       const state = await store.read();
       return state.documents
         .filter((document) => document.videoId === videoId && document.isPublic)
         .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
     },
-    async resolvePublicVideoFile(videoId) {
-      const video = await context.videos.findById(videoId);
-      if (!video || video.status !== "ready") {
-        throw new DomainError("Public video not found.", "PUBLIC_VIDEO_NOT_FOUND", 404);
-      }
+    async resolvePublicVideoFile(videoId, accessToken = null) {
+      const { video } = await ensureVideoVisibleForViewer(videoId, accessToken);
 
       const absolutePath = store.absoluteVideoPath(video.storageKey);
       let fileInfo;
@@ -1943,25 +2052,20 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
 
       return { video, absolutePath, size: fileInfo.size };
     },
-    async recordView(input) {
-      const video = await context.videos.findById(input.videoId);
-      if (!video || video.status !== "ready") {
-        throw new DomainError("Video not found.", "VIDEO_NOT_FOUND", 404);
-      }
+    async recordView(accessToken, input) {
+      const { video, session } = await ensureVideoVisibleForViewer(input.videoId, accessToken);
+      const resolvedViewerId = session?.user.id ?? input.viewerId?.trim() ?? null;
+      const resolvedAnonymousId = !resolvedViewerId ? input.anonymousId?.trim() ?? null : null;
 
-      const viewerKey = input.viewerId?.trim()
-        ? `user:${input.viewerId.trim()}`
-        : input.anonymousId?.trim()
-          ? `anon:${input.anonymousId.trim()}`
-          : null;
-
-      if (!viewerKey) {
+      if (!resolvedViewerId && !resolvedAnonymousId) {
         throw new DomainError("viewerId or anonymousId is required.", "VIEWER_REQUIRED", 400);
       }
 
-      if (input.viewerId?.trim() === video.ownerUserId) {
+      if (resolvedViewerId === video.ownerUserId) {
         return { recorded: false, reason: "owner" };
       }
+
+      const viewerKey = resolvedViewerId ? `user:${resolvedViewerId}` : `anon:${resolvedAnonymousId!}`;
 
       const recorded = await store.update((draft) => {
         const duplicate = draft.views.find((view) => view.videoId === input.videoId && view.viewerKey === viewerKey);
@@ -1981,10 +2085,14 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
 
       return recorded ? { recorded: true } : { recorded: false, reason: "duplicate" };
     },
-    async getViewStats(videoId) {
+    async getViewStats(accessToken, videoId) {
+      const user = await context.ensureUser(accessToken);
       const video = await context.videos.findById(videoId);
       if (!video || video.status !== "ready") {
         throw new DomainError("Video not found.", "VIDEO_NOT_FOUND", 404);
+      }
+      if (video.ownerUserId !== user.id) {
+        throw new DomainError("Only the owner can view stats.", "FORBIDDEN", 403);
       }
 
       const state = await store.read();
@@ -2036,11 +2144,8 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
           };
         });
     },
-    async listComments(videoId) {
-      const video = await context.videos.findById(videoId);
-      if (!video || video.status !== "ready") {
-        throw new DomainError("Video not found.", "VIDEO_NOT_FOUND", 404);
-      }
+    async listComments(videoId, accessToken) {
+      await ensureVideoVisibleForViewer(videoId, accessToken);
 
       const state = await store.read();
       const emailByUserId = new Map(state.users.map((record) => [record.id, record.email] as const));
@@ -2050,15 +2155,11 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
         .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
         .map((comment) => ({
           ...comment,
-          userEmail: emailByUserId.get(comment.userId) ?? null
+          userEmail: comment.userId ? (emailByUserId.get(comment.userId) ?? null) : null
         }));
     },
     async createComment(accessToken, videoId, input) {
-      const user = await context.ensureUser(accessToken);
-      const video = await context.videos.findById(videoId);
-      if (!video || video.status !== "ready") {
-        throw new DomainError("Video not found.", "VIDEO_NOT_FOUND", 404);
-      }
+      const { video, session } = await ensureVideoVisibleForViewer(videoId, accessToken);
 
       const content = normalizeName(input.content ?? "", 2000);
       if (!content) {
@@ -2076,7 +2177,7 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
         const comment: CommentRecord = {
           id: context.ids.id("comment"),
           videoId,
-          userId: user.id,
+          userId: session?.user.id ?? null,
           content,
           timestamp,
           createdAt: now,
@@ -2087,7 +2188,7 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
 
         return {
           ...comment,
-          userEmail: user.email
+          userEmail: session?.user.email ?? null
         };
       });
     },

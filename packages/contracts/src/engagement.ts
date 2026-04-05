@@ -21,7 +21,7 @@ export interface VideoViewersResponse {
 export interface VideoComment {
   id: string;
   videoId: string;
-  userId: string;
+  userId: string | null;
   content: string;
   timestamp: number;
   createdAt: string;

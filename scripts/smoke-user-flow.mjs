@@ -3,9 +3,10 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 
 const apiBaseUrl = process.env.QREATA_BOX_SMOKE_API_URL ?? process.env.QREATA_BOX_API_URL ?? "http://127.0.0.1:4010";
-const email = process.env.QREATA_BOX_SMOKE_EMAIL ?? "demo@qreata.box";
-const password = process.env.QREATA_BOX_SMOKE_PASSWORD ?? "demo12345";
+const email = process.env.QREATA_BOX_SMOKE_EMAIL ?? `smoke+${Date.now()}@qreata.box`;
+const password = process.env.QREATA_BOX_SMOKE_PASSWORD ?? "smoke12345";
 const uploadPath = process.env.QREATA_BOX_SMOKE_UPLOAD_PATH ?? "/tmp/qreata-box-smoke-video.mp4";
+const workerToken = process.env.QREATA_BOX_SMOKE_WORKER_TOKEN ?? process.env.QREATA_BOX_WORKER_TOKEN ?? "qreata-box-worker";
 
 function ensureSmokeVideo(filePath) {
   if (process.env.QREATA_BOX_SMOKE_UPLOAD_PATH && fs.existsSync(filePath)) {
@@ -65,14 +66,31 @@ async function api(pathname, init = {}, accessToken) {
   return payload;
 }
 
+async function expectStatus(pathname, expectedStatus, init = {}) {
+  const response = await fetch(`${apiBaseUrl}${pathname}`, init);
+  if (response.status !== expectedStatus) {
+    const details = await response.text().catch(() => "");
+    throw new Error(`Expected ${expectedStatus} for ${pathname}, got ${response.status}. ${details}`);
+  }
+  return response;
+}
+
 async function main() {
   ensureSmokeVideo(uploadPath);
   const fileStats = fs.statSync(uploadPath);
 
-  const login = await api("/api/auth/login", {
-    method: "POST",
-    body: JSON.stringify({ email, password })
-  });
+  let login;
+  try {
+    login = await api("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password })
+    });
+  } catch {
+    login = await api("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ email, password, scope: "web" })
+    });
+  }
   const accessToken = login.session.accessToken;
 
   const upload = await api(
@@ -162,6 +180,13 @@ async function main() {
 
   let renderJob = null;
   for (let index = 0; index < 12; index += 1) {
+    await api(
+      "/api/system/background/run",
+      {
+        method: "POST",
+        headers: { "x-qreata-worker-token": workerToken }
+      }
+    );
     renderJob = await api(`/api/videos/render/${render.jobId}`, { method: "GET" }, accessToken);
     if (renderJob.job.status === "completed") {
       break;
@@ -172,6 +197,49 @@ async function main() {
   if (!renderJob || renderJob.job.status !== "completed") {
     throw new Error(`Render job did not complete: ${JSON.stringify(renderJob)}`);
   }
+
+  await expectStatus(`/api/public/videos/${videoId}`, 401);
+  await expectStatus(`/api/videos/${videoId}/comments`, 401);
+  await expectStatus(`/api/views/stats?videoId=${videoId}`, 401);
+
+  const secondEmail = `smoke-collab+${Date.now()}@qreata.box`;
+  const secondPassword = "smoke12345";
+  let secondLogin;
+  try {
+    secondLogin = await api("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email: secondEmail, password: secondPassword })
+    });
+  } catch {
+    secondLogin = await api("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ email: secondEmail, password: secondPassword, scope: "web" })
+    });
+  }
+  const secondAccessToken = secondLogin.session.accessToken;
+
+  await api(`/api/public/videos/${videoId}`, { method: "GET" }, accessToken);
+  await api(`/api/public/videos/${videoId}`, { method: "GET" }, secondAccessToken);
+  await expectStatus(`/api/views/stats?videoId=${videoId}`, 403, {
+    headers: { Authorization: `Bearer ${secondAccessToken}` }
+  });
+
+  await api(
+    `/api/videos/${videoId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ access: "public" })
+    },
+    accessToken
+  );
+
+  await expectStatus(`/api/public/videos/${videoId}`, 200);
+  await expectStatus(`/api/videos/${videoId}/comments`, 200);
+  await expectStatus(`/api/videos/${videoId}/comments`, 201, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content: "Анонимный smoke-комментарий", timestamp: 1 })
+  });
 
   const documents = await api(`/api/ai/documents?videoId=${videoId}`, { method: "GET" }, accessToken);
   const dashboard = await api("/api/dashboard/stats?period=30", { method: "GET" }, accessToken);
