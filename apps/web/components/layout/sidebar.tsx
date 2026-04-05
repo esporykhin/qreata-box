@@ -34,7 +34,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { boxApiFetch } from "@/lib/box-api";
+import { BOX_API_URL, boxApiFetch } from "@/lib/box-api";
 import { useToast } from "@/components/ui/use-toast";
 import type { CreateFolderRequest, VideoFolder, VideoFoldersResponse } from "@qreata-box/contracts";
 
@@ -63,6 +63,21 @@ export function Sidebar() {
     queryKey: ["video-folders"],
     queryFn: async () => (await boxApiFetch<VideoFoldersResponse>("/api/video-folders")).folders,
   });
+
+  const { data: sessionData } = useQuery({
+    queryKey: ["session-role"],
+    queryFn: async () => boxApiFetch<{ role: string | null }>("/api/auth/session"),
+    staleTime: 60_000,
+  });
+
+  const { data: branding } = useQuery({
+    queryKey: ["branding"],
+    queryFn: async () => boxApiFetch<{ productName: string; hasLogo: boolean }>("/api/branding"),
+    staleTime: 60_000,
+  });
+
+  const isAdmin = sessionData?.role === "admin";
+  const productName = branding?.productName || "Qreata Box";
 
   const foldersByParent = useMemo(() => {
     const map = new Map<string, VideoFolder[]>();
@@ -126,11 +141,11 @@ export function Sidebar() {
     { icon: LayoutDashboard, label: "Дашборд", path: "/dashboard" },
     { icon: Video, label: "Мои видео", path: "/my-videos" },
     { icon: Sparkles, label: "Промпты", path: "/scenarios" },
-    { icon: Users, label: "Сотрудники", path: "/employees" },
+    ...(isAdmin ? [{ icon: Users, label: "Сотрудники", path: "/employees" }] : []),
   ];
 
   const bottomMenuItems = [
-    { icon: Settings, label: "Настройки", path: "/settings" },
+    ...(isAdmin ? [{ icon: Settings, label: "Настройки", path: "/settings" }] : []),
     { icon: User2, label: "Аккаунт", path: "/account" },
   ];
 
@@ -286,8 +301,8 @@ export function Sidebar() {
     <div className="flex h-full flex-col px-3 py-6">
       <Link href="/" className="mb-8 px-3" onClick={onItemClick}>
         <div className="flex items-center gap-3">
-          <Image src="/logo.png" alt="Qreata" width={40} height={40} className="rounded-xl shadow-lg" />
-          <h1 className="text-2xl font-bold text-qreata-dark">Qreata</h1>
+          <Image src={branding?.hasLogo ? `${BOX_API_URL}/api/branding/logo` : "/logo.png"} alt={productName} width={40} height={40} className="rounded-xl shadow-lg" />
+          <h1 className="text-2xl font-bold text-qreata-dark">{productName}</h1>
         </div>
       </Link>
 

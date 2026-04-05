@@ -209,8 +209,8 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse)
 
     if (method === "GET" && path === "/api/auth/session") {
       const session = await runtime.getSessionFromAccessToken(accessToken);
-      const body: SessionResponse = { authenticated: !!session, session };
-      writeJson(response, 200, body);
+      const role = session ? await runtime.getUserRole(session.user.id) : null;
+      writeJson(response, 200, { authenticated: !!session, session, role });
       return;
     }
 
@@ -666,6 +666,11 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse)
     if (method === "POST" && path === "/api/settings/branding/logo") {
       const buffer = await readBuffer(request);
       writeJson(response, 200, await runtime.uploadBrandingLogo(requireAccessToken(accessToken), buffer));
+      return;
+    }
+
+    if (method === "GET" && path === "/api/branding") {
+      writeJson(response, 200, await runtime.getPublicBranding());
       return;
     }
 

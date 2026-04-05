@@ -2504,14 +2504,24 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
       }
     },
 
-    async getBrandingSettings(accessToken: string) {
-      await context.ensureUser(accessToken);
+    async getUserRole(userId: string): Promise<"admin" | "user"> {
+      const state = await store.read();
+      const user = state.users.find((u) => u.id === userId);
+      return user?.role === "admin" ? "admin" : "user";
+    },
+
+    async getPublicBranding() {
       const state = await store.read();
       const hasLogo = await existsFile(join(environment.dataDir, "branding", "logo.png"));
       return {
         productName: state.brandingSettings?.productName || "Qreata Box",
         hasLogo,
       };
+    },
+
+    async getBrandingSettings(accessToken: string) {
+      await context.ensureUser(accessToken);
+      return this.getPublicBranding();
     },
 
     async updateBrandingSettings(accessToken: string, input: { productName?: string }) {
