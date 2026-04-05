@@ -513,6 +513,12 @@ class JsonStateStore {
         smtpSettings: parsed.smtpSettings ?? undefined,
       };
       this.cache.scenarios = mergeSystemScenarios(this.cache.scenarios);
+
+      // Migration: assign admin role to first user if no one has a role
+      if (this.cache.users.length > 0 && !this.cache.users.some((u) => u.role)) {
+        this.cache.users[0].role = "admin";
+        await this.persist();
+      }
     } catch {
       this.cache = this.createSeedState();
       await this.persist();
