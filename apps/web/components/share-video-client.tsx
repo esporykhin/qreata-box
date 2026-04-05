@@ -1165,7 +1165,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
           <div className="flex h-12 items-center justify-between lg:h-14">
             <Link href={session ? "/my-videos" : "/auth"} className="flex items-center gap-2">
               <Image src={branding.logoUrl} alt={branding.productName} width={28} height={28} className="rounded-lg lg:w-8 lg:h-8" />
-              <span className="hidden text-base font-semibold text-qreata-dark sm:inline lg:text-lg">Qreata</span>
+              <span className="hidden text-base font-semibold text-qreata-dark sm:inline lg:text-lg">{branding.productName}</span>
             </Link>
 
             <div className="flex min-w-0 flex-1 items-center justify-center gap-2 px-2 lg:gap-3">
