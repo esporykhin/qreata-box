@@ -1915,6 +1915,22 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
         videosDir: store.videosDir
       });
       const finalStats = await stat(normalizedVideo.absolutePath);
+
+      let thumbnailUrl: string | null = null;
+      try {
+        const thumbPath = normalizedVideo.absolutePath.replace(/\.mp4$/, ".thumb.jpg");
+        await runCommand("ffmpeg", [
+          "-y", "-i", normalizedVideo.absolutePath,
+          "-ss", "1", "-vframes", "1",
+          "-vf", "scale=640:-2",
+          "-q:v", "4",
+          thumbPath
+        ]);
+        thumbnailUrl = `/api/videos/${video.id}/thumbnail`;
+      } catch {
+        // Thumbnail generation is best-effort; continue without it.
+      }
+
       const updatedVideo = await context.updateVideo(accessToken, video.id, {
         status: "ready"
       });
@@ -1926,6 +1942,7 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
           targetVideo.originalFilename = normalizedVideo.originalFilename;
           targetVideo.fileSizeBytes = finalStats.size;
           targetVideo.playbackUrl = `/api/videos/${video.id}/stream`;
+          targetVideo.thumbnailUrl = thumbnailUrl;
           targetVideo.updatedAt = context.clock.now().toISOString();
         }
 

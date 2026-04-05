@@ -1066,11 +1066,30 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
   }
 
   if (!video || error) {
+    const isAuthError = error?.includes("Authentication") || error?.includes("UNAUTHORIZED") || error?.includes("401");
     return (
-      <div className="min-h-screen bg-background p-4">
-        <Alert className="mx-auto mt-8 max-w-4xl border-rose-200 bg-rose-50 text-rose-700">
-          <AlertDescription>{error || "Видео не найдено. Проверьте ссылку и попробуйте снова."}</AlertDescription>
-        </Alert>
+      <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-slate-50 to-white p-6">
+        <div className="max-w-md space-y-4 text-center">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-slate-100">
+            <svg className="h-8 w-8 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
+            </svg>
+          </div>
+          <h1 className="text-xl font-semibold text-slate-900">
+            {isAuthError ? "Требуется доступ" : "Видео не найдено"}
+          </h1>
+          <p className="text-sm text-slate-500">
+            {isAuthError
+              ? "Это видео доступно только авторизованным сотрудникам. Обратитесь к человеку, который отправил вам ссылку, чтобы получить доступ."
+              : "Проверьте ссылку и попробуйте снова. Возможно, видео было удалено."}
+          </p>
+          <Link
+            href="/auth"
+            className="inline-flex items-center justify-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
+          >
+            {isAuthError ? "Войти в аккаунт" : "На главную"}
+          </Link>
+        </div>
       </div>
     );
   }

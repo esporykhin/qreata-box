@@ -388,6 +388,24 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse)
       return;
     }
 
+    const videoThumbnailMatch = path.match(/^\/api\/videos\/([^/]+)\/thumbnail$/);
+    if (videoThumbnailMatch && (method === "GET" || method === "HEAD")) {
+      try {
+        const resolved = await runtime.resolveVideoFile(decodeURIComponent(videoThumbnailMatch[1]), requireAccessToken(accessToken));
+        const thumbPath = resolved.absolutePath.replace(/\.mp4$/, ".thumb.jpg");
+        const thumbStat = statSync(thumbPath);
+        response.statusCode = 200;
+        response.setHeader("Content-Type", "image/jpeg");
+        response.setHeader("Content-Length", thumbStat.size);
+        response.setHeader("Cache-Control", "public, max-age=86400");
+        if (method === "HEAD") { response.end(); return; }
+        createReadStream(thumbPath).pipe(response);
+      } catch {
+        writeJson(response, 404, { error: "Thumbnail not found.", code: "NOT_FOUND" });
+      }
+      return;
+    }
+
     const videoMatch = path.match(/^\/api\/videos\/([^/]+)$/);
     const videoEditStateMatch = path.match(/^\/api\/videos\/([^/]+)\/edit-state$/);
     const videoTranscriptMatch = path.match(/^\/api\/videos\/([^/]+)\/transcript$/);

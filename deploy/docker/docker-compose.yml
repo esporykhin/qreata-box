@@ -37,6 +37,7 @@ services:
       - "127.0.0.1:${QREATA_BOX_STT_PUBLIC_PORT:-8081}:8080"
     volumes:
       - qreata_box_stt_models:/models
+      - qreata_box_api_data:/data:ro
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
       interval: 15s
