@@ -177,7 +177,7 @@ Rules:
       Authorization: `Bearer ${apiKey}`
     };
 
-    if (baseUrl.includes("openrouter.ai")) {
+    if (baseUrl.includes("openrouter.ai") && environment) {
       headers["HTTP-Referer"] = environment.appUrl;
       headers["X-Title"] = "Qreata Box";
     }
