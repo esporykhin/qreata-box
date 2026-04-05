@@ -221,9 +221,8 @@ export function SettingsPageClient() {
     try {
       const result = await boxApiFetch<{ success: boolean; error?: string }>("/api/settings/smtp/test", {
         method: "POST",
-        body: JSON.stringify(smtp),
       });
-      toast({ title: result.success ? "Подключение успешно" : "Ошибка подключения", description: result.message });
+      toast({ title: result.success ? "Подключение успешно" : "Ошибка подключения", description: result.error });
     } catch (requestError) {
       toast({ variant: "destructive", title: "Ошибка тестирования", description: getApiErrorMessage(requestError) });
     } finally {
