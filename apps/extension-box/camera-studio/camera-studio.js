@@ -1388,7 +1388,7 @@ async function handleRecordingStop() {
       throw new Error(uploadResult?.error || 'Не удалось загрузить запись');
     }
 
-    chrome.runtime.sendMessage({ type: 'OPEN_QREATA_PAGE', path: `/edit/${uploadResult.video.id}` });
+    chrome.runtime.sendMessage({ type: 'OPEN_QREATA_PAGE', path: `/share/${uploadResult.video.id}` });
 
     await chrome.runtime.sendMessage({ type: 'INVALIDATE_LIMITS_CACHE' });
 

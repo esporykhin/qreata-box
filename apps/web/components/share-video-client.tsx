@@ -251,8 +251,27 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
   }, [mode, videoId]);
 
   useEffect(() => {
+    if (!video || video.status === "ready") return;
+
+    const interval = window.setInterval(() => {
+      void (async () => {
+        try {
+          const response = await boxApiFetch<PublicVideoResponse>(`/api/public/videos/${videoId}`);
+          setVideo(response.video);
+          if (response.video.status === "ready") {
+            setPlaybackUrl(`${BOX_API_URL}/api/public/videos/${videoId}/stream`);
+            void loadPublicData();
+          }
+        } catch { /* ignore */ }
+      })();
+    }, 3000);
+
+    return () => window.clearInterval(interval);
+  }, [video?.status, videoId]);
+
+  useEffect(() => {
     recordAttemptedRef.current = false;
-  }, [videoId, mode]);
+  }, [videoId, mode];
 
   useEffect(() => {
     if (typeof window === "undefined") {
