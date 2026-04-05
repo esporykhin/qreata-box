@@ -111,7 +111,7 @@ export async function resolveTranscriptDraft(
   throw new Error(failureReason || "Failed to generate transcript via STT.");
 }
 
-export function buildChaptersFromTranscript(transcript: Transcript): Array<Omit<VideoChapter, "id" | "videoId" | "createdAt" | "updatedAt">> {
+function buildChaptersFallback(transcript: Transcript): Array<Omit<VideoChapter, "id" | "videoId" | "createdAt" | "updatedAt">> {
   const segments = [...transcript.segments].sort((left, right) => left.index - right.index);
   if (!segments.length) {
     return [];
@@ -135,6 +135,106 @@ export function buildChaptersFromTranscript(transcript: Transcript): Array<Omit<
   }
 
   return chapters;
+}
+
+export async function buildChaptersFromTranscript(
+  transcript: Transcript,
+  environment?: BoxEnvironmentShape
+): Promise<Array<Omit<VideoChapter, "id" | "videoId" | "createdAt" | "updatedAt">>> {
+  const segments = [...transcript.segments].sort((left, right) => left.index - right.index);
+  if (!segments.length) {
+    return [];
+  }
+
+  const baseUrl = environment?.llmBaseUrl?.trim().replace(/\/$/, "");
+  const apiKey = environment?.llmApiKey?.trim();
+
+  if (!baseUrl || !apiKey || apiKey === "dev-key") {
+    return buildChaptersFallback(transcript);
+  }
+
+  const transcriptText = segments
+    .map((s) => `[${s.startTime.toFixed(1)}s] ${s.text}`)
+    .join("\n");
+
+  const systemPrompt = `You are a video editor assistant. Analyze the transcript and split it into logical chapters based on topic changes.
+
+Return ONLY a JSON array. Each element must have:
+- "title": short chapter title (max 60 chars, in the language of the transcript)
+- "summary": 1-2 sentence summary (in the language of the transcript)
+- "startTime": number (seconds, from the first segment of this chapter)
+- "endTime": number (seconds, from the last segment of this chapter)
+
+Rules:
+- Create 2-8 chapters depending on content length and topic diversity
+- Chapters must cover the entire transcript without gaps or overlaps
+- Titles should be descriptive and specific, not generic like "Introduction"
+- Use the same language as the transcript for titles and summaries`;
+
+  try {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`
+    };
+
+    if (baseUrl.includes("openrouter.ai")) {
+      headers["HTTP-Referer"] = environment.appUrl;
+      headers["X-Title"] = "Qreata Box";
+    }
+
+    const response = await fetch(`${baseUrl}/chat/completions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        model: "google/gemini-2.0-flash-001",
+        stream: false,
+        temperature: 0.3,
+        max_tokens: 2000,
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: transcriptText }
+        ]
+      }),
+      signal: AbortSignal.timeout(30_000)
+    });
+
+    if (!response.ok) {
+      return buildChaptersFallback(transcript);
+    }
+
+    const payload = (await response.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+
+    const content = payload.choices?.[0]?.message?.content?.trim() ?? "";
+    const jsonMatch = content.match(/\[[\s\S]*\]/);
+    if (!jsonMatch) {
+      return buildChaptersFallback(transcript);
+    }
+
+    const parsed = JSON.parse(jsonMatch[0]) as Array<{
+      title?: string;
+      summary?: string;
+      startTime?: number;
+      endTime?: number;
+    }>;
+
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return buildChaptersFallback(transcript);
+    }
+
+    return parsed
+      .filter((ch) => typeof ch.startTime === "number" && typeof ch.endTime === "number" && ch.title)
+      .map((ch, i) => ({
+        title: (ch.title ?? `Chapter ${i + 1}`).slice(0, 72),
+        startTime: ch.startTime!,
+        endTime: ch.endTime!,
+        summary: (ch.summary ?? "").slice(0, 240) || null,
+        index: i
+      }));
+  } catch {
+    return buildChaptersFallback(transcript);
+  }
 }
 
 function buildGenerationPrompt(input: {

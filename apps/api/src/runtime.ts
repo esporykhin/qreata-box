@@ -1201,7 +1201,7 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
       return [];
     }
 
-    const drafts = buildChaptersFromTranscript(transcript);
+    const drafts = await buildChaptersFromTranscript(transcript, environment);
     const now = context.clock.now().toISOString();
 
     return store.update((state) => {
