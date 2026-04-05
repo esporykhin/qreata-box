@@ -1,5 +1,6 @@
 "use client";
 
+import { useBranding } from "@/hooks/use-branding";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
@@ -22,6 +23,7 @@ const NAV_ITEMS = [
 
 export function AppShell({ eyebrow, title, subtitle, children }: AppShellProps) {
   const pathname = usePathname();
+  const branding = useBranding();
   const useInternalLayout =
     pathname.startsWith("/dashboard") ||
     pathname.startsWith("/my-videos") ||
@@ -50,7 +52,7 @@ export function AppShell({ eyebrow, title, subtitle, children }: AppShellProps) 
           <Link href="/" className="brand">
             <span className="brand-mark">Q</span>
             <span className="brand-copy">
-              <strong>Qreata Box</strong>
+              <strong>{branding.productName}</strong>
               <small>Корпоративная коробка</small>
             </span>
           </Link>

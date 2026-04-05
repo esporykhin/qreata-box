@@ -1,5 +1,6 @@
 "use client";
 
+import { useBranding } from "@/hooks/use-branding";
 import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
 import { startTransition, useMemo, useState } from "react";
@@ -24,6 +25,7 @@ type AuthView = "auth" | "forgot-password";
 
 export function AuthForm() {
   const router = useRouter();
+  const branding = useBranding();
   const searchParams = useSearchParams();
 
   const signupPreferred = searchParams.get("signup") === "1";
@@ -147,9 +149,9 @@ export function AuthForm() {
 
         <CardHeader className="space-y-3">
           <div className="mb-2 flex justify-center">
-            <Image src="/logo.png" alt="Qreata" width={48} height={48} className="rounded-xl" />
+            <Image src={branding.logoUrl} alt={branding.productName} width={48} height={48} className="rounded-xl" />
           </div>
-          <CardTitle className="text-center text-3xl font-bold text-qreata-dark">Qreata</CardTitle>
+          <CardTitle className="text-center text-3xl font-bold text-qreata-dark">{branding.productName}</CardTitle>
           <CardDescription className="text-center text-slate-500">{subtitle}</CardDescription>
         </CardHeader>
 

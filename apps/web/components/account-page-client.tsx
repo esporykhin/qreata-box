@@ -1,5 +1,6 @@
 "use client";
 
+import { useBranding } from "@/hooks/use-branding";
 import { useEffect, useMemo, useState } from "react";
 import {
   Building2,
@@ -39,6 +40,7 @@ function formatStorage(bytes: number) {
 }
 
 export function AccountPageClient() {
+  const branding = useBranding();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [data, setData] = useState<AccountData | null>(null);
@@ -119,7 +121,7 @@ export function AccountPageClient() {
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                   <div className="space-y-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <CardTitle className="text-xl sm:text-2xl text-qreata-dark">Qreata Box</CardTitle>
+                      <CardTitle className="text-xl sm:text-2xl text-qreata-dark">{branding.productName}</CardTitle>
                       <Badge variant="secondary" className="rounded-full bg-slate-100 text-slate-700">
                         Self-hosted
                       </Badge>
@@ -343,7 +345,7 @@ export function AccountPageClient() {
                 <DialogHeader>
                   <DialogTitle>Установка расширения</DialogTitle>
                   <DialogDescription>
-                    Chrome-расширение для записи экрана и загрузки видео в вашу инсталляцию Qreata Box.
+                    Chrome-расширение для записи экрана и загрузки видео в вашу инсталляцию {branding.productName}.
                   </DialogDescription>
                 </DialogHeader>
                 <ol className="space-y-3 text-sm text-slate-700">

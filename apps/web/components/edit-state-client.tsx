@@ -1,5 +1,6 @@
 "use client";
 
+import { useBranding } from "@/hooks/use-branding";
 import Image from "next/image";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -298,6 +299,7 @@ function calculateZoomState(regions: VideoZoomRegion[], currentTime: number) {
 
 export function EditStateClient({ videoId }: EditStateClientProps) {
   const { toast } = useToast();
+  const branding = useBranding();
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const blurVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -1805,8 +1807,8 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
         <header className="flex-shrink-0 border-b border-slate-100 bg-white/80 px-3 py-2 backdrop-blur-xl sm:px-4 sm:py-3">
           <div className="mx-auto flex max-w-7xl items-center justify-between gap-2">
             <Link href="/my-videos" className="flex items-center gap-2">
-              <Image src="/logo.png" alt="Qreata" width={32} height={32} className="rounded-lg" />
-              <span className="hidden text-lg font-semibold text-qreata-dark sm:inline">Qreata</span>
+              <Image src={branding.logoUrl} alt={branding.productName} width={32} height={32} className="rounded-lg" />
+              <span className="hidden text-lg font-semibold text-qreata-dark sm:inline">{branding.productName}</span>
             </Link>
             <h1 className="max-w-md truncate text-sm font-medium text-qreata-dark">{title || "Видео"}</h1>
             <div className="w-24" />
@@ -1845,8 +1847,8 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2 sm:gap-4">
             <Link href="/my-videos" className="flex flex-shrink-0 items-center gap-2">
-              <Image src="/logo.png" alt="Qreata" width={32} height={32} className="rounded-lg" />
-              <span className="hidden text-lg font-semibold text-qreata-dark sm:inline">Qreata</span>
+              <Image src={branding.logoUrl} alt={branding.productName} width={32} height={32} className="rounded-lg" />
+              <span className="hidden text-lg font-semibold text-qreata-dark sm:inline">{branding.productName}</span>
             </Link>
             <div className="hidden h-6 w-px bg-slate-200 sm:block" />
             <Button variant="ghost" size="sm" className="hidden text-slate-600 hover:text-qreata-dark sm:flex" asChild>

@@ -1,5 +1,6 @@
 "use client";
 
+import { useBranding } from "@/hooks/use-branding";
 import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
 import { startTransition, useEffect, useState } from "react";
@@ -9,6 +10,7 @@ import type { ExtensionBridgeExchangeResponse } from "@qreata-box/contracts";
 
 export function ExtensionLoginClient() {
   const router = useRouter();
+  const branding = useBranding();
   const searchParams = useSearchParams();
   const [status, setStatus] = useState("Подключаем вход из расширения...");
   const [error, setError] = useState("");
@@ -48,7 +50,7 @@ export function ExtensionLoginClient() {
       <Card className="relative z-10 w-full max-w-md border-slate-200 shadow-xl">
         <CardHeader className="space-y-3">
           <div className="mb-2 flex justify-center">
-            <Image src="/logo.png" alt="Qreata" width={48} height={48} className="rounded-xl" />
+            <Image src={branding.logoUrl} alt={branding.productName} width={48} height={48} className="rounded-xl" />
           </div>
           <CardTitle className={`text-center text-xl ${error ? "text-red-600" : "text-qreata-dark"}`}>
             {error ? "Ошибка входа из расширения" : "Вход из расширения..."}

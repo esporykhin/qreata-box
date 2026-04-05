@@ -1,5 +1,6 @@
 "use client";
 
+import { useBranding } from "@/hooks/use-branding";
 import Image from "next/image";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -122,6 +123,7 @@ function mergeComments(current: VideoComment[], incoming: VideoComment[]) {
 
 export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
   const { toast } = useToast();
+  const branding = useBranding();
   const playerRef = useRef<BoxVideoPlayerHandle | null>(null);
   const recordAttemptedRef = useRef(false);
   const [video, setVideo] = useState<PublicVideoResponse["video"] | null>(null);
@@ -859,7 +861,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
           </div>
         ) : (
           <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-4 py-8 text-center text-sm text-slate-500">
-            Чтобы оставлять комментарии, войдите в коробочную версию Qreata.
+            Чтобы оставлять комментарии, войдите в систему.
           </div>
         )}
 
@@ -1101,8 +1103,8 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
           <div className="container mx-auto px-4">
             <div className="flex h-14 items-center justify-between">
               <Link href={session ? "/my-videos" : "/auth"} className="flex items-center gap-2">
-                <Image src="/logo.png" alt="Qreata" width={32} height={32} className="rounded-lg" />
-                <span className="text-lg font-semibold text-qreata-dark">Qreata</span>
+                <Image src={branding.logoUrl} alt={branding.productName} width={32} height={32} className="rounded-lg" />
+                <span className="text-lg font-semibold text-qreata-dark">{branding.productName}</span>
               </Link>
               <h1 className="max-w-md truncate text-sm font-medium text-qreata-dark">{video.title}</h1>
               <div className="w-24" />
@@ -1162,7 +1164,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
         <div className="container mx-auto px-3 lg:px-4">
           <div className="flex h-12 items-center justify-between lg:h-14">
             <Link href={session ? "/my-videos" : "/auth"} className="flex items-center gap-2">
-              <Image src="/logo.png" alt="Qreata" width={28} height={28} className="rounded-lg lg:w-8 lg:h-8" />
+              <Image src={branding.logoUrl} alt={branding.productName} width={28} height={28} className="rounded-lg lg:w-8 lg:h-8" />
               <span className="hidden text-base font-semibold text-qreata-dark sm:inline lg:text-lg">Qreata</span>
             </Link>
 
