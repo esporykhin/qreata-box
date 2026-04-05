@@ -259,8 +259,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
           const response = await boxApiFetch<PublicVideoResponse>(`/api/public/videos/${videoId}`);
           setVideo(response.video);
           if (response.video.status === "ready") {
-            setPlaybackUrl(`${BOX_API_URL}/api/public/videos/${videoId}/stream`);
-            void loadPublicData();
+            void load();
           }
         } catch { /* ignore */ }
       })();
