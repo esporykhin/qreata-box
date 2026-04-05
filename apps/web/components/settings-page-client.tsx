@@ -130,7 +130,7 @@ export function SettingsPageClient() {
         }
 
         if (smtpResponse) {
-          const r = smtpResponse as Record<string, unknown>;
+          const r = smtpResponse as unknown as Record<string, unknown>;
           setSmtp({
             enabled: (r.enabled as boolean) ?? false,
             host: (r.host as string) || "",
