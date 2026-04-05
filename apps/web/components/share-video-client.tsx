@@ -271,7 +271,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
 
   useEffect(() => {
     recordAttemptedRef.current = false;
-  }, [videoId, mode];
+  }, [videoId, mode]);
 
   useEffect(() => {
     if (typeof window === "undefined") {
