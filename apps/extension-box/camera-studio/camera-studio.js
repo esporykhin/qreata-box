@@ -1382,20 +1382,49 @@ async function handleRecordingStop() {
 
   try {
     const durationSeconds = Math.floor((Date.now() - startTime) / 1000);
-    const uploadResult = await uploadVideoToBox(blob, `recording_${Date.now()}.webm`, durationSeconds);
+    const filename = `recording_${Date.now()}.webm`;
+    const authData = await getBoxAuthData();
 
-    if (!uploadResult?.video) {
-      throw new Error(uploadResult?.error || 'Не удалось загрузить запись');
+    // 1. Create record immediately
+    const initResponse = await fetchWithTimeout(`${authData.apiBaseUrl}/api/extension/uploads/init`, {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${authData.accessToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: filename.replace(/\.[^/.]+$/, ''),
+        originalFilename: filename,
+        mimeType: blob.type || 'video/webm',
+        fileSizeBytes: blob.size,
+        durationSeconds: durationSeconds ?? null,
+        source: 'extension'
+      })
+    }, UPLOAD_TIMEOUT_MS);
+    const uploadSession = await readBoxJson(initResponse, 'box_upload_init');
+
+    if (!uploadSession?.video?.id) throw new Error('Failed to create video record');
+
+    // 2. Redirect immediately
+    chrome.runtime.sendMessage({ type: 'OPEN_QREATA_PAGE', path: `/share/${uploadSession.video.id}` });
+    setStatus('ready', 'Видео создано. Загрузка продолжается в фоне.');
+
+    // 3. Upload in background
+    const totalParts = Math.max(1, Math.ceil(blob.size / uploadSession.partSizeBytes));
+    for (let index = 0; index < totalParts; index += 1) {
+      const partNumber = index + 1;
+      const chunk = blob.slice(index * uploadSession.partSizeBytes, Math.min(blob.size, (index + 1) * uploadSession.partSizeBytes));
+      await fetchWithTimeout(
+        `${authData.apiBaseUrl}/api/extension/uploads/${uploadSession.uploadId}/part?partNumber=${partNumber}`,
+        { method: 'PUT', headers: { 'Authorization': `Bearer ${authData.accessToken}`, 'Content-Type': 'application/octet-stream' }, body: chunk },
+        UPLOAD_TIMEOUT_MS
+      );
     }
-
-    chrome.runtime.sendMessage({ type: 'OPEN_QREATA_PAGE', path: `/share/${uploadResult.video.id}` });
-
+    await fetchWithTimeout(
+      `${authData.apiBaseUrl}/api/extension/uploads/${uploadSession.uploadId}/complete`,
+      { method: 'POST', headers: { 'Authorization': `Bearer ${authData.accessToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ expectedPartCount: totalParts }) },
+      UPLOAD_TIMEOUT_MS
+    );
     await chrome.runtime.sendMessage({ type: 'INVALIDATE_LIMITS_CACHE' });
-
-    setStatus('ready', 'Готово. Ссылка на видео открыта в новой вкладке.');
   } catch (err) {
     console.error('[Camera Studio] Upload error:', err);
-
     setStatus('error', 'Загрузка не завершилась. Можно перезаписать.');
     showToast('error', err?.message || 'Ошибка загрузки');
   } finally {

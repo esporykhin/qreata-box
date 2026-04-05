@@ -806,16 +806,65 @@ async function handleStop() {
   updatePageUI('uploading');
 
   try {
-    const uploadResult = await uploadVideoToBox(blob, `recording_${Date.now()}.webm`, duration);
+    const authData = await getBoxAuthData();
+    const filename = `recording_${Date.now()}.webm`;
 
-    if (!uploadResult?.video) {
-      throw new Error(uploadResult?.error || 'Не удалось загрузить запись');
+    // 1. Create video record immediately
+    const initResponse = await fetchWithTimeout(`${authData.apiBaseUrl}/api/extension/uploads/init`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${authData.accessToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        title: filename.replace(/\.[^/.]+$/, ''),
+        originalFilename: filename,
+        mimeType: blob.type || 'video/webm',
+        fileSizeBytes: blob.size,
+        durationSeconds: duration ?? null,
+        source: 'extension'
+      })
+    }, UPLOAD_TIMEOUT_MS);
+
+    const uploadSession = await readBoxJson(initResponse, 'box_upload_init');
+
+    if (!uploadSession?.video?.id) {
+      throw new Error('Failed to create video record');
     }
 
-    chrome.runtime.sendMessage({ type: 'OPEN_QREATA_PAGE', path: `/share/${uploadResult.video.id}` });
-    await chrome.runtime.sendMessage({ type: 'INVALIDATE_LIMITS_CACHE' });
-
+    // 2. Redirect immediately
+    chrome.runtime.sendMessage({ type: 'OPEN_QREATA_PAGE', path: `/share/${uploadSession.video.id}` });
     updatePageUI('uploaded');
+
+    // 3. Upload chunks in background (don't block)
+    const totalParts = Math.max(1, Math.ceil(blob.size / uploadSession.partSizeBytes));
+    for (let index = 0; index < totalParts; index += 1) {
+      const partNumber = index + 1;
+      const chunk = blob.slice(index * uploadSession.partSizeBytes, Math.min(blob.size, (index + 1) * uploadSession.partSizeBytes));
+      const partResponse = await fetchWithTimeout(
+        `${authData.apiBaseUrl}/api/extension/uploads/${uploadSession.uploadId}/part?partNumber=${partNumber}`,
+        {
+          method: 'PUT',
+          headers: { 'Authorization': `Bearer ${authData.accessToken}`, 'Content-Type': 'application/octet-stream' },
+          body: chunk
+        },
+        UPLOAD_TIMEOUT_MS
+      );
+      await readBoxJson(partResponse, 'box_upload_part');
+    }
+
+    // 4. Complete upload
+    await fetchWithTimeout(
+      `${authData.apiBaseUrl}/api/extension/uploads/${uploadSession.uploadId}/complete`,
+      {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${authData.accessToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expectedPartCount: totalParts })
+      },
+      UPLOAD_TIMEOUT_MS
+    );
+
+    await chrome.runtime.sendMessage({ type: 'INVALIDATE_LIMITS_CACHE' });
 
   } catch (err) {
     console.error('Upload error:', err);
