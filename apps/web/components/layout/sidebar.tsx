@@ -17,6 +17,7 @@ import {
   Sparkles,
   Trash2,
   User2,
+  Users,
   Video,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -125,6 +126,7 @@ export function Sidebar() {
     { icon: LayoutDashboard, label: "Дашборд", path: "/dashboard" },
     { icon: Video, label: "Мои видео", path: "/my-videos" },
     { icon: Sparkles, label: "Промпты", path: "/scenarios" },
+    { icon: Users, label: "Сотрудники", path: "/employees" },
   ];
 
   const bottomMenuItems = [

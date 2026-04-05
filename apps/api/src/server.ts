@@ -684,6 +684,50 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse)
       return;
     }
 
+    if (method === "GET" && path === "/api/settings/smtp") {
+      writeJson(response, 200, { settings: await runtime.getSmtpSettings(requireAccessToken(accessToken)) });
+      return;
+    }
+
+    if (method === "PUT" && path === "/api/settings/smtp") {
+      writeJson(response, 200, { settings: await runtime.updateSmtpSettings(requireAccessToken(accessToken), await readJson(request)) });
+      return;
+    }
+
+    if (method === "POST" && path === "/api/settings/smtp/test") {
+      writeJson(response, 200, await runtime.testSmtp(requireAccessToken(accessToken)));
+      return;
+    }
+
+    if (method === "GET" && path === "/api/employees") {
+      writeJson(response, 200, { employees: await runtime.listEmployees(requireAccessToken(accessToken)) });
+      return;
+    }
+
+    if (method === "POST" && path === "/api/employees/invite") {
+      writeJson(response, 200, await runtime.inviteEmployee(requireAccessToken(accessToken), await readJson(request)));
+      return;
+    }
+
+    const removeEmployeeMatch = path.match(/^\/api\/employees\/([^/]+)$/);
+    if (removeEmployeeMatch && method === "DELETE") {
+      writeJson(response, 200, await runtime.removeEmployee(requireAccessToken(accessToken), decodeURIComponent(removeEmployeeMatch[1])));
+      return;
+    }
+
+    if (method === "POST" && path === "/api/auth/accept-invite") {
+      const input = await readJson(request) as { token: string; password: string; displayName?: string };
+      const result = await runtime.acceptInvite(input);
+      setCookie(response, {
+        name: environment.sessionCookieName,
+        value: result.session.accessToken,
+        maxAgeSeconds: environment.accessTokenTtlSeconds,
+        secure: environment.nodeEnv === "production"
+      });
+      writeJson(response, 200, { session: result.session });
+      return;
+    }
+
     writeJson(response, 404, { error: `Route ${method} ${path} is not implemented yet.`, code: "NOT_FOUND" });
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") {

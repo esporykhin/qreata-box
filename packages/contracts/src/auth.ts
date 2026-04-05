@@ -67,3 +67,56 @@ export interface ApiErrorResponse {
   error: string;
   code: string;
 }
+
+export interface SmtpSettings {
+  enabled: boolean;
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  pass: string;
+  from: string;
+}
+
+export interface SmtpSettingsResponse {
+  settings: SmtpSettings;
+}
+
+export interface UpdateSmtpSettingsRequest {
+  enabled: boolean;
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  pass?: string;
+  from: string;
+}
+
+export interface SmtpTestResponse {
+  success: boolean;
+  error?: string;
+}
+
+export interface EmployeeListItem {
+  id: string;
+  email: string;
+  displayName: string;
+  role: "admin" | "user";
+  status: "active" | "invited";
+  createdAt: string;
+}
+
+export interface EmployeesResponse {
+  employees: EmployeeListItem[];
+}
+
+export interface InviteEmployeeRequest {
+  email: string;
+  displayName?: string;
+}
+
+export interface AcceptInviteRequest {
+  token: string;
+  password: string;
+  displayName?: string;
+}

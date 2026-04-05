@@ -166,6 +166,15 @@ interface BoxState {
   brandingSettings?: {
     productName: string;
   };
+  smtpSettings?: {
+    enabled: boolean;
+    host: string;
+    port: number;
+    secure: boolean;
+    user: string;
+    pass: string;
+    from: string;
+  };
 }
 
 const STATE_VERSION = 1;
@@ -457,6 +466,7 @@ class JsonStateStore {
       renderJobs: [],
       llmSettings: undefined,
       brandingSettings: undefined,
+      smtpSettings: undefined,
     };
   }
 
@@ -500,6 +510,7 @@ class JsonStateStore {
         renderJobs: parsed.renderJobs ?? [],
         llmSettings: parsed.llmSettings ?? undefined,
         brandingSettings: parsed.brandingSettings ?? undefined,
+        smtpSettings: parsed.smtpSettings ?? undefined,
       };
       this.cache.scenarios = mergeSystemScenarios(this.cache.scenarios);
     } catch {
@@ -774,6 +785,13 @@ export interface ApiRuntime {
   getBrandingSettings(accessToken: string): Promise<{ productName: string; hasLogo: boolean }>;
   updateBrandingSettings(accessToken: string, input: { productName?: string }): Promise<{ productName: string }>;
   uploadBrandingLogo(accessToken: string, logoBuffer: Buffer): Promise<{ success: boolean }>;
+  getSmtpSettings(accessToken: string): Promise<{ enabled: boolean; host: string; port: number; secure: boolean; user: string; pass: string; from: string }>;
+  updateSmtpSettings(accessToken: string, input: { enabled?: boolean; host?: string; port?: number; secure?: boolean; user?: string; pass?: string; from?: string }): Promise<{ enabled: boolean; host: string; port: number; secure: boolean; user: string; pass: string; from: string }>;
+  testSmtp(accessToken: string): Promise<{ success: boolean; error?: string }>;
+  listEmployees(accessToken: string): Promise<Array<{ id: string; email: string; displayName: string; role: "admin" | "user"; status: "active" | "invited"; createdAt: string }>>;
+  inviteEmployee(accessToken: string, input: { email: string; displayName?: string }): Promise<{ id: string; email: string; inviteToken: string }>;
+  removeEmployee(accessToken: string, userId: string): Promise<{ success: boolean }>;
+  acceptInvite(input: { token: string; password: string; displayName?: string }): Promise<{ session: AuthSession }>;
 }
 
 function parseVideoTitle(input: ExtensionUploadInitRequest): string {
@@ -868,6 +886,21 @@ function maskApiKey(key: string): string {
 
 const VALID_LLM_PROVIDERS = new Set(["openrouter", "openai", "custom"]);
 
+function resolveSmtpConfig(state: BoxState): {
+  enabled: boolean; host: string; port: number; secure: boolean; user: string; pass: string; from: string;
+} {
+  const s = state.smtpSettings;
+  return {
+    enabled: s?.enabled ?? false,
+    host: s?.host ?? "",
+    port: s?.port ?? 587,
+    secure: s?.secure ?? false,
+    user: s?.user ?? "",
+    pass: s?.pass ?? "",
+    from: s?.from ?? "noreply@qreata.box",
+  };
+}
+
 export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEnvironment()): ApiRuntime {
   const passwords = new ScryptPasswordHasher();
   const store = new JsonStateStore(environment, passwords);
@@ -878,7 +911,33 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
     minimumExtensionVersion: environment.minimumExtensionVersion
   });
 
-  const context = createBoxContextFromFoundation(buildPersistentFoundation(store, passwords), { extensionConfig });
+  const foundation = buildPersistentFoundation(store, passwords);
+  const context = createBoxContextFromFoundation(foundation, { extensionConfig });
+
+  // Wrap register to assign role: first user = admin, rest = user
+  const originalRegister = context.register.bind(context);
+  context.register = async function(input) {
+    const session = await originalRegister(input);
+    // After registration, check if this is the first user and assign admin role
+    await store.update((draft) => {
+      const user = draft.users.find((u) => u.id === session.user.id);
+      if (user) {
+        // If this is the only user, make them admin
+        user.role = draft.users.length === 1 ? "admin" : "user";
+      }
+    });
+    return session;
+  };
+
+  async function requireAdmin(accessToken: string): Promise<UserRecord> {
+    const session = await context.resolveSession(accessToken);
+    if (!session) throw new DomainError("Authentication required.", "UNAUTHORIZED", 401);
+    const state = await store.read();
+    const user = state.users.find((u) => u.id === session.user.id);
+    if (!user) throw new DomainError("User not found.", "NOT_FOUND", 404);
+    if (user.role !== "admin") throw new DomainError("Admin access required.", "FORBIDDEN", 403);
+    return user;
+  }
 
   async function findTranscriptRecord(videoId: string): Promise<TranscriptRecord | null> {
     const state = await store.read();
@@ -1429,11 +1488,19 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
         );
       }
 
+      // Send password reset email via SMTP if configured
+      const smtpConfig = resolveSmtpConfig(await store.read());
+      const brandingName = (await store.read()).brandingSettings?.productName || "Qreata Box";
+      const { sendPasswordResetEmail } = await import("./email.js");
+      await sendPasswordResetEmail(smtpConfig, email, token, environment.appUrl, brandingName).catch((err) => {
+        console.error("[email] Failed to send reset email:", err);
+      });
+
       return {
         success: true,
         message:
           environment.nodeEnv === "production"
-            ? "Код сброса создан. Обратитесь к администратору инстанса для получения кода."
+            ? "Если аккаунт с таким email существует, ссылка для сброса пароля отправлена."
             : "Код сброса создан. Используйте его в форме нового пароля.",
         resetToken: environment.nodeEnv === "production" ? undefined : token
       };
@@ -2463,6 +2530,164 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
       await mkdir(brandingDir, { recursive: true });
       await writeFile(join(brandingDir, "logo.png"), logoBuffer);
       return { success: true };
+    },
+
+    async getSmtpSettings(accessToken: string) {
+      await requireAdmin(accessToken);
+      const state = await store.read();
+      const config = resolveSmtpConfig(state);
+      return {
+        enabled: config.enabled,
+        host: config.host,
+        port: config.port,
+        secure: config.secure,
+        user: config.user,
+        pass: config.pass ? "****" : "",
+        from: config.from,
+      };
+    },
+
+    async updateSmtpSettings(accessToken: string, input: { enabled?: boolean; host?: string; port?: number; secure?: boolean; user?: string; pass?: string; from?: string }) {
+      await requireAdmin(accessToken);
+      return store.update((state) => {
+        const existing = state.smtpSettings;
+        state.smtpSettings = {
+          enabled: input.enabled ?? false,
+          host: (input.host || "").trim(),
+          port: Number(input.port) || 587,
+          secure: input.secure ?? false,
+          user: (input.user || "").trim(),
+          pass: input.pass?.trim() || existing?.pass || "",
+          from: (input.from || "").trim() || "noreply@qreata.box",
+        };
+        return {
+          enabled: state.smtpSettings.enabled,
+          host: state.smtpSettings.host,
+          port: state.smtpSettings.port,
+          secure: state.smtpSettings.secure,
+          user: state.smtpSettings.user,
+          pass: state.smtpSettings.pass ? "****" : "",
+          from: state.smtpSettings.from,
+        };
+      });
+    },
+
+    async testSmtp(accessToken: string) {
+      await requireAdmin(accessToken);
+      const state = await store.read();
+      const config = resolveSmtpConfig(state);
+      const { testSmtpConnection } = await import("./email.js");
+      return testSmtpConnection(config);
+    },
+
+    async listEmployees(accessToken: string) {
+      await requireAdmin(accessToken);
+      const state = await store.read();
+      return state.users.map((u) => ({
+        id: u.id,
+        email: u.email,
+        displayName: u.displayName,
+        role: (u.role || "user") as "admin" | "user",
+        status: (u.isAnonymous ? "invited" : "active") as "active" | "invited",
+        createdAt: u.createdAt,
+      }));
+    },
+
+    async inviteEmployee(accessToken: string, input: { email: string; displayName?: string }) {
+      await requireAdmin(accessToken);
+      const email = input.email.trim().toLowerCase();
+      if (!email || !email.includes("@")) {
+        throw new DomainError("Valid email is required.", "INVALID_INPUT", 400);
+      }
+
+      const state = await store.read();
+      const existing = state.users.find((u) => u.email === email);
+      if (existing) {
+        throw new DomainError("User with this email already exists.", "CONFLICT", 409);
+      }
+
+      const inviteToken = randomBytes(32).toString("hex");
+      const now = context.clock.now().toISOString();
+      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+
+      const userId = context.ids.id("user");
+      await store.update((draft) => {
+        draft.users.push({
+          id: userId,
+          email,
+          displayName: input.displayName?.trim() || email.split("@")[0],
+          organizationId: DEFAULT_ORGANIZATION_ID,
+          isAnonymous: true,
+          createdAt: now,
+          passwordHash: "",
+          role: "user",
+          inviteToken,
+          inviteExpiresAt: expiresAt,
+        });
+      });
+
+      // Send invite email
+      const smtpConfig = resolveSmtpConfig(await store.read());
+      const brandingName = (await store.read()).brandingSettings?.productName || "Qreata Box";
+      const { sendInviteEmail } = await import("./email.js");
+      await sendInviteEmail(smtpConfig, email, inviteToken, environment.appUrl, brandingName).catch((err) => {
+        console.error("[email] Failed to send invite:", err);
+      });
+
+      return { id: userId, email, inviteToken };
+    },
+
+    async removeEmployee(accessToken: string, userId: string) {
+      const admin = await requireAdmin(accessToken);
+      if (admin.id === userId) {
+        throw new DomainError("Cannot remove yourself.", "INVALID_INPUT", 400);
+      }
+
+      const state = await store.read();
+      const target = state.users.find((u) => u.id === userId);
+      if (!target) {
+        throw new DomainError("User not found.", "NOT_FOUND", 404);
+      }
+
+      await store.update((draft) => {
+        draft.users = draft.users.filter((u) => u.id !== userId);
+        draft.sessions = draft.sessions.filter((s) => s.userId !== userId);
+      });
+
+      return { success: true };
+    },
+
+    async acceptInvite(input: { token: string; password: string; displayName?: string }) {
+      if (!input.token?.trim()) throw new DomainError("Token is required.", "INVALID_INPUT", 400);
+      if (!input.password || input.password.length < 8) {
+        throw new DomainError("Password must be at least 8 characters.", "INVALID_INPUT", 400);
+      }
+
+      const state = await store.read();
+      const user = state.users.find((u) => u.inviteToken === input.token.trim());
+      if (!user) throw new DomainError("Invalid or expired invite.", "NOT_FOUND", 404);
+
+      const expiresAt = user.inviteExpiresAt;
+      if (expiresAt && new Date(expiresAt) < new Date()) {
+        throw new DomainError("Invite has expired.", "EXPIRED", 410);
+      }
+
+      const passwordHash = passwords.hash(input.password);
+
+      await store.update((draft) => {
+        const target = draft.users.find((u) => u.id === user.id);
+        if (target) {
+          target.passwordHash = passwordHash;
+          target.isAnonymous = false;
+          if (input.displayName?.trim()) target.displayName = input.displayName.trim();
+          delete target.inviteToken;
+          delete target.inviteExpiresAt;
+        }
+      });
+
+      // Auto-login: create session
+      const session = await context.login({ email: user.email, password: input.password });
+      return { session };
     },
   };
 }

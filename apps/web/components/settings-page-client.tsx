@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Eye, EyeOff, Loader2, Save, Upload } from "lucide-react";
+import { Eye, EyeOff, Loader2, Mail, Save, Upload } from "lucide-react";
 import { AppLayout } from "@/components/layout/app-layout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/components/ui/use-toast";
 import { BOX_API_URL, boxApiFetch, boxApiRequest, getApiErrorMessage } from "@/lib/box-api";
@@ -22,6 +23,16 @@ interface LlmSettings {
 interface BrandingSettings {
   productName: string;
   hasLogo: boolean;
+}
+
+interface SmtpSettings {
+  enabled: boolean;
+  host: string;
+  port: number;
+  encryption: "tls" | "ssl" | "none";
+  username: string;
+  password: string;
+  fromAddress: string;
 }
 
 interface ModelOption {
@@ -61,6 +72,20 @@ export function SettingsPageClient() {
   const [logoPreviewUrl, setLogoPreviewUrl] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // SMTP state
+  const [smtp, setSmtp] = useState<SmtpSettings>({
+    enabled: false,
+    host: "",
+    port: 587,
+    encryption: "tls",
+    username: "",
+    password: "",
+    fromAddress: "",
+  });
+  const [savingSmtp, setSavingSmtp] = useState(false);
+  const [testingSmtp, setTestingSmtp] = useState(false);
+  const [showSmtpPassword, setShowSmtpPassword] = useState(false);
+
   async function fetchModels(baseUrl?: string, apiKey?: string) {
     setModelsLoading(true);
     try {
@@ -81,9 +106,10 @@ export function SettingsPageClient() {
   useEffect(() => {
     void (async () => {
       try {
-        const [llmResponse, brandingResponse] = await Promise.all([
+        const [llmResponse, brandingResponse, smtpResponse] = await Promise.all([
           boxApiFetch<LlmSettings>("/api/settings/llm"),
           boxApiFetch<BrandingSettings>("/api/settings/branding"),
+          boxApiFetch<SmtpSettings>("/api/settings/smtp").catch(() => null),
         ]);
 
         setLlm({
@@ -101,6 +127,18 @@ export function SettingsPageClient() {
 
         if (brandingResponse.hasLogo) {
           setLogoPreviewUrl(`${BOX_API_URL}/api/branding/logo`);
+        }
+
+        if (smtpResponse) {
+          setSmtp({
+            enabled: smtpResponse.enabled ?? false,
+            host: smtpResponse.host || "",
+            port: smtpResponse.port || 587,
+            encryption: smtpResponse.encryption || "tls",
+            username: smtpResponse.username || "",
+            password: smtpResponse.password || "",
+            fromAddress: smtpResponse.fromAddress || "",
+          });
         }
 
         await fetchModels(llmResponse.baseUrl, llmResponse.apiKey);
@@ -145,6 +183,42 @@ export function SettingsPageClient() {
       toast({ variant: "destructive", title: "Ошибка", description: getApiErrorMessage(requestError) });
     } finally {
       setSavingBranding(false);
+    }
+  }
+
+  function handleEncryptionChange(value: string) {
+    const encryption = value as SmtpSettings["encryption"];
+    const portMap: Record<string, number> = { tls: 587, ssl: 465, none: 25 };
+    setSmtp((current) => ({ ...current, encryption, port: portMap[encryption] ?? current.port }));
+  }
+
+  async function saveSmtpSettings() {
+    setSavingSmtp(true);
+    try {
+      await boxApiFetch("/api/settings/smtp", {
+        method: "PUT",
+        body: JSON.stringify(smtp),
+      });
+      toast({ title: "Настройки SMTP сохранены" });
+    } catch (requestError) {
+      toast({ variant: "destructive", title: "Ошибка", description: getApiErrorMessage(requestError) });
+    } finally {
+      setSavingSmtp(false);
+    }
+  }
+
+  async function testSmtpConnection() {
+    setTestingSmtp(true);
+    try {
+      const result = await boxApiFetch<{ success: boolean; message?: string }>("/api/settings/smtp/test", {
+        method: "POST",
+        body: JSON.stringify(smtp),
+      });
+      toast({ title: result.success ? "Подключение успешно" : "Ошибка подключения", description: result.message });
+    } catch (requestError) {
+      toast({ variant: "destructive", title: "Ошибка тестирования", description: getApiErrorMessage(requestError) });
+    } finally {
+      setTestingSmtp(false);
     }
   }
 
@@ -237,7 +311,7 @@ export function SettingsPageClient() {
         <div>
           <h1 className="text-2xl font-bold sm:text-3xl">Настройки</h1>
           <p className="mt-1 text-sm text-muted-foreground sm:text-base">
-            Конфигурация LLM-провайдера и брендинга инсталляции.
+            Конфигурация LLM-провайдера, брендинга и почтового сервера.
           </p>
         </div>
 
@@ -405,6 +479,140 @@ export function SettingsPageClient() {
                     className="bg-qreata-dark text-white hover:bg-qreata-dark-hover"
                   >
                     {savingBranding ? (
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    ) : (
+                      <Save className="mr-2 h-4 w-4" />
+                    )}
+                    Сохранить
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* SMTP Settings */}
+            <Card className="rounded-2xl border-slate-200 shadow-sm">
+              <CardHeader className="p-4 sm:p-6">
+                <CardTitle className="text-lg">Настройки SMTP</CardTitle>
+                <CardDescription>
+                  Почтовый сервер для отправки приглашений и уведомлений.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4 p-4 pt-0 sm:p-6 sm:pt-0">
+                <div className="flex items-center gap-3">
+                  <Checkbox
+                    id="smtpEnabled"
+                    checked={smtp.enabled}
+                    onCheckedChange={(checked) =>
+                      setSmtp((current) => ({ ...current, enabled: checked === true }))
+                    }
+                  />
+                  <Label htmlFor="smtpEnabled" className="cursor-pointer">
+                    Включить отправку почты
+                  </Label>
+                </div>
+
+                <div className="grid gap-4 md:grid-cols-3">
+                  <div className="space-y-2 md:col-span-1">
+                    <Label htmlFor="smtpHost">SMTP-хост</Label>
+                    <Input
+                      id="smtpHost"
+                      value={smtp.host}
+                      onChange={(e) => setSmtp((current) => ({ ...current, host: e.target.value }))}
+                      placeholder="smtp.example.com"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="smtpPort">Порт</Label>
+                    <Input
+                      id="smtpPort"
+                      type="number"
+                      value={smtp.port}
+                      onChange={(e) => setSmtp((current) => ({ ...current, port: Number(e.target.value) }))}
+                      placeholder="587"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="smtpEncryption">Шифрование</Label>
+                    <Select value={smtp.encryption} onValueChange={handleEncryptionChange}>
+                      <SelectTrigger id="smtpEncryption">
+                        <SelectValue placeholder="Выберите" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="tls">TLS (587)</SelectItem>
+                        <SelectItem value="ssl">SSL (465)</SelectItem>
+                        <SelectItem value="none">Без шифрования (25)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div className="space-y-2">
+                    <Label htmlFor="smtpUsername">Имя пользователя</Label>
+                    <Input
+                      id="smtpUsername"
+                      value={smtp.username}
+                      onChange={(e) => setSmtp((current) => ({ ...current, username: e.target.value }))}
+                      placeholder="user@example.com"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="smtpPassword">Пароль</Label>
+                    <div className="relative">
+                      <Input
+                        id="smtpPassword"
+                        type={showSmtpPassword ? "text" : "password"}
+                        value={smtp.password}
+                        onChange={(e) => setSmtp((current) => ({ ...current, password: e.target.value }))}
+                        placeholder="..."
+                        className="pr-10"
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="absolute right-0 top-0 h-full px-3 text-slate-400 hover:text-slate-600"
+                        onClick={() => setShowSmtpPassword((current) => !current)}
+                      >
+                        {showSmtpPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="smtpFrom">Адрес отправителя</Label>
+                  <Input
+                    id="smtpFrom"
+                    type="email"
+                    value={smtp.fromAddress}
+                    onChange={(e) => setSmtp((current) => ({ ...current, fromAddress: e.target.value }))}
+                    placeholder="noreply@company.com"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-3 pt-2">
+                  <Button
+                    variant="outline"
+                    onClick={() => void testSmtpConnection()}
+                    disabled={testingSmtp || !smtp.host}
+                  >
+                    {testingSmtp ? (
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    ) : (
+                      <Mail className="mr-2 h-4 w-4" />
+                    )}
+                    Проверить подключение
+                  </Button>
+                  <Button
+                    onClick={() => void saveSmtpSettings()}
+                    disabled={savingSmtp}
+                    className="bg-qreata-dark text-white hover:bg-qreata-dark-hover"
+                  >
+                    {savingSmtp ? (
                       <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                     ) : (
                       <Save className="mr-2 h-4 w-4" />

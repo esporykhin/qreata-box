@@ -2,6 +2,9 @@ import type { AuthUser, SessionScope, VideoListItem } from "@qreata-box/contract
 
 export interface UserRecord extends AuthUser {
   passwordHash: string;
+  role?: "admin" | "user";
+  inviteToken?: string;
+  inviteExpiresAt?: string;
 }
 
 export interface SessionRecord {
