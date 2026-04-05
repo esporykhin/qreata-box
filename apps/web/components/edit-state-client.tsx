@@ -673,6 +673,32 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
   }, [videoId]);
 
   useEffect(() => {
+    if (videoStatus === "ready" || !videoId) {
+      return;
+    }
+
+    const interval = window.setInterval(() => {
+      void (async () => {
+        try {
+          const response = await boxApiFetch<VideoResponse>(`/api/videos/${videoId}`);
+          setVideoStatus(response.video.status);
+          if (response.video.status === "ready") {
+            const url = `${BOX_API_URL}/api/public/videos/${videoId}/stream`;
+            setOriginalPlaybackUrl(url);
+            setOriginalDuration(response.video.durationSeconds ?? 0);
+            setDuration(response.video.durationSeconds ?? 0);
+            setTitle(response.video.title);
+          }
+        } catch {
+          // ignore transient polling failures
+        }
+      })();
+    }, 3000);
+
+    return () => window.clearInterval(interval);
+  }, [videoStatus, videoId]);
+
+  useEffect(() => {
     if (typeof window === "undefined") {
       return;
     }
