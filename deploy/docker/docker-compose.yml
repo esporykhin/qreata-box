@@ -34,7 +34,7 @@ services:
       QREATA_BOX_STT_CPU_THREADS: ${QREATA_BOX_STT_CPU_THREADS:-4}
       QREATA_BOX_STT_MODEL_CACHE_DIR: /models
     ports:
-      - "127.0.0.1:${QREATA_BOX_STT_PUBLIC_PORT:-8080}:8080"
+      - "127.0.0.1:${QREATA_BOX_STT_PUBLIC_PORT:-8081}:8080"
     volumes:
       - qreata_box_stt_models:/models
     healthcheck:
@@ -57,7 +57,7 @@ services:
     environment:
       NODE_ENV: production
       QREATA_BOX_APP_URL: ${QREATA_BOX_APP_URL:-http://localhost}
-      QREATA_BOX_API_URL: ${QREATA_BOX_API_URL:-http://localhost/api}
+      QREATA_BOX_API_URL: ${QREATA_BOX_API_URL:-http://localhost}
       QREATA_BOX_API_PORT: 4000
       QREATA_BOX_DATA_DIR: /data
       QREATA_BOX_STT_BASE_URL: http://stt:8080
@@ -96,13 +96,13 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.web
       args:
-        NEXT_PUBLIC_BOX_API_URL: ${NEXT_PUBLIC_BOX_API_URL:-http://localhost/api}
+        NEXT_PUBLIC_BOX_API_URL: ${NEXT_PUBLIC_BOX_API_URL:-http://localhost}
     depends_on:
       api:
         condition: service_healthy
     environment:
       NODE_ENV: production
-      NEXT_PUBLIC_BOX_API_URL: ${NEXT_PUBLIC_BOX_API_URL:-http://localhost/api}
+      NEXT_PUBLIC_BOX_API_URL: ${NEXT_PUBLIC_BOX_API_URL:-http://localhost}
     ports:
       - "127.0.0.1:${QREATA_BOX_WEB_PUBLIC_PORT:-3010}:3000"
     healthcheck:
