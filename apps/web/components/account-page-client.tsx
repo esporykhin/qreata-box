@@ -85,16 +85,12 @@ export function AccountPageClient() {
     const readyVideos = videos.filter((item) => item.status === "ready").length;
     const extensionVideos = videos.filter((item) => item.source === "extension").length;
     const newestVideo = videos[0] ?? null;
-    const storageLimitBytes = 100 * 1024 * 1024 * 1024;
-
     return {
       totalVideos,
       totalStorageBytes,
       readyVideos,
       extensionVideos,
-      newestVideo,
-      storageLimitBytes,
-      storagePercent: totalStorageBytes > 0 ? Math.min((totalStorageBytes / storageLimitBytes) * 100, 100) : 0
+      newestVideo
     };
   }, [data?.videos]);
 
@@ -161,10 +157,9 @@ export function AccountPageClient() {
                     <div className="mb-1 flex items-center justify-between text-sm">
                       <span>Хранилище</span>
                       <span>
-                        {formatStorage(stats.totalStorageBytes)} / {formatStorage(stats.storageLimitBytes)}
+                        {formatStorage(stats.totalStorageBytes)}
                       </span>
                     </div>
-                    <Progress value={stats.storagePercent} className="h-2" />
                   </div>
                 </div>
 
