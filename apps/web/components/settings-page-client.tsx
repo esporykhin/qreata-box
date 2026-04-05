@@ -130,14 +130,15 @@ export function SettingsPageClient() {
         }
 
         if (smtpResponse) {
+          const r = smtpResponse as Record<string, unknown>;
           setSmtp({
-            enabled: smtpResponse.enabled ?? false,
-            host: smtpResponse.host || "",
-            port: smtpResponse.port || 587,
-            encryption: smtpResponse.encryption || "tls",
-            username: smtpResponse.username || "",
-            password: smtpResponse.password || "",
-            fromAddress: smtpResponse.fromAddress || "",
+            enabled: (r.enabled as boolean) ?? false,
+            host: (r.host as string) || "",
+            port: (r.port as number) || 587,
+            encryption: r.secure ? "ssl" : (r.port === 587 ? "tls" : "none"),
+            username: (r.user as string) || "",
+            password: (r.pass as string) || "",
+            fromAddress: (r.from as string) || "",
           });
         }
 
@@ -197,7 +198,15 @@ export function SettingsPageClient() {
     try {
       await boxApiFetch("/api/settings/smtp", {
         method: "PUT",
-        body: JSON.stringify(smtp),
+        body: JSON.stringify({
+          enabled: smtp.enabled,
+          host: smtp.host,
+          port: smtp.port,
+          secure: smtp.encryption === "ssl",
+          user: smtp.username,
+          pass: smtp.password,
+          from: smtp.fromAddress,
+        }),
       });
       toast({ title: "Настройки SMTP сохранены" });
     } catch (requestError) {
@@ -210,7 +219,7 @@ export function SettingsPageClient() {
   async function testSmtpConnection() {
     setTestingSmtp(true);
     try {
-      const result = await boxApiFetch<{ success: boolean; message?: string }>("/api/settings/smtp/test", {
+      const result = await boxApiFetch<{ success: boolean; error?: string }>("/api/settings/smtp/test", {
         method: "POST",
         body: JSON.stringify(smtp),
       });
