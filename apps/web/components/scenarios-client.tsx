@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
+import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AppLayout } from "@/components/layout/app-layout";
@@ -30,6 +31,8 @@ type ScenarioDrafts = Record<
 >;
 
 export function ScenariosClient() {
+  const t = useTranslations("scenarios");
+  const tc = useTranslations("common");
   const router = useRouter();
   const [authenticated, setAuthenticated] = useState(false);
   const [scenarios, setScenarios] = useState<GenerationScenario[]>([]);
@@ -106,7 +109,7 @@ export function ScenariosClient() {
 
   async function createScenario() {
     setError("");
-    setStatus("Создаём пользовательский промпт...");
+    setStatus(t("creatingPrompt"));
 
     try {
       await boxApiFetch("/api/ai/scenarios", {
@@ -128,7 +131,7 @@ export function ScenariosClient() {
         temperature: "0.3",
         maxTokens: "2000"
       });
-      setStatus("Промпт создан.");
+      setStatus(t("promptCreated"));
       await load();
     } catch (requestError) {
       setStatus("");
@@ -139,7 +142,7 @@ export function ScenariosClient() {
   async function saveScenario(scenario: GenerationScenario) {
     const draft = drafts[scenario.id];
     setError("");
-    setStatus(`Сохраняем промпт ${scenario.name}...`);
+    setStatus(t("savingPrompt", { name: scenario.name }));
 
     try {
       await boxApiFetch(`/api/ai/scenarios/${scenario.id}`, {
@@ -153,7 +156,7 @@ export function ScenariosClient() {
           maxTokens: Number(draft.maxTokens)
         } satisfies UpdateScenarioRequest)
       });
-      setStatus("Промпт сохранён.");
+      setStatus(t("promptSaved"));
       await load();
     } catch (requestError) {
       setStatus("");
@@ -163,11 +166,11 @@ export function ScenariosClient() {
 
   async function deleteScenario(id: string) {
     setError("");
-    setStatus("Удаляем промпт...");
+    setStatus(t("deletingPrompt"));
 
     try {
       await boxApiFetch(`/api/ai/scenarios/${id}`, { method: "DELETE" });
-      setStatus("Промпт удалён.");
+      setStatus(t("promptDeleted"));
       await load();
     } catch (requestError) {
       setStatus("");
@@ -191,9 +194,9 @@ export function ScenariosClient() {
     <AppLayout>
       <div className="mx-auto max-w-4xl">
         <div className="mb-6 sm:mb-8">
-          <h1 className="text-2xl font-bold text-qreata-dark sm:text-3xl">Мои промпты</h1>
+          <h1 className="text-2xl font-bold text-qreata-dark sm:text-3xl">{t("title")}</h1>
           <p className="mt-1 text-sm text-muted-foreground sm:text-base">
-            Создавайте и управляйте промптами для AI-генерации контента
+            {t("subtitle")}
           </p>
         </div>
 
@@ -201,21 +204,21 @@ export function ScenariosClient() {
           <div className="h-[calc(100vh-220px)] overflow-y-auto p-6 sm:h-[calc(100vh-200px)]">
             <div className="space-y-6">
               <section>
-                <h2 className="text-lg font-semibold text-qreata-dark">Новый пользовательский промпт</h2>
+                <h2 className="text-lg font-semibold text-qreata-dark">{t("newPrompt")}</h2>
 
                 <div className="mt-4 grid gap-4 md:grid-cols-2">
                   <div className="space-y-2">
-                    <label htmlFor="newScenarioName" className="text-sm font-medium text-slate-700">Название</label>
+                    <label htmlFor="newScenarioName" className="text-sm font-medium text-slate-700">{t("nameLabel")}</label>
                     <Input id="newScenarioName" value={createDraft.name} onChange={(event) => setCreateDraft((current) => ({ ...current, name: event.target.value }))} />
                   </div>
                   <div className="space-y-2">
-                    <label htmlFor="newScenarioDescription" className="text-sm font-medium text-slate-700">Описание</label>
+                    <label htmlFor="newScenarioDescription" className="text-sm font-medium text-slate-700">{t("descriptionLabel")}</label>
                     <Input id="newScenarioDescription" value={createDraft.description} onChange={(event) => setCreateDraft((current) => ({ ...current, description: event.target.value }))} />
                   </div>
                 </div>
 
                 <div className="mt-4 space-y-2">
-                  <label htmlFor="newScenarioPrompt" className="text-sm font-medium text-slate-700">Системный промпт</label>
+                  <label htmlFor="newScenarioPrompt" className="text-sm font-medium text-slate-700">{t("systemPrompt")}</label>
                   <Textarea
                     id="newScenarioPrompt"
                     className="min-h-40 rounded-2xl px-4 py-3"
@@ -225,12 +228,12 @@ export function ScenariosClient() {
                 </div>
 
                 <Button className="mt-4 bg-qreata-dark text-white hover:bg-qreata-dark-hover" onClick={() => void createScenario()}>
-                  Создать промпт
+                  {t("createPrompt")}
                 </Button>
               </section>
 
               <section>
-                <h2 className="text-lg font-semibold text-qreata-dark">Доступные промпты</h2>
+                <h2 className="text-lg font-semibold text-qreata-dark">{t("availablePrompts")}</h2>
 
                 <div className="mt-4 space-y-4">
                   {scenarios.length ? (
@@ -243,19 +246,19 @@ export function ScenariosClient() {
                             <div>
                               <h3 className="text-base font-semibold text-qreata-dark">{scenario.name}</h3>
                               <div className="mt-1 flex flex-wrap gap-2 text-xs text-slate-500">
-                                <span>{scenario.isSystem ? "системный" : "пользовательский"}</span>
+                                <span>{scenario.isSystem ? t("system") : t("custom")}</span>
                                 <span>{scenario.modelId}</span>
                                 <span>{new Date(scenario.updatedAt).toLocaleString("ru-RU")}</span>
                               </div>
                             </div>
                             <span className={cn("rounded-full px-3 py-1 text-xs font-medium", scenario.isSystem ? "bg-slate-100 text-slate-600" : "bg-rose-50 text-rose-600")}>
-                              {scenario.isSystem ? "системный" : "редактируемый"}
+                              {scenario.isSystem ? t("system") : t("editable")}
                             </span>
                           </div>
 
                           <div className="grid gap-4 md:grid-cols-2">
                             <div className="space-y-2">
-                              <label htmlFor={`scenario-name-${scenario.id}`} className="text-sm font-medium text-slate-700">Название</label>
+                              <label htmlFor={`scenario-name-${scenario.id}`} className="text-sm font-medium text-slate-700">{t("nameLabel")}</label>
                               <Input
                                 id={`scenario-name-${scenario.id}`}
                                 disabled={scenario.isSystem}
@@ -264,7 +267,7 @@ export function ScenariosClient() {
                               />
                             </div>
                             <div className="space-y-2">
-                              <label htmlFor={`scenario-description-${scenario.id}`} className="text-sm font-medium text-slate-700">Описание</label>
+                              <label htmlFor={`scenario-description-${scenario.id}`} className="text-sm font-medium text-slate-700">{t("descriptionLabel")}</label>
                               <Input
                                 id={`scenario-description-${scenario.id}`}
                                 disabled={scenario.isSystem}
@@ -275,7 +278,7 @@ export function ScenariosClient() {
                           </div>
 
                           <div className="mt-4 space-y-2">
-                            <label htmlFor={`scenario-prompt-${scenario.id}`} className="text-sm font-medium text-slate-700">Системный промпт</label>
+                            <label htmlFor={`scenario-prompt-${scenario.id}`} className="text-sm font-medium text-slate-700">{t("systemPrompt")}</label>
                             <Textarea
                               id={`scenario-prompt-${scenario.id}`}
                               className="min-h-40 rounded-2xl px-4 py-3 disabled:cursor-not-allowed disabled:opacity-60"
@@ -288,10 +291,10 @@ export function ScenariosClient() {
                           {!scenario.isSystem ? (
                             <div className="mt-4 flex gap-2">
                               <Button className="bg-qreata-dark text-white hover:bg-qreata-dark-hover" onClick={() => void saveScenario(scenario)}>
-                                Сохранить
+                                {tc("save")}
                               </Button>
                               <Button variant="outline" className="text-rose-600 hover:bg-rose-50 hover:text-rose-700" onClick={() => void deleteScenario(scenario.id)}>
-                                Удалить
+                                {tc("delete")}
                               </Button>
                             </div>
                           ) : null}
@@ -300,7 +303,7 @@ export function ScenariosClient() {
                     })
                   ) : (
                     <div className="rounded-2xl border border-dashed border-slate-200 p-6 text-sm text-slate-500">
-                      Промпты пока не найдены.
+                      {t("noPrompts")}
                     </div>
                   )}
                 </div>

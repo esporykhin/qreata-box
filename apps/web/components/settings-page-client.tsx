@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useTranslations } from "next-intl";
 import { Eye, EyeOff, Loader2, Mail, Save, Upload } from "lucide-react";
 import { AppLayout } from "@/components/layout/app-layout";
 import { Button } from "@/components/ui/button";
@@ -48,6 +49,8 @@ const PROVIDER_PRESETS: Record<string, string> = {
 
 export function SettingsPageClient() {
   const { toast } = useToast();
+  const t = useTranslations("settings");
+  const tc = useTranslations("common");
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -167,9 +170,9 @@ export function SettingsPageClient() {
         method: "PUT",
         body: JSON.stringify(llm),
       });
-      toast({ title: "Настройки LLM сохранены" });
+      toast({ title: t("llmSaved") });
     } catch (requestError) {
-      toast({ variant: "destructive", title: "Ошибка", description: getApiErrorMessage(requestError) });
+      toast({ variant: "destructive", title: tc("error"), description: getApiErrorMessage(requestError) });
     } finally {
       setSavingLlm(false);
     }
@@ -182,9 +185,9 @@ export function SettingsPageClient() {
         method: "PUT",
         body: JSON.stringify({ productName: branding.productName }),
       });
-      toast({ title: "Настройки брендинга сохранены" });
+      toast({ title: t("brandingSaved") });
     } catch (requestError) {
-      toast({ variant: "destructive", title: "Ошибка", description: getApiErrorMessage(requestError) });
+      toast({ variant: "destructive", title: tc("error"), description: getApiErrorMessage(requestError) });
     } finally {
       setSavingBranding(false);
     }
@@ -211,9 +214,9 @@ export function SettingsPageClient() {
           from: smtp.fromAddress,
         }),
       });
-      toast({ title: "Настройки SMTP сохранены" });
+      toast({ title: t("smtpSaved") });
     } catch (requestError) {
-      toast({ variant: "destructive", title: "Ошибка", description: getApiErrorMessage(requestError) });
+      toast({ variant: "destructive", title: tc("error"), description: getApiErrorMessage(requestError) });
     } finally {
       setSavingSmtp(false);
     }
@@ -225,9 +228,9 @@ export function SettingsPageClient() {
       const result = await boxApiFetch<{ success: boolean; error?: string }>("/api/settings/smtp/test", {
         method: "POST",
       });
-      toast({ title: result.success ? "Подключение успешно" : "Ошибка подключения", description: result.error });
+      toast({ title: result.success ? t("connectionSuccess") : t("connectionError"), description: result.error });
     } catch (requestError) {
-      toast({ variant: "destructive", title: "Ошибка тестирования", description: getApiErrorMessage(requestError) });
+      toast({ variant: "destructive", title: t("testError"), description: getApiErrorMessage(requestError) });
     } finally {
       setTestingSmtp(false);
     }
@@ -249,14 +252,14 @@ export function SettingsPageClient() {
       if (!response.ok) {
         const text = await response.text();
         const data = text ? JSON.parse(text) : {};
-        throw new Error((data as { error?: string }).error ?? `Ошибка загрузки: ${response.status}`);
+        throw new Error((data as { error?: string }).error ?? t("uploadError", { status: response.status }));
       }
 
       setBranding((current) => ({ ...current, hasLogo: true }));
       setLogoPreviewUrl(`${BOX_API_URL}/api/branding/logo?t=${Date.now()}`);
-      toast({ title: "Логотип загружен" });
+      toast({ title: t("logoUploaded") });
     } catch (requestError) {
-      toast({ variant: "destructive", title: "Ошибка", description: getApiErrorMessage(requestError) });
+      toast({ variant: "destructive", title: tc("error"), description: getApiErrorMessage(requestError) });
     } finally {
       setUploadingLogo(false);
       if (fileInputRef.current) {
@@ -277,7 +280,7 @@ export function SettingsPageClient() {
           <Label htmlFor={id}>{label}</Label>
           <div className="flex h-10 items-center rounded-md border border-input px-3 text-sm text-muted-foreground">
             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            Загрузка моделей...
+            {t("loadingModels")}
           </div>
         </div>
       );
@@ -289,7 +292,7 @@ export function SettingsPageClient() {
           <Label htmlFor={id}>{label}</Label>
           <Select value={value} onValueChange={onChange}>
             <SelectTrigger id={id}>
-              <SelectValue placeholder="Выберите модель" />
+              <SelectValue placeholder={t("selectModel")} />
             </SelectTrigger>
             <SelectContent>
               {models.map((model) => (
@@ -310,7 +313,7 @@ export function SettingsPageClient() {
           id={id}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          placeholder="Введите ID модели"
+          placeholder={t("enterModelId")}
         />
       </div>
     );
@@ -320,9 +323,9 @@ export function SettingsPageClient() {
     <AppLayout>
       <div className="mx-auto max-w-4xl space-y-4 sm:space-y-6">
         <div>
-          <h1 className="text-2xl font-bold sm:text-3xl">Настройки</h1>
+          <h1 className="text-2xl font-bold sm:text-3xl">{t("title")}</h1>
           <p className="mt-1 text-sm text-muted-foreground sm:text-base">
-            Конфигурация LLM-провайдера, брендинга и почтового сервера.
+            {t("subtitle")}
           </p>
         </div>
 
@@ -339,23 +342,23 @@ export function SettingsPageClient() {
             {/* LLM Settings */}
             <Card className="rounded-2xl border-slate-200 shadow-sm">
               <CardHeader className="p-4 sm:p-6">
-                <CardTitle className="text-lg">Настройки LLM</CardTitle>
+                <CardTitle className="text-lg">{t("llmTitle")}</CardTitle>
                 <CardDescription>
-                  Провайдер, ключ доступа и модели для генерации глав и документов.
+                  {t("llmDescription")}
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4 p-4 pt-0 sm:p-6 sm:pt-0">
                 <div className="grid gap-4 md:grid-cols-2">
                   <div className="space-y-2">
-                    <Label htmlFor="provider">Провайдер</Label>
+                    <Label htmlFor="provider">{t("provider")}</Label>
                     <Select value={llm.provider} onValueChange={handleProviderChange}>
                       <SelectTrigger id="provider">
-                        <SelectValue placeholder="Выберите провайдера" />
+                        <SelectValue placeholder={t("selectProvider")} />
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="openrouter">OpenRouter</SelectItem>
                         <SelectItem value="openai">OpenAI</SelectItem>
-                        <SelectItem value="custom">Свой URL</SelectItem>
+                        <SelectItem value="custom">{t("customUrl")}</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -372,7 +375,7 @@ export function SettingsPageClient() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="apiKey">API-ключ</Label>
+                  <Label htmlFor="apiKey">{t("apiKey")}</Label>
                   <div className="relative">
                     <Input
                       id="apiKey"
@@ -396,13 +399,13 @@ export function SettingsPageClient() {
 
                 <div className="grid gap-4 md:grid-cols-2">
                   {renderModelSelect(
-                    "Модель для глав",
+                    t("chaptersModel"),
                     llm.chaptersModel,
                     (value) => setLlm((current) => ({ ...current, chaptersModel: value })),
                     "chaptersModel"
                   )}
                   {renderModelSelect(
-                    "Модель для документов",
+                    t("documentsModel"),
                     llm.documentsModel,
                     (value) => setLlm((current) => ({ ...current, documentsModel: value })),
                     "documentsModel"
@@ -420,7 +423,7 @@ export function SettingsPageClient() {
                     ) : (
                       <Save className="mr-2 h-4 w-4" />
                     )}
-                    Сохранить
+                    {tc("save")}
                   </Button>
                 </div>
               </CardContent>
@@ -429,14 +432,14 @@ export function SettingsPageClient() {
             {/* Branding Settings */}
             <Card className="rounded-2xl border-slate-200 shadow-sm">
               <CardHeader className="p-4 sm:p-6">
-                <CardTitle className="text-lg">Брендинг</CardTitle>
+                <CardTitle className="text-lg">{t("brandingTitle")}</CardTitle>
                 <CardDescription>
-                  Название продукта и логотип для вашей инсталляции.
+                  {t("brandingDescription")}
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4 p-4 pt-0 sm:p-6 sm:pt-0">
                 <div className="space-y-2">
-                  <Label htmlFor="productName">Название продукта</Label>
+                  <Label htmlFor="productName">{t("productName")}</Label>
                   <Input
                     id="productName"
                     value={branding.productName}
@@ -446,17 +449,17 @@ export function SettingsPageClient() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label>Логотип</Label>
+                  <Label>{t("logo")}</Label>
                   <div className="flex items-center gap-4">
                     {logoPreviewUrl ? (
                       <img
                         src={logoPreviewUrl}
-                        alt="Логотип"
+                        alt={t("logoAlt")}
                         className="h-16 w-16 rounded-xl border border-slate-200 object-contain"
                       />
                     ) : (
                       <div className="flex h-16 w-16 items-center justify-center rounded-xl border border-dashed border-slate-300 text-xs text-slate-400">
-                        Нет
+                        {tc("noData")}
                       </div>
                     )}
                     <div>
@@ -477,7 +480,7 @@ export function SettingsPageClient() {
                         ) : (
                           <Upload className="mr-2 h-4 w-4" />
                         )}
-                        Загрузить логотип
+                        {t("uploadLogo")}
                       </Button>
                     </div>
                   </div>
@@ -494,7 +497,7 @@ export function SettingsPageClient() {
                     ) : (
                       <Save className="mr-2 h-4 w-4" />
                     )}
-                    Сохранить
+                    {tc("save")}
                   </Button>
                 </div>
               </CardContent>
@@ -503,9 +506,9 @@ export function SettingsPageClient() {
             {/* SMTP Settings */}
             <Card className="rounded-2xl border-slate-200 shadow-sm">
               <CardHeader className="p-4 sm:p-6">
-                <CardTitle className="text-lg">Настройки SMTP</CardTitle>
+                <CardTitle className="text-lg">{t("smtpTitle")}</CardTitle>
                 <CardDescription>
-                  Почтовый сервер для отправки приглашений и уведомлений.
+                  {t("smtpDescription")}
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4 p-4 pt-0 sm:p-6 sm:pt-0">
@@ -518,13 +521,13 @@ export function SettingsPageClient() {
                     }
                   />
                   <Label htmlFor="smtpEnabled" className="cursor-pointer">
-                    Включить отправку почты
+                    {t("enableEmail")}
                   </Label>
                 </div>
 
                 <div className="grid gap-4 md:grid-cols-3">
                   <div className="space-y-2 md:col-span-1">
-                    <Label htmlFor="smtpHost">SMTP-хост</Label>
+                    <Label htmlFor="smtpHost">{t("smtpHost")}</Label>
                     <Input
                       id="smtpHost"
                       value={smtp.host}
@@ -534,7 +537,7 @@ export function SettingsPageClient() {
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="smtpPort">Порт</Label>
+                    <Label htmlFor="smtpPort">{t("port")}</Label>
                     <Input
                       id="smtpPort"
                       type="number"
@@ -545,15 +548,15 @@ export function SettingsPageClient() {
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="smtpEncryption">Шифрование</Label>
+                    <Label htmlFor="smtpEncryption">{t("encryption")}</Label>
                     <Select value={smtp.encryption} onValueChange={handleEncryptionChange}>
                       <SelectTrigger id="smtpEncryption">
-                        <SelectValue placeholder="Выберите" />
+                        <SelectValue placeholder={t("encryption")} />
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="tls">TLS (587)</SelectItem>
                         <SelectItem value="ssl">SSL (465)</SelectItem>
-                        <SelectItem value="none">Без шифрования (25)</SelectItem>
+                        <SelectItem value="none">{t("noEncryption")}</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -561,7 +564,7 @@ export function SettingsPageClient() {
 
                 <div className="grid gap-4 md:grid-cols-2">
                   <div className="space-y-2">
-                    <Label htmlFor="smtpUsername">Имя пользователя</Label>
+                    <Label htmlFor="smtpUsername">{t("username")}</Label>
                     <Input
                       id="smtpUsername"
                       value={smtp.username}
@@ -571,7 +574,7 @@ export function SettingsPageClient() {
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="smtpPassword">Пароль</Label>
+                    <Label htmlFor="smtpPassword">{t("smtpPassword")}</Label>
                     <div className="relative">
                       <Input
                         id="smtpPassword"
@@ -595,7 +598,7 @@ export function SettingsPageClient() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="smtpFrom">Адрес отправителя</Label>
+                  <Label htmlFor="smtpFrom">{t("senderAddress")}</Label>
                   <Input
                     id="smtpFrom"
                     type="email"
@@ -616,7 +619,7 @@ export function SettingsPageClient() {
                     ) : (
                       <Mail className="mr-2 h-4 w-4" />
                     )}
-                    Проверить подключение
+                    {t("testConnection")}
                   </Button>
                   <Button
                     onClick={() => void saveSmtpSettings()}
@@ -628,7 +631,7 @@ export function SettingsPageClient() {
                     ) : (
                       <Save className="mr-2 h-4 w-4" />
                     )}
-                    Сохранить
+                    {tc("save")}
                   </Button>
                 </div>
               </CardContent>

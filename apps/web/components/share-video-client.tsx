@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { useBranding } from "@/hooks/use-branding";
 import Image from "next/image";
 import Link from "next/link";
@@ -123,6 +124,8 @@ function mergeComments(current: VideoComment[], incoming: VideoComment[]) {
 
 export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
   const { toast } = useToast();
+  const t = useTranslations("share");
+  const tc = useTranslations("common");
   const branding = useBranding();
   const playerRef = useRef<BoxVideoPlayerHandle | null>(null);
   const recordAttemptedRef = useRef(false);
@@ -395,17 +398,17 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
 
     return [
       `Создано: ${new Date(video.createdAt).toLocaleString("ru-RU")}`,
-      `Статус: ${video.status === "ready" ? "Готово" : video.status === "processing" ? "Обработка" : "Ошибка"}`,
+      `Статус: ${video.status === "ready" ? t("statusReady") : video.status === "processing" ? t("statusProcessing") : t("statusError")}`,
       `Транскрипт: ${transcript?.segments.length ?? 0} сегментов`,
       `Главы: ${chapters.length}`,
       `Документы: ${documents.length}`,
       `Комментарии: ${comments.length}`
     ];
-  }, [chapters.length, comments.length, documents.length, transcript?.segments.length, video]);
+  }, [chapters.length, comments.length, documents.length, t, transcript?.segments.length, video]);
 
   async function generateTranscript() {
     setIsGeneratingTranscript(true);
-    setStatus("Создаём транскрипт...");
+    setStatus(t("creatingTranscript"));
     setError("");
 
     try {
@@ -413,7 +416,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
         method: "POST"
       });
       setTranscript(response.transcript);
-      setStatus("Транскрипт готов.");
+      setStatus(t("transcriptReady"));
     } catch (requestError) {
       setStatus("");
       setError(getApiErrorMessage(requestError));
@@ -424,7 +427,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
 
   async function generateChapters() {
     setIsGeneratingChapters(true);
-    setStatus("Создаём главы...");
+    setStatus(t("creatingChapters"));
     setError("");
 
     try {
@@ -432,7 +435,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
         method: "POST"
       });
       setChapters(response.chapters);
-      setStatus("Главы готовы.");
+      setStatus(t("chaptersReady"));
     } catch (requestError) {
       setStatus("");
       setError(getApiErrorMessage(requestError));
@@ -443,12 +446,12 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
 
   async function generateDocument() {
     if (!selectedScenarioId) {
-      setError("Сначала выберите сценарий.");
+      setError(t("selectScenarioFirst"));
       return;
     }
 
     setIsGeneratingDocument(true);
-    setStatus("Генерируем документ...");
+    setStatus(t("generatingDocument"));
     setError("");
     setStreamedContent("");
 
@@ -465,7 +468,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
 
       const reader = response.body?.getReader();
       if (!reader) {
-        throw new Error("Не удалось прочитать поток генерации.");
+        throw new Error(t("streamReadError"));
       }
 
       const decoder = new TextDecoder();
@@ -502,7 +505,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
           if (event.type === "done") {
             setStreamedContent(event.document.content);
             await loadOwnerData();
-            setStatus("Документ создан.");
+            setStatus(t("documentCreated"));
           }
 
           if (event.type === "error") {
@@ -524,7 +527,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
     }
 
     setSavingTitle(true);
-    setStatus("Сохраняем название...");
+    setStatus(t("savingTitle"));
     setError("");
 
     try {
@@ -534,7 +537,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
       });
       setVideo((current) => (current ? { ...current, title: response.video.title } : current));
       setEditingTitle(false);
-      setStatus("Название сохранено.");
+      setStatus(t("titleSaved"));
     } catch (requestError) {
       setStatus("");
       setError(getApiErrorMessage(requestError));
@@ -550,7 +553,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
 
     const nextAccess = video.access === "public" ? "authenticated" : "public";
     setSavingAccess(true);
-    setStatus("Сохраняем доступ к видео...");
+    setStatus(t("savingAccess"));
     setError("");
 
     try {
@@ -559,7 +562,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
         body: JSON.stringify({ access: nextAccess })
       });
       setVideo((current) => (current ? { ...current, access: response.video.access } : current));
-      setStatus(nextAccess === "public" ? "Видео доступно всем по ссылке." : "Видео доступно только авторизованным.");
+      setStatus(nextAccess === "public" ? t("accessPublic") : t("accessPrivate"));
     } catch (requestError) {
       setStatus("");
       setError(getApiErrorMessage(requestError));
@@ -571,12 +574,12 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
   async function createComment() {
     const content = commentDraft.trim();
     if (!content) {
-      setError("Введите комментарий.");
+      setError(t("enterComment"));
       return;
     }
 
     setIsSavingComment(true);
-    setStatus("Сохраняем комментарий...");
+    setStatus(t("savingComment"));
     setError("");
 
     try {
@@ -592,13 +595,13 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
       await loadCommentsOnly().catch(() => undefined);
       playerRef.current?.refreshComments?.();
       setCommentDraft("");
-      setStatus("Комментарий сохранён.");
-      toast({ title: "Комментарий добавлен", description: "Комментарий привязан к текущему таймкоду." });
+      setStatus(t("commentSaved"));
+      toast({ title: t("commentAdded"), description: t("commentAddedDescription") });
     } catch (requestError) {
       setStatus("");
       const message = getApiErrorMessage(requestError);
       setError(message);
-      toast({ variant: "destructive", title: "Не удалось добавить комментарий", description: message });
+      toast({ variant: "destructive", title: t("commentError"), description: message });
     } finally {
       setIsSavingComment(false);
     }
@@ -607,11 +610,11 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
   async function copyLink() {
     try {
       await navigator.clipboard.writeText(window.location.href);
-      setStatus("Ссылка скопирована.");
-      toast({ title: "Ссылка скопирована", description: "Ссылка на видео сохранена в буфер обмена." });
+      setStatus(t("linkCopied"));
+      toast({ title: t("linkCopiedTitle"), description: t("linkCopiedDescription") });
     } catch {
-      setError("Не удалось скопировать ссылку.");
-      toast({ variant: "destructive", title: "Ошибка", description: "Не удалось скопировать ссылку." });
+      setError(t("linkCopyError"));
+      toast({ variant: "destructive", title: tc("error"), description: t("linkCopyError") });
     }
   }
 
@@ -624,12 +627,12 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
     try {
       await navigator.clipboard.writeText(getEmbedCode());
       setEmbedCopied(true);
-      setStatus("Код встраивания скопирован.");
-      toast({ title: "Код скопирован", description: "Код для встраивания сохранён в буфер обмена." });
+      setStatus(t("embedCopied"));
+      toast({ title: t("embedCopiedTitle"), description: t("embedCopiedDescription") });
       window.setTimeout(() => setEmbedCopied(false), 2000);
     } catch {
-      setError("Не удалось скопировать код встраивания.");
-      toast({ variant: "destructive", title: "Ошибка", description: "Не удалось скопировать код встраивания." });
+      setError(t("embedCopyError"));
+      toast({ variant: "destructive", title: tc("error"), description: t("embedCopyError") });
     }
   }
 
@@ -660,10 +663,10 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
                 {isGeneratingTranscript ? (
                   <>
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Создаём...
+                    {tc("saving")}
                   </>
                 ) : (
-                  "Создать"
+                  t("createButton")
                 )}
               </Button>
               <Button
@@ -677,10 +680,10 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
                 {isGeneratingChapters ? (
                   <>
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Создаём...
+                    {tc("saving")}
                   </>
                 ) : (
-                  "Главы"
+                  t("chaptersButton")
                 )}
               </Button>
             </div>
@@ -757,7 +760,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
             <Label>Сценарий</Label>
             <Select value={selectedScenarioId} onValueChange={setSelectedScenarioId}>
               <SelectTrigger>
-                <SelectValue placeholder="Выберите сценарий" />
+                <SelectValue placeholder={t("selectScenario")} />
               </SelectTrigger>
               <SelectContent>
                 {scenarios.map((scenario) => (
@@ -790,7 +793,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
         {isGeneratingDocument || streamedContent ? (
           <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
             <div className="mb-2 flex items-center justify-between gap-3">
-              <p className="text-sm font-medium text-qreata-dark">{isGeneratingDocument ? "Черновик генерации" : "Результат генерации"}</p>
+              <p className="text-sm font-medium text-qreata-dark">{isGeneratingDocument ? t("draftGeneration") : t("generationResult")}</p>
               {isGeneratingDocument ? <Loader2 className="h-4 w-4 animate-spin text-rose-500" /> : null}
             </div>
             <div className="max-h-[48vh] overflow-auto rounded-xl bg-white p-3 text-xs text-slate-700">
@@ -859,7 +862,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
               <Textarea
                 value={commentDraft}
                 onChange={(event) => setCommentDraft(event.target.value)}
-                placeholder="Добавьте заметку к этому моменту видео"
+                placeholder={t("commentPlaceholder")}
                 onKeyDown={(event) => {
                   if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
                     event.preventDefault();
@@ -869,10 +872,10 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
               />
               <div className="flex items-center justify-between gap-3">
                 <p className="text-xs text-slate-500">
-                  {session ? "Ctrl/Cmd + Enter для быстрой отправки" : "Комментарий будет опубликован как анонимный"}
+                  {session ? t("commentShortcut") : t("anonymousComment")}
                 </p>
                 <Button type="submit" className="rounded-full bg-qreata-dark text-white hover:bg-qreata-dark-hover" disabled={isSavingComment}>
-                  {isSavingComment ? "Сохраняем..." : "Сохранить комментарий"}
+                  {isSavingComment ? tc("saving") : t("saveComment")}
                 </Button>
               </div>
             </form>
@@ -887,7 +890,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
           comments.map((comment) => (
             <article key={comment.id} className="rounded-2xl border border-slate-200 bg-white p-4">
               <div className="mb-2 flex items-center justify-between gap-3">
-                <strong className="truncate text-sm text-qreata-dark">{comment.userEmail || "Пользователь"}</strong>
+                <strong className="truncate text-sm text-qreata-dark">{comment.userEmail || t("userDefault")}</strong>
                 <span className="text-xs text-slate-500">{new Date(comment.createdAt).toLocaleDateString("ru-RU")}</span>
               </div>
               <p className="text-sm text-slate-700">{comment.content}</p>
@@ -950,7 +953,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
                   {viewers.map((viewer) => (
                     <div key={`${viewer.type}:${viewer.id}:${viewer.viewedAt}`} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
                       <strong className="truncate text-sm text-qreata-dark">
-                        {viewer.type === "anonymous" ? "Аноним" : viewer.email || "Пользователь"}
+                        {viewer.type === "anonymous" ? t("anonymous") : viewer.email || t("userDefault")}
                       </strong>
                       <span className="shrink-0 text-xs text-slate-500">{new Date(viewer.viewedAt).toLocaleDateString("ru-RU")}</span>
                     </div>
@@ -998,7 +1001,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
               <TabsList className="inline-flex h-10 min-w-full rounded-none bg-transparent px-2 py-0">
                 <TabsTrigger value="transcript" className="h-full flex-shrink-0 gap-1.5 rounded-none border-b-2 border-transparent px-3 text-xs data-[state=active]:border-primary data-[state=active]:bg-transparent">
                   <FileText className="h-3.5 w-3.5" />
-                  Транскрипт
+                  {t("transcript")}
                 </TabsTrigger>
                 {isOwner ? (
                   <TabsTrigger value="generate" className="h-full flex-shrink-0 gap-1.5 rounded-none border-b-2 border-transparent px-3 text-xs data-[state=active]:border-primary data-[state=active]:bg-transparent">
@@ -1008,7 +1011,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
                 ) : null}
                 <TabsTrigger value="documents" className="h-full flex-shrink-0 gap-1.5 rounded-none border-b-2 border-transparent px-3 text-xs data-[state=active]:border-primary data-[state=active]:bg-transparent">
                   <FolderOpen className="h-3.5 w-3.5" />
-                  Документы
+                  {t("documents")}
                 </TabsTrigger>
                 <TabsTrigger value="comments" className="h-full flex-shrink-0 gap-1.5 rounded-none border-b-2 border-transparent px-3 text-xs data-[state=active]:border-primary data-[state=active]:bg-transparent">
                   <MessageCircle className="h-3.5 w-3.5" />
@@ -1017,7 +1020,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
                 {isOwner ? (
                   <TabsTrigger value="activity" className="h-full flex-shrink-0 gap-1.5 rounded-none border-b-2 border-transparent px-3 text-xs data-[state=active]:border-primary data-[state=active]:bg-transparent">
                     <Activity className="h-3.5 w-3.5" />
-                    Активность
+                    {t("activity")}
                   </TabsTrigger>
                 ) : null}
               </TabsList>
@@ -1027,7 +1030,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
                 type="button"
                 onClick={scrollTabsRight}
                 className="flex-shrink-0 border-l bg-gradient-to-l from-white via-white to-transparent p-1.5 text-slate-400 transition-colors hover:text-slate-600"
-                title="Ещё вкладки"
+                title={t("moreTabs")}
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
@@ -1036,7 +1039,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
               type="button"
               onClick={togglePanel}
               className="flex-shrink-0 p-1.5 text-slate-400 transition-colors hover:text-slate-600"
-              title="Скрыть панель"
+              title={t("hidePanel")}
             >
               <PanelRightClose className="h-4 w-4" />
             </button>
@@ -1096,18 +1099,18 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
             </svg>
           </div>
           <h1 className="text-xl font-semibold text-slate-900">
-            {isAuthError ? "Требуется доступ" : "Видео не найдено"}
+            {isAuthError ? t("accessRequired") : t("videoNotFound")}
           </h1>
           <p className="text-sm text-slate-500">
             {isAuthError
-              ? "Это видео доступно только авторизованным сотрудникам. Обратитесь к человеку, который отправил вам ссылку, чтобы получить доступ."
-              : "Проверьте ссылку и попробуйте снова. Возможно, видео было удалено."}
+              ? t("accessRequiredDescription")
+              : t("videoNotFoundDescription")}
           </p>
           <Link
             href="/auth"
             className="inline-flex items-center justify-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
           >
-            {isAuthError ? "Войти в аккаунт" : "На главную"}
+            {isAuthError ? t("signIn") : t("toHome")}
           </Link>
         </div>
       </div>
@@ -1193,7 +1196,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
                     value={editedTitle}
                     onChange={(event) => setEditedTitle(event.target.value)}
                     className="h-8 w-32 text-xs font-medium text-qreata-dark sm:w-48 lg:w-64 lg:text-sm"
-                    placeholder="Название видео"
+                    placeholder={t("videoTitlePlaceholder")}
                     autoFocus
                     onKeyDown={(event) => {
                       if (event.key === "Enter") {
@@ -1234,7 +1237,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
                       type="button"
                       onClick={() => setEditingTitle(true)}
                       className="group flex max-w-[150px] items-center gap-1.5 truncate text-xs font-medium text-qreata-dark hover:text-qreata-dark-hover sm:max-w-md lg:text-sm"
-                      title="Нажмите чтобы переименовать"
+                      title={t("clickToRename")}
                     >
                       <span className="truncate">{video.title}</span>
                       <Pencil className="h-3 w-3 shrink-0 text-slate-400 opacity-0 transition-opacity group-hover:opacity-100" />
@@ -1246,7 +1249,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
               )}
 
               {isOwner ? (
-                <div className="hidden items-center gap-1.5 text-slate-400 sm:flex" title="Уникальные просмотры">
+                <div className="hidden items-center gap-1.5 text-slate-400 sm:flex" title={t("uniqueViews")}>
                   <Eye className="h-3.5 w-3.5" />
                   <span className="text-xs">{viewStats?.uniqueViewers ?? 0}</span>
                 </div>
@@ -1264,7 +1267,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
                   onClick={() => void toggleVideoAccess()}
                   disabled={savingAccess}
                   className="h-7 gap-1.5 px-2 text-slate-500"
-                  title={video.access === "public" ? "Открыто для всех" : "Только авторизованные"}
+                  title={video.access === "public" ? t("publicAccess") : t("privateAccess")}
                 >
                   {savingAccess ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1274,7 +1277,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
                     <Lock className="h-3.5 w-3.5" />
                   )}
                   <span className="hidden text-xs lg:inline">
-                    {video.access === "public" ? "Доступно всем" : "Только авторизованные"}
+                    {video.access === "public" ? t("publicLabel") : t("privateLabel")}
                   </span>
                 </Button>
               ) : null}
@@ -1308,7 +1311,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
                     <div className="flex justify-end">
                       <Button type="button" onClick={() => void copyEmbedCode()}>
                         {embedCopied ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}
-                        {embedCopied ? "Скопировано" : "Скопировать код"}
+                        {embedCopied ? tc("copied") : t("copyEmbed")}
                       </Button>
                     </div>
                   </div>
@@ -1320,7 +1323,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
               {session ? (
                 <div className="flex items-center gap-2">
                   <Button asChild variant="ghost" size="sm" className="hidden rounded-full sm:inline-flex">
-                    <Link href={isOwner ? `/edit/${videoId}` : "/my-videos"}>{isOwner ? "Редактор" : "К библиотеке"}</Link>
+                    <Link href={isOwner ? `/edit/${videoId}` : "/my-videos"}>{isOwner ? t("editor") : t("toHome")}</Link>
                   </Button>
                   <Link
                     href="/account"
@@ -1371,15 +1374,15 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
                   <div className="flex flex-wrap gap-2">
                     {panelCollapsed ? (
                       <Button type="button" variant="outline" className="rounded-full" onClick={togglePanel}>
-                        Показать панель
+                        {t("showPanel")}
                       </Button>
                     ) : null}
                     <Button asChild variant="ghost" className="rounded-full">
-                      <Link href="/my-videos">К библиотеке</Link>
+                      <Link href="/my-videos">{t("toHome")}</Link>
                     </Button>
                     {isOwner ? (
                       <Button asChild variant="outline" className="rounded-full">
-                        <Link href={`/edit/${videoId}`}>Редактор</Link>
+                        <Link href={`/edit/${videoId}`}>{t("editor")}</Link>
                       </Button>
                     ) : null}
                   </div>
@@ -1406,7 +1409,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
             type="button"
             onClick={togglePanel}
             className="fixed right-4 top-1/2 hidden -translate-y-1/2 rounded-lg border border-slate-200 bg-white p-2 text-slate-500 shadow-lg transition-colors hover:text-slate-700 lg:block"
-            title="Показать панель"
+            title={t("showPanel")}
           >
             <PanelRight className="h-5 w-5" />
           </button>
@@ -1417,7 +1420,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
         <div className={`grid h-16 items-center ${isOwner ? "grid-cols-5" : "grid-cols-4"}`}>
           <button type="button" className="flex flex-col items-center justify-center gap-1 text-[10px] text-slate-600" onClick={() => openMobileTab("transcript")}>
             <FileText className="h-5 w-5" />
-            <span>Транскрипт</span>
+            <span>{t("transcript")}</span>
           </button>
           {isOwner ? (
             <button type="button" className="flex flex-col items-center justify-center gap-1 text-[10px] text-slate-600" onClick={() => openMobileTab("generate")}>
@@ -1427,7 +1430,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
           ) : null}
           <button type="button" className="flex flex-col items-center justify-center gap-1 text-[10px] text-slate-600" onClick={() => openMobileTab("documents")}>
             <FolderOpen className="h-5 w-5" />
-            <span>Документы</span>
+            <span>{t("documents")}</span>
           </button>
           <button type="button" className="relative flex flex-col items-center justify-center gap-1 text-[10px] text-slate-600" onClick={() => openMobileTab("comments")}>
             <MessageCircle className="h-5 w-5" />
@@ -1444,7 +1447,7 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
             onClick={() => openMobileTab(isOwner ? "activity" : "documents")}
           >
             {isOwner ? <Activity className="h-5 w-5" /> : <Sparkles className="h-5 w-5" />}
-            <span>{isOwner ? "Активность" : "Ещё"}</span>
+            <span>{isOwner ? t("activity") : t("more")}</span>
           </button>
         </div>
       </div>
@@ -1454,14 +1457,14 @@ export function ShareVideoClient({ videoId, mode }: ShareVideoClientProps) {
           <SheetHeader className="px-4 pb-2">
             <SheetTitle>
               {mobileActiveTab === "transcript"
-                ? "Транскрипт"
+                ? t("transcript")
                 : mobileActiveTab === "generate"
                   ? "AI-генерация"
                   : mobileActiveTab === "documents"
-                    ? "Документы"
+                    ? t("documents")
                     : mobileActiveTab === "comments"
                       ? `Комментарии${comments.length ? ` (${comments.length})` : ""}`
-                      : "Активность"}
+                      : t("activity")}
             </SheetTitle>
           </SheetHeader>
           <div className="h-[calc(78vh-4rem)] overflow-auto px-4 pb-6">

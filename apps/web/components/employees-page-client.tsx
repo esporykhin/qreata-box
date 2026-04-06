@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useTranslations } from "next-intl";
 import { Copy, Loader2, MailPlus, RefreshCw, Trash2, UserPlus } from "lucide-react";
 import { AppLayout } from "@/components/layout/app-layout";
 import { Badge } from "@/components/ui/badge";
@@ -44,6 +45,8 @@ interface InviteResponse {
 
 export function EmployeesPageClient() {
   const { toast } = useToast();
+  const t = useTranslations("employees");
+  const tc = useTranslations("common");
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -91,10 +94,10 @@ export function EmployeesPageClient() {
         }),
       });
       setInviteLink(response.inviteLink || "");
-      toast({ title: "Приглашение отправлено" });
+      toast({ title: t("inviteSent") });
       void fetchEmployees();
     } catch (requestError) {
-      toast({ variant: "destructive", title: "Ошибка", description: getApiErrorMessage(requestError) });
+      toast({ variant: "destructive", title: tc("error"), description: getApiErrorMessage(requestError) });
     } finally {
       setInviting(false);
     }
@@ -111,11 +114,11 @@ export function EmployeesPageClient() {
     setRemoving(true);
     try {
       await boxApiFetch(`/api/employees/${userId}`, { method: "DELETE" });
-      toast({ title: "Сотрудник удален" });
+      toast({ title: t("removed") });
       setRemoveTarget(null);
       void fetchEmployees();
     } catch (requestError) {
-      toast({ variant: "destructive", title: "Ошибка", description: getApiErrorMessage(requestError) });
+      toast({ variant: "destructive", title: tc("error"), description: getApiErrorMessage(requestError) });
     } finally {
       setRemoving(false);
     }
@@ -125,9 +128,9 @@ export function EmployeesPageClient() {
     setResendingId(userId);
     try {
       await boxApiFetch(`/api/employees/${userId}/resend-invite`, { method: "POST" });
-      toast({ title: "Приглашение отправлено повторно" });
+      toast({ title: t("inviteResent") });
     } catch (requestError) {
-      toast({ variant: "destructive", title: "Ошибка", description: getApiErrorMessage(requestError) });
+      toast({ variant: "destructive", title: tc("error"), description: getApiErrorMessage(requestError) });
     } finally {
       setResendingId(null);
     }
@@ -135,7 +138,7 @@ export function EmployeesPageClient() {
 
   function copyToClipboard(text: string) {
     void navigator.clipboard.writeText(text);
-    toast({ title: "Ссылка скопирована" });
+    toast({ title: t("linkCopied") });
   }
 
   return (
@@ -143,9 +146,9 @@ export function EmployeesPageClient() {
       <div className="mx-auto max-w-4xl space-y-4 sm:space-y-6">
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-2xl font-bold sm:text-3xl">Сотрудники</h1>
+            <h1 className="text-2xl font-bold sm:text-3xl">{t("title")}</h1>
             <p className="mt-1 text-sm text-muted-foreground sm:text-base">
-              Управление доступом сотрудников к системе.
+              {t("subtitle")}
             </p>
           </div>
           <Button
@@ -153,7 +156,7 @@ export function EmployeesPageClient() {
             className="bg-qreata-dark text-white hover:bg-qreata-dark-hover"
           >
             <UserPlus className="mr-2 h-4 w-4" />
-            Пригласить
+            {t("invite")}
           </Button>
         </div>
 
@@ -169,9 +172,9 @@ export function EmployeesPageClient() {
           <Card className="rounded-2xl border-slate-200 shadow-sm">
             <CardContent className="flex flex-col items-center justify-center py-16 text-center">
               <UserPlus className="mb-4 h-12 w-12 text-slate-300" />
-              <p className="text-lg font-medium text-slate-600">Нет сотрудников</p>
+              <p className="text-lg font-medium text-slate-600">{t("noEmployees")}</p>
               <p className="mt-1 text-sm text-muted-foreground">
-                Пригласите первого сотрудника для начала работы.
+                {t("noEmployeesHint")}
               </p>
             </CardContent>
           </Card>
@@ -183,19 +186,19 @@ export function EmployeesPageClient() {
                   <thead>
                     <tr className="border-b border-slate-100">
                       <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-slate-500 sm:px-6">
-                        Имя
+                        {t("nameColumn")}
                       </th>
                       <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-slate-500 sm:px-6">
-                        Email
+                        {t("emailColumn")}
                       </th>
                       <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-slate-500 sm:px-6">
-                        Роль
+                        {t("roleColumn")}
                       </th>
                       <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-slate-500 sm:px-6">
-                        Статус
+                        {t("statusColumn")}
                       </th>
                       <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wide text-slate-500 sm:px-6">
-                        Действия
+                        {t("actionsColumn")}
                       </th>
                     </tr>
                   </thead>
@@ -211,20 +214,20 @@ export function EmployeesPageClient() {
                         <td className="px-4 py-3 sm:px-6">
                           {employee.role === "admin" ? (
                             <Badge className="bg-violet-100 text-violet-700 hover:bg-violet-100">
-                              Администратор
+                              {t("admin")}
                             </Badge>
                           ) : (
-                            <Badge variant="secondary">Пользователь</Badge>
+                            <Badge variant="secondary">{t("user")}</Badge>
                           )}
                         </td>
                         <td className="px-4 py-3 sm:px-6">
                           {employee.status === "active" ? (
                             <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100">
-                              Активен
+                              {t("active")}
                             </Badge>
                           ) : (
                             <Badge className="bg-amber-100 text-amber-700 hover:bg-amber-100">
-                              Приглашен
+                              {t("invited")}
                             </Badge>
                           )}
                         </td>
@@ -237,7 +240,7 @@ export function EmployeesPageClient() {
                                 className="h-8 w-8 text-slate-400 hover:text-slate-600"
                                 onClick={() => void handleResendInvite(employee.id)}
                                 disabled={resendingId === employee.id}
-                                title="Отправить приглашение повторно"
+                                title={t("resendInvite")}
                               >
                                 {resendingId === employee.id ? (
                                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -252,7 +255,7 @@ export function EmployeesPageClient() {
                                 size="icon"
                                 className="h-8 w-8 text-slate-400 hover:text-red-600"
                                 onClick={() => setRemoveTarget(employee)}
-                                title="Удалить сотрудника"
+                                title={t("removeEmployee")}
                               >
                                 <Trash2 className="h-4 w-4" />
                               </Button>
@@ -273,16 +276,16 @@ export function EmployeesPageClient() {
       <Dialog open={inviteOpen} onOpenChange={(open) => !open && closeInviteDialog()}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Пригласить сотрудника</DialogTitle>
+            <DialogTitle>{t("inviteTitle")}</DialogTitle>
             <DialogDescription>
-              Отправьте приглашение по email. Сотрудник получит ссылку для создания аккаунта.
+              {t("inviteDescription")}
             </DialogDescription>
           </DialogHeader>
 
           {inviteLink ? (
             <div className="space-y-3">
               <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
-                Приглашение создано. Если email не дошел, передайте ссылку вручную:
+                {t("inviteCreated")}
               </div>
               <div className="flex items-center gap-2">
                 <Input value={inviteLink} readOnly className="text-xs" />
@@ -297,7 +300,7 @@ export function EmployeesPageClient() {
               </div>
               <DialogFooter>
                 <Button variant="outline" onClick={closeInviteDialog}>
-                  Закрыть
+                  {tc("close")}
                 </Button>
               </DialogFooter>
             </div>
@@ -321,17 +324,17 @@ export function EmployeesPageClient() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="inviteDisplayName">Имя (необязательно)</Label>
+                <Label htmlFor="inviteDisplayName">{t("nameOptional")}</Label>
                 <Input
                   id="inviteDisplayName"
                   value={inviteDisplayName}
                   onChange={(e) => setInviteDisplayName(e.target.value)}
-                  placeholder="Иван Петров"
+                  placeholder="John Doe"
                 />
               </div>
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={closeInviteDialog}>
-                  Отмена
+                  {tc("cancel")}
                 </Button>
                 <Button
                   type="submit"
@@ -343,7 +346,7 @@ export function EmployeesPageClient() {
                   ) : (
                     <MailPlus className="mr-2 h-4 w-4" />
                   )}
-                  Отправить приглашение
+                  {t("sendInvite")}
                 </Button>
               </DialogFooter>
             </form>
@@ -355,15 +358,15 @@ export function EmployeesPageClient() {
       <AlertDialog open={Boolean(removeTarget)} onOpenChange={(open) => !open && setRemoveTarget(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Удалить сотрудника?</AlertDialogTitle>
+            <AlertDialogTitle>{t("removeTitle")}</AlertDialogTitle>
             <AlertDialogDescription>
               {removeTarget
-                ? `${removeTarget.displayName || removeTarget.email} потеряет доступ к системе. Это действие нельзя отменить.`
+                ? t("removeDescription", { name: removeTarget.displayName || removeTarget.email || "" })
                 : ""}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={removing}>Отмена</AlertDialogCancel>
+            <AlertDialogCancel disabled={removing}>{tc("cancel")}</AlertDialogCancel>
             <AlertDialogAction
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               disabled={removing}
@@ -374,7 +377,7 @@ export function EmployeesPageClient() {
               }}
             >
               {removing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-              Удалить
+              {tc("delete")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { useBranding } from "@/hooks/use-branding";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -13,17 +14,18 @@ interface AppShellProps {
   children: ReactNode;
 }
 
-const NAV_ITEMS = [
-  { href: "/", label: "Обзор" },
-  { href: "/dashboard", label: "Дашборд" },
-  { href: "/my-videos", label: "Мои видео" },
-  { href: "/scenarios", label: "Сценарии" },
-  { href: "/auth", label: "Вход" }
-] as const;
-
 export function AppShell({ eyebrow, title, subtitle, children }: AppShellProps) {
+  const t = useTranslations("appShell");
   const pathname = usePathname();
   const branding = useBranding();
+
+  const navItems = [
+    { href: "/", label: t("overview") },
+    { href: "/dashboard", label: t("dashboard") },
+    { href: "/my-videos", label: t("myVideos") },
+    { href: "/scenarios", label: t("scenarios") },
+    { href: "/auth", label: t("signIn") },
+  ];
   const useInternalLayout =
     pathname.startsWith("/dashboard") ||
     pathname.startsWith("/my-videos") ||
@@ -57,8 +59,8 @@ export function AppShell({ eyebrow, title, subtitle, children }: AppShellProps) 
             </span>
           </Link>
 
-          <nav className="sidebar-nav" aria-label="Основная навигация">
-            {NAV_ITEMS.map((item) => {
+          <nav className="sidebar-nav" aria-label={t("mainNav")}>
+            {navItems.map((item) => {
               const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
               return (
                 <Link key={item.href} href={item.href} className={`sidebar-link ${active ? "active" : ""}`}>

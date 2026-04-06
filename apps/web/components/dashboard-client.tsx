@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { useState } from "react";
 import { Eye, HardDrive, MessageSquare, Users, Video } from "lucide-react";
 import { ActivityFeed, PeriodSelector, StatCard, TopVideos, ViewsChart } from "@/components/dashboard";
@@ -33,6 +34,7 @@ function DashboardSkeleton() {
 }
 
 export function DashboardClient() {
+  const t = useTranslations("dashboard");
   const [period, setPeriod] = useState<DashboardPeriod>(30);
   const { data: stats, isLoading, error } = useDashboardStats(period);
 
@@ -40,8 +42,8 @@ export function DashboardClient() {
     <AppLayout>
       <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h2 className="text-2xl font-bold text-qreata-dark sm:text-3xl">Дашборд</h2>
-          <p className="mt-1 text-muted-foreground">Обзор вашей активности и статистики</p>
+          <h2 className="text-2xl font-bold text-qreata-dark sm:text-3xl">{t("title")}</h2>
+          <p className="mt-1 text-muted-foreground">{t("subtitle")}</p>
         </div>
         <PeriodSelector value={period} onChange={setPeriod} />
       </div>
@@ -50,16 +52,16 @@ export function DashboardClient() {
         <DashboardSkeleton />
       ) : error ? (
         <div className="py-20 text-center">
-          <p className="text-destructive">Не удалось загрузить статистику</p>
+          <p className="text-destructive">{t("loadError")}</p>
         </div>
       ) : stats ? (
         <div className="space-y-4 lg:space-y-6">
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 lg:gap-6">
-            <StatCard title="Всего видео" value={stats.totalVideos} icon={Video} />
-            <StatCard title="Просмотры" value={stats.totalViews} icon={Eye} />
-            <StatCard title="Уникальные зрители" value={stats.uniqueViewers} icon={Users} />
-            <StatCard title="Комментарии" value={stats.totalComments} icon={MessageSquare} />
-            <StatCard title="Хранилище" value={formatStorage(stats.totalStorageBytes)} icon={HardDrive} className="col-span-2 sm:col-span-1" />
+            <StatCard title={t("totalVideos")} value={stats.totalVideos} icon={Video} />
+            <StatCard title={t("views")} value={stats.totalViews} icon={Eye} />
+            <StatCard title={t("uniqueViewers")} value={stats.uniqueViewers} icon={Users} />
+            <StatCard title={t("comments")} value={stats.totalComments} icon={MessageSquare} />
+            <StatCard title={t("storage")} value={formatStorage(stats.totalStorageBytes)} icon={HardDrive} className="col-span-2 sm:col-span-1" />
           </div>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-6">

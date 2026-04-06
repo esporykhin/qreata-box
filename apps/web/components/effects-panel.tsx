@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useState } from "react";
+import { useTranslations } from "next-intl";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
@@ -66,6 +67,7 @@ export const EffectsPanel = memo(function EffectsPanel({
   videoBorderRadius,
   onVideoBorderRadiusChange
 }: EffectsPanelProps) {
+  const te = useTranslations("effects");
   const selectedRegion = zoomRegions.find((region) => region.id === selectedRegionId);
   const [activeTab, setActiveTab] = useState("zoom");
 
@@ -232,10 +234,10 @@ export const EffectsPanel = memo(function EffectsPanel({
 
               <div className="grid grid-cols-4 gap-1">
                 {[
-                  { type: "solid" as const, icon: Square, label: "Цвет" },
-                  { type: "gradient" as const, icon: Sparkles, label: "Градиент" },
-                  { type: "blur" as const, icon: Focus, label: "Размытие" },
-                  { type: "image" as const, icon: ImageIcon, label: "Фото" }
+                  { type: "solid" as const, icon: Square, label: te("solid") },
+                  { type: "gradient" as const, icon: Sparkles, label: te("gradient") },
+                  { type: "blur" as const, icon: Focus, label: te("blur") },
+                  { type: "image" as const, icon: ImageIcon, label: te("image") }
                 ].map(({ type, icon: Icon, label }) => (
                   <Button
                     key={type}

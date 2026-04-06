@@ -2,6 +2,7 @@
 
 import { useBranding } from "@/hooks/use-branding";
 import { useEffect, useMemo, useState } from "react";
+import { useTranslations } from "next-intl";
 import {
   Building2,
   Calendar,
@@ -41,6 +42,7 @@ function formatStorage(bytes: number) {
 
 export function AccountPageClient() {
   const branding = useBranding();
+  const t = useTranslations("account");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [data, setData] = useState<AccountData | null>(null);
@@ -98,9 +100,9 @@ export function AccountPageClient() {
     <AppLayout>
       <div className="mx-auto max-w-4xl space-y-4 sm:space-y-6">
         <div>
-          <h1 className="text-2xl font-bold sm:text-3xl">Мой аккаунт</h1>
+          <h1 className="text-2xl font-bold sm:text-3xl">{t("title")}</h1>
           <p className="mt-1 text-sm text-muted-foreground sm:text-base">
-            Настройки доступа, информация о self-hosted инсталляции и текущее использование коробки.
+            {t("subtitle")}
           </p>
         </div>
 
@@ -119,16 +121,16 @@ export function AccountPageClient() {
                     <div className="flex flex-wrap items-center gap-2">
                       <CardTitle className="text-xl sm:text-2xl text-qreata-dark">{branding.productName}</CardTitle>
                       <Badge variant="secondary" className="rounded-full bg-slate-100 text-slate-700">
-                        Self-hosted
+                        {t("selfHosted")}
                       </Badge>
                     </div>
                     <CardDescription>
-                      Коробочная инсталляция без биллинга и анонимных лимитов. Доступ только для зарегистрированных сотрудников.
+                      {t("boxDescription")}
                     </CardDescription>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <Button variant="outline" onClick={() => { window.location.href = "/my-videos"; }}>
-                      К библиотеке
+                      {t("toLibrary")}
                     </Button>
                     <Button
                       variant="outline"
@@ -137,7 +139,7 @@ export function AccountPageClient() {
                       disabled={loggingOut}
                     >
                       {loggingOut ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <LogOut className="mr-2 h-4 w-4" />}
-                      Выйти
+                      {t("signOut")}
                     </Button>
                   </div>
                 </div>
@@ -146,16 +148,16 @@ export function AccountPageClient() {
                 <div className="grid gap-4 md:grid-cols-2">
                   <div>
                     <div className="mb-1 flex items-center justify-between text-sm">
-                      <span>Видео</span>
+                      <span>{t("videos")}</span>
                       <span>
-                        {stats.totalVideos} всего, {stats.readyVideos} готовы
+                        {t("videosCount", { total: stats.totalVideos, ready: stats.readyVideos })}
                       </span>
                     </div>
                     <Progress value={Math.min((stats.totalVideos / 100) * 100, 100)} className="h-2" />
                   </div>
                   <div>
                     <div className="mb-1 flex items-center justify-between text-sm">
-                      <span>Хранилище</span>
+                      <span>{t("storage")}</span>
                       <span>
                         {formatStorage(stats.totalStorageBytes)}
                       </span>
@@ -170,7 +172,7 @@ export function AccountPageClient() {
                         <Video className="h-5 w-5" />
                       </div>
                       <div>
-                        <div className="text-xs uppercase tracking-wide text-slate-400">Всего видео</div>
+                        <div className="text-xs uppercase tracking-wide text-slate-400">{t("totalVideos")}</div>
                         <div className="font-medium text-qreata-dark">{stats.totalVideos}</div>
                       </div>
                     </div>
@@ -182,7 +184,7 @@ export function AccountPageClient() {
                         <HardDrive className="h-5 w-5" />
                       </div>
                       <div>
-                        <div className="text-xs uppercase tracking-wide text-slate-400">Хранилище</div>
+                        <div className="text-xs uppercase tracking-wide text-slate-400">{t("storage")}</div>
                         <div className="font-medium text-qreata-dark">{formatStorage(stats.totalStorageBytes)}</div>
                       </div>
                     </div>
@@ -206,7 +208,7 @@ export function AccountPageClient() {
                         <Building2 className="h-5 w-5" />
                       </div>
                       <div>
-                        <div className="text-xs uppercase tracking-wide text-slate-400">Из расширения</div>
+                        <div className="text-xs uppercase tracking-wide text-slate-400">{t("fromExtension")}</div>
                         <div className="font-medium text-qreata-dark">{stats.extensionVideos}</div>
                       </div>
                     </div>
@@ -218,8 +220,8 @@ export function AccountPageClient() {
             <div className="grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
               <Card className="rounded-2xl border-slate-200 shadow-sm">
                 <CardHeader className="p-4 sm:p-6">
-                  <CardTitle className="text-lg">Профиль</CardTitle>
-                  <CardDescription>Основные данные владельца текущей box-сессии.</CardDescription>
+                  <CardTitle className="text-lg">{t("profile")}</CardTitle>
+                  <CardDescription>{t("profileDescription")}</CardDescription>
                 </CardHeader>
                 <CardContent className="grid gap-4 p-4 pt-0 sm:grid-cols-2 sm:p-6 sm:pt-0">
                   <div className="rounded-2xl border border-slate-100 bg-slate-50 p-4">
@@ -228,7 +230,7 @@ export function AccountPageClient() {
                         <User2 className="h-5 w-5" />
                       </div>
                       <div>
-                        <div className="text-xs uppercase tracking-wide text-slate-400">Имя</div>
+                        <div className="text-xs uppercase tracking-wide text-slate-400">{t("name")}</div>
                         <div className="font-medium text-qreata-dark">{data.session.user.displayName}</div>
                       </div>
                     </div>
@@ -240,7 +242,7 @@ export function AccountPageClient() {
                         <Mail className="h-5 w-5" />
                       </div>
                       <div>
-                        <div className="text-xs uppercase tracking-wide text-slate-400">Email</div>
+                        <div className="text-xs uppercase tracking-wide text-slate-400">{t("email")}</div>
                         <div className="font-medium text-qreata-dark">{data.session.user.email}</div>
                       </div>
                     </div>
@@ -252,7 +254,7 @@ export function AccountPageClient() {
                         <Building2 className="h-5 w-5" />
                       </div>
                       <div>
-                        <div className="text-xs uppercase tracking-wide text-slate-400">Организация</div>
+                        <div className="text-xs uppercase tracking-wide text-slate-400">{t("organization")}</div>
                         <div className="font-medium text-qreata-dark">{data.session.user.organizationId}</div>
                       </div>
                     </div>
@@ -264,7 +266,7 @@ export function AccountPageClient() {
                         <Calendar className="h-5 w-5" />
                       </div>
                       <div>
-                        <div className="text-xs uppercase tracking-wide text-slate-400">Пользователь создан</div>
+                        <div className="text-xs uppercase tracking-wide text-slate-400">{t("userCreated")}</div>
                         <div className="font-medium text-qreata-dark">
                           {new Date(data.session.user.createdAt).toLocaleDateString("ru-RU")}
                         </div>
@@ -276,19 +278,19 @@ export function AccountPageClient() {
 
               <Card className="rounded-2xl border-slate-200 shadow-sm">
                 <CardHeader className="p-4 sm:p-6">
-                  <CardTitle className="text-lg">Доступ и активность</CardTitle>
-                  <CardDescription>Параметры текущей сессии и последнее состояние библиотеки.</CardDescription>
+                  <CardTitle className="text-lg">{t("accessAndActivity")}</CardTitle>
+                  <CardDescription>{t("accessDescription")}</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4 p-4 pt-0 sm:p-6 sm:pt-0">
                   <div className="rounded-2xl border border-slate-100 bg-slate-50 p-4">
-                    <div className="mb-2 text-xs uppercase tracking-wide text-slate-400">Сессия истекает</div>
+                    <div className="mb-2 text-xs uppercase tracking-wide text-slate-400">{t("sessionExpires")}</div>
                     <div className="font-medium text-qreata-dark">
                       {new Date(data.session.expiresAt).toLocaleString("ru-RU")}
                     </div>
                   </div>
 
                   <div className="rounded-2xl border border-slate-100 bg-slate-50 p-4">
-                    <div className="mb-2 text-xs uppercase tracking-wide text-slate-400">Последнее видео</div>
+                    <div className="mb-2 text-xs uppercase tracking-wide text-slate-400">{t("lastVideo")}</div>
                     {stats.newestVideo ? (
                       <>
                         <div className="font-medium text-qreata-dark">{stats.newestVideo.title}</div>
@@ -297,14 +299,14 @@ export function AccountPageClient() {
                         </div>
                       </>
                     ) : (
-                      <div className="font-medium text-qreata-dark">Видео ещё не загружались</div>
+                      <div className="font-medium text-qreata-dark">{t("noVideosYet")}</div>
                     )}
                   </div>
 
                   <div className="rounded-2xl border border-slate-100 bg-slate-50 p-4">
-                    <div className="mb-2 text-xs uppercase tracking-wide text-slate-400">Модель доступа</div>
+                    <div className="mb-2 text-xs uppercase tracking-wide text-slate-400">{t("accessModel")}</div>
                     <div className="text-sm text-slate-600">
-                      Только зарегистрированные пользователи. Анонимный вход и публичные лимиты в коробочной версии отключены.
+                      {t("accessModelDescription")}
                     </div>
                   </div>
                 </CardContent>
@@ -313,9 +315,9 @@ export function AccountPageClient() {
 
             <Card className="rounded-2xl border-slate-200 shadow-sm">
               <CardHeader className="p-4 sm:p-6">
-                <CardTitle className="text-lg">Chrome-расширение</CardTitle>
+                <CardTitle className="text-lg">{t("chromeExtension")}</CardTitle>
                 <CardDescription>
-                  Записывайте экран и загружайте видео прямо из браузера. Расширение уже настроено для вашей инсталляции.
+                  {t("chromeExtensionDescription")}
                 </CardDescription>
               </CardHeader>
               <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0">
@@ -326,10 +328,10 @@ export function AccountPageClient() {
                     }}
                   >
                     <Download className="mr-2 h-4 w-4" />
-                    Скачать расширение
+                    {t("downloadExtension")}
                   </Button>
                   <Button variant="outline" onClick={() => setShowExtensionGuide(true)}>
-                    Как установить
+                    {t("howToInstall")}
                   </Button>
                 </div>
               </CardContent>
@@ -338,34 +340,34 @@ export function AccountPageClient() {
             <Dialog open={showExtensionGuide} onOpenChange={setShowExtensionGuide}>
               <DialogContent className="max-w-lg">
                 <DialogHeader>
-                  <DialogTitle>Установка расширения</DialogTitle>
+                  <DialogTitle>{t("installTitle")}</DialogTitle>
                   <DialogDescription>
-                    Chrome-расширение для записи экрана и загрузки видео в вашу инсталляцию {branding.productName}.
+                    {t("installDescription", { name: branding.productName })}
                   </DialogDescription>
                 </DialogHeader>
                 <ol className="space-y-3 text-sm text-slate-700">
                   <li className="flex gap-3">
                     <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-rose-100 text-xs font-medium text-rose-700">1</span>
-                    <span>Нажмите "Скачать расширение" и распакуйте скачанный ZIP-архив в любую папку.</span>
+                    <span>{t("installStep1")}</span>
                   </li>
                   <li className="flex gap-3">
                     <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-rose-100 text-xs font-medium text-rose-700">2</span>
                     <span>
-                      Откройте в Chrome{" "}
+                      {t("installStep2")}{" "}
                       <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs font-mono">chrome://extensions</code>
                     </span>
                   </li>
                   <li className="flex gap-3">
                     <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-rose-100 text-xs font-medium text-rose-700">3</span>
-                    <span>Включите переключатель "Режим разработчика" в правом верхнем углу страницы.</span>
+                    <span>{t("installStep3")}</span>
                   </li>
                   <li className="flex gap-3">
                     <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-rose-100 text-xs font-medium text-rose-700">4</span>
-                    <span>Нажмите "Загрузить распакованное расширение" и выберите папку, в которую распаковали архив.</span>
+                    <span>{t("installStep4")}</span>
                   </li>
                   <li className="flex gap-3">
                     <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-rose-100 text-xs font-medium text-rose-700">5</span>
-                    <span>Расширение появится на панели Chrome. Нажмите на его иконку и войдите в свой аккаунт.</span>
+                    <span>{t("installStep5")}</span>
                   </li>
                 </ol>
               </DialogContent>
@@ -373,7 +375,7 @@ export function AccountPageClient() {
           </>
         ) : (
           <div className="rounded-2xl border border-slate-200 bg-white px-5 py-4 text-sm text-slate-600 shadow-sm">
-            Активная сессия не найдена.
+            {t("noActiveSession")}
           </div>
         )}
       </div>

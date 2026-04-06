@@ -1,6 +1,7 @@
 "use client";
 
 import { startTransition, useState } from "react";
+import { useTranslations } from "next-intl";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,6 +11,8 @@ import { Label } from "@/components/ui/label";
 import { boxApiFetch, getApiErrorMessage } from "@/lib/box-api";
 
 export function AcceptInviteForm() {
+  const t = useTranslations("acceptInvite");
+  const tc = useTranslations("common");
   const router = useRouter();
   const searchParams = useSearchParams();
   const token = searchParams.get("token");
@@ -24,12 +27,12 @@ export function AcceptInviteForm() {
     setError("");
 
     if (password.length < 8) {
-      setError("Пароль должен содержать минимум 8 символов.");
+      setError(t("passwordMinLength"));
       return;
     }
 
     if (password !== confirmPassword) {
-      setError("Пароли не совпадают.");
+      setError(t("passwordsMismatch"));
       return;
     }
 
@@ -59,11 +62,11 @@ export function AcceptInviteForm() {
       <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-slate-50 to-white p-6">
         <Card className="w-full max-w-md">
           <CardHeader>
-            <CardTitle className="text-center text-xl">Ошибка</CardTitle>
+            <CardTitle className="text-center text-xl">{tc("error")}</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-center text-sm text-rose-700">
-              Ссылка приглашения недействительна. Запросите новое приглашение у администратора.
+              {t("invalidLink")}
             </div>
           </CardContent>
         </Card>
@@ -75,9 +78,9 @@ export function AcceptInviteForm() {
     <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-slate-50 to-white p-6">
       <Card className="w-full max-w-md">
         <CardHeader className="space-y-2">
-          <CardTitle className="text-center text-2xl font-bold">Создание аккаунта</CardTitle>
+          <CardTitle className="text-center text-2xl font-bold">{t("createAccount")}</CardTitle>
           <CardDescription className="text-center">
-            Задайте пароль для входа в систему.
+            {t("setPassword")}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -89,24 +92,24 @@ export function AcceptInviteForm() {
             }}
           >
             <div className="space-y-2">
-              <Label htmlFor="displayName">Имя (необязательно)</Label>
+              <Label htmlFor="displayName">{t("nameOptional")}</Label>
               <Input
                 id="displayName"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="Иван Петров"
+                placeholder={t("namePlaceholder")}
                 className="border-slate-200"
               />
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="password">Пароль</Label>
+              <Label htmlFor="password">{t("password")}</Label>
               <Input
                 id="password"
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Минимум 8 символов"
+                placeholder={t("passwordPlaceholder")}
                 minLength={8}
                 required
                 className="border-slate-200"
@@ -114,13 +117,13 @@ export function AcceptInviteForm() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="confirmPassword">Подтвердите пароль</Label>
+              <Label htmlFor="confirmPassword">{t("confirmPassword")}</Label>
               <Input
                 id="confirmPassword"
                 type="password"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="Повторите пароль"
+                placeholder={t("confirmPlaceholder")}
                 minLength={8}
                 required
                 className="border-slate-200"
@@ -141,7 +144,7 @@ export function AcceptInviteForm() {
               {submitting ? (
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               ) : null}
-              {submitting ? "Создаем аккаунт..." : "Создать аккаунт"}
+              {submitting ? t("creating") : t("submit")}
             </Button>
           </form>
         </CardContent>

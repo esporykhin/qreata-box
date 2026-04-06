@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { useBranding } from "@/hooks/use-branding";
 import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -9,10 +10,11 @@ import { boxApiFetch, getApiErrorMessage } from "@/lib/box-api";
 import type { ExtensionBridgeExchangeResponse } from "@qreata-box/contracts";
 
 export function ExtensionLoginClient() {
+  const t = useTranslations("extensionLogin");
   const router = useRouter();
   const branding = useBranding();
   const searchParams = useSearchParams();
-  const [status, setStatus] = useState("Подключаем вход из расширения...");
+  const [status, setStatus] = useState(t("connecting"));
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -20,7 +22,7 @@ export function ExtensionLoginClient() {
     const next = searchParams.get("next") || "/my-videos";
 
     if (!code) {
-      setError("Отсутствует код авторизации");
+      setError(t("missingCode"));
       return;
     }
 
@@ -30,7 +32,7 @@ export function ExtensionLoginClient() {
           method: "POST",
           body: JSON.stringify({ code })
         });
-        setStatus(`Сессия для ${response.session.user.displayName} установлена. Открываем рабочее пространство...`);
+        setStatus(t("sessionEstablished", { name: response.session.user.displayName }));
         startTransition(() => {
           router.replace(next);
         });
@@ -53,7 +55,7 @@ export function ExtensionLoginClient() {
             <img src={branding.logoUrl} alt={branding.productName} width={48} height={48} className="rounded-xl" />
           </div>
           <CardTitle className={`text-center text-xl ${error ? "text-red-600" : "text-qreata-dark"}`}>
-            {error ? "Ошибка входа из расширения" : "Вход из расширения..."}
+            {error ? t("errorTitle") : t("title")}
           </CardTitle>
         </CardHeader>
 

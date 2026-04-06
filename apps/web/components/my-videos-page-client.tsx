@@ -5,6 +5,7 @@ import { Suspense, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Folder, Loader2, Settings2, Tag, Trash2, Video } from "lucide-react";
+import { useTranslations } from "next-intl";
 import type { VideoFolder, VideoListItem, VideoResponse, VideoTag } from "@qreata-box/contracts";
 import { AppLayout } from "@/components/layout/app-layout";
 import {
@@ -71,6 +72,8 @@ export function MyVideosPageClient() {
 }
 
 function MyVideosPageContent() {
+  const t = useTranslations("myVideos");
+  const tc = useTranslations("common");
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -139,11 +142,11 @@ function MyVideosPageContent() {
     mutationFn: async (videoId: string) => boxApiFetch(`/api/videos/${videoId}`, { method: "DELETE" }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["my-videos-data"] });
-      toast({ title: "Удалено", description: "Видео успешно удалено" });
+      toast({ title: t("deleted"), description: t("videoDeleted") });
       setDeletingId(null);
     },
     onError: (error: Error) => {
-      toast({ variant: "destructive", title: "Ошибка", description: error.message });
+      toast({ variant: "destructive", title: tc("error"), description: error.message });
       setDeletingId(null);
     },
   });
@@ -156,10 +159,10 @@ function MyVideosPageContent() {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["my-videos-data"] });
       setNewTagName("");
-      toast({ title: "Тег создан" });
+      toast({ title: t("tagCreated") });
     },
     onError: (error: Error) => {
-      toast({ variant: "destructive", title: "Ошибка", description: error.message });
+      toast({ variant: "destructive", title: tc("error"), description: error.message });
     },
   });
 
@@ -185,14 +188,14 @@ function MyVideosPageContent() {
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["my-videos-data"] });
-      toast({ title: "Видео обновлено" });
+      toast({ title: t("videoUpdated") });
       setEditorOpen(false);
       setEditingVideo(null);
       setDraftTagIds([]);
       setDraftFolderId(NO_FOLDER_VALUE);
     },
     onError: (error: Error) => {
-      toast({ variant: "destructive", title: "Ошибка", description: error.message });
+      toast({ variant: "destructive", title: tc("error"), description: error.message });
     },
   });
 
@@ -207,7 +210,7 @@ function MyVideosPageContent() {
     try {
       const response = await boxApiRequest(`/api/videos/${videoId}/stream`);
       if (!response.ok) {
-        throw new Error("Ошибка загрузки");
+        throw new Error(t("downloadErrorGeneric"));
       }
 
       const blob = await response.blob();
@@ -219,9 +222,9 @@ function MyVideosPageContent() {
       link.click();
       document.body.removeChild(link);
       URL.revokeObjectURL(url);
-      toast({ title: "Скачивание началось" });
+      toast({ title: t("downloadStarted") });
     } catch {
-      toast({ variant: "destructive", title: "Ошибка", description: "Не удалось скачать видео" });
+      toast({ variant: "destructive", title: tc("error"), description: t("downloadError") });
     } finally {
       setDownloadingId(null);
     }
@@ -260,21 +263,21 @@ function MyVideosPageContent() {
     switch (status) {
       case "ready":
       case "completed":
-        return { label: "Готово", classes: "bg-green-100 text-green-800" };
+        return { label: t("statusReady"), classes: "bg-green-100 text-green-800" };
       case "failed":
       case "error":
-        return { label: "Ошибка", classes: "bg-red-100 text-red-800" };
+        return { label: t("statusError"), classes: "bg-red-100 text-red-800" };
       default:
-        return { label: "Обработка", classes: "bg-yellow-100 text-yellow-800" };
+        return { label: t("statusProcessing"), classes: "bg-yellow-100 text-yellow-800" };
     }
   };
 
   return (
     <AppLayout>
       <div className="mb-6 sm:mb-8">
-        <h2 className="text-2xl font-bold text-qreata-dark sm:text-3xl">Мои видео</h2>
+        <h2 className="text-2xl font-bold text-qreata-dark sm:text-3xl">{t("title")}</h2>
         <p className="mt-1 text-sm text-slate-500 sm:text-base">
-          {activeFolder ? `Папка: ${activeFolder.name}` : "Управляйте своими загруженными видео"}
+          {activeFolder ? t("folder", { name: activeFolder.name }) : t("subtitle")}
         </p>
       </div>
 
@@ -393,15 +396,15 @@ function MyVideosPageContent() {
                     </AlertDialogTrigger>
                     <AlertDialogContent>
                       <AlertDialogHeader>
-                        <AlertDialogTitle>Удалить видео?</AlertDialogTitle>
+                        <AlertDialogTitle>{t("deleteVideo")}</AlertDialogTitle>
                         <AlertDialogDescription>
-                          Видео &quot;{video.title}&quot; будет удалено безвозвратно. Это освободит место в вашем хранилище.
+                          {t("deleteVideoDescription", { title: video.title })}
                         </AlertDialogDescription>
                       </AlertDialogHeader>
                       <AlertDialogFooter>
-                        <AlertDialogCancel>Отмена</AlertDialogCancel>
+                        <AlertDialogCancel>{tc("cancel")}</AlertDialogCancel>
                         <AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={() => handleDelete(video.id)}>
-                          Удалить
+                          {tc("delete")}
                         </AlertDialogAction>
                       </AlertDialogFooter>
                     </AlertDialogContent>
@@ -418,13 +421,13 @@ function MyVideosPageContent() {
           </div>
           {activeFolder ? (
             <>
-              <h3 className="mb-2 text-xl font-semibold text-qreata-dark">В папке «{activeFolder.name}» пока нет видео</h3>
-              <p className="text-slate-500">Выберите другую папку в левом меню или добавьте видео в эту</p>
+              <h3 className="mb-2 text-xl font-semibold text-qreata-dark">{t("noVideosInFolder", { name: activeFolder.name })}</h3>
+              <p className="text-slate-500">{t("noVideosInFolderHint")}</p>
             </>
           ) : (
             <>
-              <h3 className="mb-2 text-xl font-semibold text-qreata-dark">У вас пока нет видео</h3>
-              <p className="text-slate-500">Видео появятся здесь после загрузки через расширение</p>
+              <h3 className="mb-2 text-xl font-semibold text-qreata-dark">{t("noVideos")}</h3>
+              <p className="text-slate-500">{t("noVideosHint")}</p>
             </>
           )}
         </div>
@@ -441,19 +444,19 @@ function MyVideosPageContent() {
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Папка и теги</DialogTitle>
-            <DialogDescription>Выберите папку и теги для видео {editingVideo ? `«${editingVideo.title}»` : ""}</DialogDescription>
+            <DialogTitle>{t("folderAndTags")}</DialogTitle>
+            <DialogDescription>{t("folderAndTagsDescription", { title: editingVideo?.title ?? "" })}</DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-1">
             <div className="space-y-2">
-              <Label htmlFor="video-folder">Папка</Label>
+              <Label htmlFor="video-folder">{t("selectFolder")}</Label>
               <Select value={draftFolderId} onValueChange={setDraftFolderId}>
                 <SelectTrigger id="video-folder">
-                  <SelectValue placeholder="Выберите папку" />
+                  <SelectValue placeholder={t("selectFolder")} />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value={NO_FOLDER_VALUE}>Без папки</SelectItem>
+                  <SelectItem value={NO_FOLDER_VALUE}>{t("noFolder")}</SelectItem>
                   {folders.map((folder) => (
                     <SelectItem key={folder.id} value={folder.id}>
                       {folder.name}
@@ -464,16 +467,16 @@ function MyVideosPageContent() {
             </div>
 
             <div className="space-y-2">
-              <Label>Теги</Label>
+              <Label>{t("tags")}</Label>
               <div className="flex gap-2">
-                <Input value={newTagName} placeholder="Новый тег" onChange={(event) => setNewTagName(event.target.value)} maxLength={50} />
+                <Input value={newTagName} placeholder={t("newTag")} onChange={(event) => setNewTagName(event.target.value)} maxLength={50} />
                 <Button
                   type="button"
                   variant="outline"
                   onClick={() => {
                     const name = newTagName.trim();
                     if (!name) {
-                      toast({ variant: "destructive", title: "Ошибка", description: "Введите название тега" });
+                      toast({ variant: "destructive", title: tc("error"), description: t("enterTagName") });
                       return;
                     }
                     createTagMutation.mutate(name);
@@ -486,7 +489,7 @@ function MyVideosPageContent() {
               </div>
 
               {!tags.length ? (
-                <p className="text-sm text-slate-500">Тегов пока нет</p>
+                <p className="text-sm text-slate-500">{t("noTags")}</p>
               ) : (
                 <div className="max-h-48 space-y-3 overflow-auto rounded-md border p-3">
                   {tags.map((tagItem) => (
@@ -502,11 +505,11 @@ function MyVideosPageContent() {
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setEditorOpen(false)}>
-              Отмена
+              {tc("cancel")}
             </Button>
             <Button type="button" onClick={handleSaveMetadata} disabled={updateMetadataMutation.isPending || !editingVideo}>
               {updateMetadataMutation.isPending ? <Loader2 className="mr-2 size-4 animate-spin" /> : null}
-              Сохранить
+              {tc("save")}
             </Button>
           </DialogFooter>
         </DialogContent>

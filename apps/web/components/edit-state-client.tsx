@@ -3,6 +3,7 @@
 import { useBranding } from "@/hooks/use-branding";
 import Image from "next/image";
 import Link from "next/link";
+import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -300,6 +301,8 @@ function calculateZoomState(regions: VideoZoomRegion[], currentTime: number) {
 export function EditStateClient({ videoId }: EditStateClientProps) {
   const { toast } = useToast();
   const branding = useBranding();
+  const t = useTranslations("editor");
+  const tc = useTranslations("common");
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const blurVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -764,7 +767,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
     }
 
     transcriptRecoveryRequestedRef.current = true;
-    setStatus("Восстанавливаем транскрипт...");
+    setStatus(t("restoringTranscript"));
     void generateTranscript().finally(() => {
       transcriptRecoveryRequestedRef.current = false;
     });
@@ -783,7 +786,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
     }
 
     chaptersRecoveryRequestedRef.current = true;
-    setStatus("Восстанавливаем главы...");
+    setStatus(t("restoringChapters"));
     void generateChapters().finally(() => {
       chaptersRecoveryRequestedRef.current = false;
     });
@@ -865,7 +868,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
           };
           const onError = () => {
             cleanup();
-            rejectPromise(new Error("Не удалось подготовить thumbnails."));
+            rejectPromise(new Error(t("thumbnailError")));
           };
           const cleanup = () => {
             previewVideo.removeEventListener("loadeddata", onReady);
@@ -1244,8 +1247,8 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
     if (splitPoint - targetSegment.start < 0.5 || targetSegment.end - splitPoint < 0.5) {
       toast({
         variant: "destructive",
-        title: "Слишком близко к краю",
-        description: "Разрез можно поставить только внутри сегмента."
+        title: t("tooCloseToEdge"),
+        description: t("tooCloseToEdgeDescription")
       });
       return;
     }
@@ -1298,8 +1301,8 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
     if (endTime - startTime < 0.5) {
       toast({
         variant: "destructive",
-        title: "Слишком короткий zoom",
-        description: "Минимальная длина zoom-региона — 0.5 секунды."
+        title: t("zoomTooShort"),
+        description: t("zoomTooShortDescription")
       });
       cancelCreatingRegion();
       return;
@@ -1421,7 +1424,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
       setTitle(response.video.title);
       setEditedTitle(response.video.title);
       setIsEditingTitle(false);
-      setStatus("Название обновлено.");
+      setStatus(t("titleUpdated"));
     } catch (requestError) {
       setError(getApiErrorMessage(requestError));
     } finally {
@@ -1431,13 +1434,13 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
 
   async function generateTranscript() {
     setIsGeneratingTranscript(true);
-    setStatus("Создаём транскрипт...");
+    setStatus(t("creatingTranscript"));
     setError("");
 
     try {
       const response = await boxApiFetch<TranscriptResponse>(`/api/videos/${videoId}/transcript`, { method: "POST" });
       setTranscript(response.transcript);
-      setStatus("Транскрипт готов.");
+      setStatus(t("transcriptReady"));
     } catch (requestError) {
       setStatus("");
       setError(getApiErrorMessage(requestError));
@@ -1448,13 +1451,13 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
 
   async function generateChapters() {
     setIsGeneratingChapters(true);
-    setStatus("Создаём главы...");
+    setStatus(t("creatingChapters"));
     setError("");
 
     try {
       const response = await boxApiFetch<ChaptersResponse>(`/api/videos/${videoId}/chapters`, { method: "POST" });
       setChapters(response.chapters);
-      setStatus("Главы обновлены.");
+      setStatus(t("chaptersUpdated"));
     } catch (requestError) {
       setStatus("");
       setError(getApiErrorMessage(requestError));
@@ -1465,11 +1468,11 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
 
   async function generateDocument() {
     if (!selectedScenarioId) {
-      setError("Сначала выберите сценарий.");
+      setError(t("selectScenarioFirst"));
       return;
     }
 
-    setStatus("Генерируем документ...");
+    setStatus(t("generatingDocument"));
     setError("");
     setStreamedContent("");
     setGenerationError("");
@@ -1488,7 +1491,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
 
       const reader = response.body?.getReader();
       if (!reader) {
-        throw new Error("Не удалось прочитать поток генерации.");
+        throw new Error(t("streamReadError"));
       }
 
       const decoder = new TextDecoder();
@@ -1526,7 +1529,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
             await loadDocuments({ silent: true });
             setActiveDocumentId(event.document.id);
             setIsCreatingDocument(false);
-            setStatus("Документ создан.");
+            setStatus(t("documentCreated"));
           }
           if (event.type === "error") {
             throw new Error(event.error);
@@ -1544,7 +1547,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
   }
 
   async function createCustomDocument() {
-    setStatus("Создаём пользовательский документ...");
+    setStatus(t("creatingCustomDocument"));
     setError("");
     setDocumentsError("");
 
@@ -1553,7 +1556,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
         method: "POST",
         body: JSON.stringify({
           videoId,
-          title: newDocumentTitle || "Пользовательский документ",
+          title: newDocumentTitle || t("customDocumentTitle"),
           content: newDocumentContent,
           isPublic: false
         } satisfies CreateCustomDocumentRequest)
@@ -1563,7 +1566,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
       setIsCreatingDocument(false);
       await loadDocuments({ silent: true });
       setActiveDocumentId(response.document.id);
-      setStatus("Пользовательский документ создан.");
+      setStatus(t("customDocumentCreated"));
     } catch (requestError) {
       setStatus("");
       const message = getApiErrorMessage(requestError);
@@ -1590,7 +1593,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
       return;
     }
 
-    setStatus("Сохраняем документ...");
+    setStatus(t("savingDocument"));
     setError("");
     setSavingDocumentId(documentId);
     setDocumentsError("");
@@ -1605,7 +1608,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
         } satisfies UpdateDocumentRequest)
       });
       await loadDocuments({ silent: true });
-      setStatus("Документ сохранён.");
+      setStatus(t("documentSaved"));
     } catch (requestError) {
       setStatus("");
       const message = getApiErrorMessage(requestError);
@@ -1617,7 +1620,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
   }
 
   async function deleteDocument(documentId: string) {
-    setStatus("Удаляем документ...");
+    setStatus(t("deletingDocument"));
     setError("");
     setDeletingDocumentId(documentId);
     setDocumentsError("");
@@ -1626,7 +1629,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
       await boxApiFetch(`/api/ai/documents/${documentId}`, { method: "DELETE" });
       setActiveDocumentId((current) => (current === documentId ? null : current));
       await loadDocuments({ silent: true });
-      setStatus("Документ удалён.");
+      setStatus(t("documentDeleted"));
     } catch (requestError) {
       setStatus("");
       const message = getApiErrorMessage(requestError);
@@ -1645,9 +1648,9 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
 
     try {
       await navigator.clipboard.writeText(transcriptText);
-      toast({ title: "Скопировано", description: "Текст транскрипта скопирован." });
+      toast({ title: t("transcriptCopied"), description: t("transcriptCopiedDescription") });
     } catch {
-      setError("Не удалось скопировать транскрипт.");
+      setError(t("transcriptCopyError"));
     }
   }
 
@@ -1670,22 +1673,22 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
     try {
       await navigator.clipboard.writeText(document.content);
       setCopiedDocumentId(document.id);
-      toast({ title: "Скопировано", description: "Документ скопирован в буфер обмена." });
+      toast({ title: t("documentCopied"), description: t("documentCopiedDescription") });
       window.setTimeout(() => {
         setCopiedDocumentId((current) => (current === document.id ? null : current));
       }, 1600);
     } catch {
-      setError("Не удалось скопировать документ.");
+      setError(t("documentCopyError"));
     }
   }
 
   async function saveToCloud() {
     if (!hasMeaningfulChanges(currentSnapshot, originalDuration)) {
-      setError("Сначала внесите изменения.");
+      setError(t("makeChangesFirst"));
       return;
     }
 
-    setStatus("Запускаем серверный рендер...");
+    setStatus(t("startingRender"));
     setError("");
 
     try {
@@ -1703,7 +1706,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
 
       const jobResponse = await boxApiFetch<RenderJobResponse>(`/api/videos/render/${createResponse.jobId}`);
       setRenderJob(jobResponse.job);
-      setStatus("Рендер запущен.");
+      setStatus(t("renderStarted"));
     } catch (requestError) {
       setStatus("");
       setError(getApiErrorMessage(requestError));
@@ -1716,7 +1719,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
     try {
       const response = await boxApiRequest(path);
       if (!response.ok) {
-        throw new Error("Не удалось скачать видео.");
+        throw new Error(t("downloadError"));
       }
 
       const blob = await response.blob();
@@ -1810,7 +1813,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
               <img src={branding.logoUrl} alt={branding.productName} width={32} height={32} className="rounded-lg" />
               <span className="hidden text-lg font-semibold text-qreata-dark sm:inline">{branding.productName}</span>
             </Link>
-            <h1 className="max-w-md truncate text-sm font-medium text-qreata-dark">{title || "Видео"}</h1>
+            <h1 className="max-w-md truncate text-sm font-medium text-qreata-dark">{title || t("video")}</h1>
             <div className="w-24" />
           </div>
         </header>
@@ -1868,7 +1871,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
                   value={editedTitle}
                   onChange={(event) => setEditedTitle(event.target.value)}
                   className="h-8 w-40 text-sm font-medium text-qreata-dark sm:w-64"
-                  placeholder="Название видео"
+                  placeholder={t("videoTitlePlaceholder")}
                   autoFocus
                   onKeyDown={(event) => {
                     if (event.key === "Enter") {
@@ -1904,9 +1907,9 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
                 type="button"
                 className="group flex max-w-[120px] items-center gap-2 truncate text-left text-sm font-medium text-qreata-dark hover:text-qreata-dark sm:max-w-md sm:text-base"
                 onClick={startEditingTitle}
-                title="Нажмите чтобы переименовать"
+                title={t("clickToRename")}
               >
-                <span className="truncate">{title || "Видео"}</span>
+                <span className="truncate">{title || t("video")}</span>
                 <Pencil className="hidden h-4 w-4 text-slate-400 transition-opacity group-hover:opacity-100 sm:block sm:opacity-0" />
               </button>
             )}
@@ -1933,7 +1936,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
               className="h-8 w-8 border-slate-200 text-slate-600 hover:text-qreata-dark"
               onClick={handleUndo}
               disabled={!canUndo || isCloudSaving}
-              title="Отменить (Cmd/Ctrl+Z)"
+              title={t("undo")}
             >
               <Undo className="h-4 w-4" />
             </Button>
@@ -1943,7 +1946,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
               className="h-8 w-8 border-slate-200 text-slate-600 hover:text-qreata-dark"
               onClick={handleRedo}
               disabled={!canRedo || isCloudSaving}
-              title="Повторить (Cmd/Ctrl+Shift+Z)"
+              title={t("redo")}
             >
               <Redo className="h-4 w-4" />
             </Button>
@@ -1990,10 +1993,10 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
               className="bg-gradient-to-br from-rose-400 to-orange-400 text-white shadow-lg hover:from-rose-500 hover:to-orange-500"
               onClick={() => void saveToCloud()}
               disabled={!hasChanges || isCloudSaving}
-              title={!hasChanges ? "Сначала внесите изменения" : undefined}
+              title={!hasChanges ? t("makeChangesFirstShort") : undefined}
             >
               {isCloudSaving ? <Loader2 className="h-4 w-4 animate-spin sm:mr-2" /> : <Upload className="h-4 w-4 sm:mr-2" />}
-              <span className="hidden sm:inline">{isCloudSaving ? `${renderJob?.progress ?? 0}%` : "В облако"}</span>
+              <span className="hidden sm:inline">{isCloudSaving ? `${renderJob?.progress ?? 0}%` : t("toCloud")}</span>
             </Button>
             <Button
               variant="ghost"
@@ -2130,7 +2133,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
 
               {isZoomMode ? (
                 <div className="absolute right-3 top-3 z-20 rounded-xl bg-violet-500 px-3 py-1.5 text-xs font-medium text-white shadow">
-                  {isCreatingRegion ? "Перемотай к концу zoom-региона" : "Кликни по видео для точки фокуса"}
+                  {isCreatingRegion ? t("zoomInstruction") : t("focusInstruction")}
                 </div>
               ) : null}
             </div>
@@ -2166,7 +2169,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
                         </span>
                         <Button variant="destructive" size="sm" className="h-8 text-xs sm:text-sm" onClick={() => void deleteSelectedSegment()}>
                           <Trash2 className="mr-2 h-4 w-4" />
-                          Удалить
+                          {tc("delete")}
                         </Button>
                         <Button variant="ghost" size="sm" className="h-8 text-xs sm:text-sm" onClick={() => setSelectedSegmentId(null)}>
                           Отмена
@@ -2221,7 +2224,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
                           onClick={() => deleteZoomRegion(selectedRegion.id)}
                         >
                           <Trash2 className="mr-1 h-4 w-4" />
-                          Удалить
+                          {tc("delete")}
                         </Button>
                       </>
                     ) : null}
@@ -2460,24 +2463,24 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
                               {transcript?.status === "completed"
                                 ? `${transcript.segments.length} сегм.`
                                 : transcript?.status === "processing"
-                                  ? "в обработке"
+                                  ? t("processing")
                                   : transcript?.status === "error"
-                                    ? "ошибка"
-                                    : "ожидание"}
+                                    ? t("error")
+                                    : t("waiting")}
                             </Badge>
                           </div>
                           <p className="text-xs text-slate-500">
                             {transcript?.status === "processing"
-                              ? "Транскрипт создаётся автоматически, как и в SaaS."
+                              ? t("autoTranscriptHint")
                               : transcript?.status === "completed"
-                                ? "Сегменты синхронизированы с таймлайном и доступны для поиска."
-                                : "После обработки видео здесь появятся сегменты речи и главы."}
+                                ? t("segmentsSynced")
+                                : t("segmentsWillAppear")}
                           </p>
                         </div>
                         <div className="flex shrink-0 items-center gap-2">
                           <Button variant="outline" size="sm" onClick={() => void generateTranscript()} disabled={isGeneratingTranscript}>
                             {isGeneratingTranscript ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
-                            {isGeneratingTranscript ? "Создаём..." : "Транскрибировать"}
+                            {isGeneratingTranscript ? t("creating") : t("transcribe")}
                           </Button>
                           <Button
                             variant="outline"
@@ -2486,7 +2489,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
                             disabled={transcript?.status !== "completed" || isGeneratingChapters}
                           >
                             {isGeneratingChapters ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                            {isGeneratingChapters ? "Создаём..." : "Главы"}
+                            {isGeneratingChapters ? t("creating") : t("chapters")}
                           </Button>
                         </div>
                       </div>
@@ -2521,7 +2524,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
                           <Input
                             value={transcriptSearchQuery}
                             onChange={(event) => setTranscriptSearchQuery(event.target.value)}
-                            placeholder="Поиск по тексту..."
+                            placeholder={t("searchText")}
                             className="h-9 rounded-xl border-slate-200"
                           />
                           <Button
@@ -2554,7 +2557,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
                         <Alert className="border-rose-200 bg-rose-50 text-rose-700">
                           <AlertDescription className="flex items-start gap-3">
                             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                            <span>{transcript.errorMessage || "Не удалось создать транскрипт. Попробуй повторить позже."}</span>
+                            <span>{transcript.errorMessage || t("transcriptError")}</span>
                           </AlertDescription>
                         </Alert>
                       </div>
@@ -2643,7 +2646,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
                           >
                             <div className="min-w-0">
                               <strong className="block truncate text-sm text-qreata-dark">{chapter.title}</strong>
-                              <span className="mt-1 block text-xs leading-5 text-slate-500">{chapter.summary ?? "Краткое описание появится после генерации глав."}</span>
+                              <span className="mt-1 block text-xs leading-5 text-slate-500">{chapter.summary ?? t("chapterSummaryPlaceholder")}</span>
                             </div>
                             <span className="rounded-full bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-600">
                               {formatTime(chapter.startTime)}
@@ -2667,7 +2670,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
                           <div className="flex items-center gap-2">
                             <h3 className="text-sm font-semibold text-qreata-dark">AI-генерация</h3>
                             <Badge variant="outline" className="rounded-full border-rose-200 bg-rose-50 text-[11px] text-rose-600">
-                              {selectedScenario?.name ?? "Сценарий"}
+                              {selectedScenario?.name ?? t("scenario")}
                             </Badge>
                           </div>
                           <p className="text-xs text-slate-500">Документы генерируются из текущего транскрипта и сразу сохраняются в библиотеку видео.</p>
@@ -2689,7 +2692,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
                         <Label className="text-xs uppercase tracking-[0.14em] text-slate-400">Сценарий</Label>
                         <Select value={selectedScenarioId} onValueChange={setSelectedScenarioId}>
                           <SelectTrigger className="rounded-2xl border-slate-200">
-                            <SelectValue placeholder="Выберите сценарий" />
+                            <SelectValue placeholder={t("selectScenario")} />
                           </SelectTrigger>
                           <SelectContent>
                             {scenarios.map((scenario) => (
@@ -2793,14 +2796,14 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
                             <Input
                               value={newDocumentTitle}
                               onChange={(event) => setNewDocumentTitle(event.target.value)}
-                              placeholder="Название документа"
+                              placeholder={t("documentTitlePlaceholder")}
                               className="rounded-xl border-slate-200 bg-white"
                             />
                             <Textarea
                               className="min-h-36 rounded-2xl border-slate-200 bg-white"
                               value={newDocumentContent}
                               onChange={(event) => setNewDocumentContent(event.target.value)}
-                              placeholder="Заметки, summary, action items или любой рабочий документ."
+                              placeholder={t("documentContentPlaceholder")}
                             />
                             <div className="flex items-center justify-between gap-3">
                               <p className="text-xs text-slate-500">Ручные документы создаются приватными по умолчанию.</p>
@@ -2854,7 +2857,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
                                             : "border-rose-200 bg-rose-50 text-rose-600"
                                         )}
                                       >
-                                        {document.isCustom ? "ручной" : "AI"}
+                                        {document.isCustom ? t("manual") : t("ai")}
                                       </Badge>
                                     </div>
                                     <p className="mt-1 truncate text-xs text-slate-500">
@@ -2884,7 +2887,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
                                           : "border-rose-200 bg-rose-50 text-rose-600"
                                       )}
                                     >
-                                      {selectedDocument.isCustom ? "ручной" : "AI"}
+                                      {selectedDocument.isCustom ? t("manual") : t("ai")}
                                     </Badge>
                                   </div>
                                   <p className="mt-1 text-xs text-slate-500">
@@ -2941,7 +2944,7 @@ export function EditStateClient({ videoId }: EditStateClientProps) {
                                     ) : (
                                       <>
                                         <Check className="mr-2 h-4 w-4" />
-                                        Сохранить
+                                        {tc("save")}
                                       </>
                                     )}
                                   </Button>

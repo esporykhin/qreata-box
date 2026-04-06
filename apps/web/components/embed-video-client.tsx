@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useTranslations } from "next-intl";
 import { Loader2 } from "lucide-react";
 import { BOX_API_URL, boxApiFetch, getApiErrorMessage } from "@/lib/box-api";
 import type { PublicVideoResponse } from "@qreata-box/contracts";
@@ -10,6 +11,7 @@ interface EmbedVideoClientProps {
 }
 
 export function EmbedVideoClient({ videoId }: EmbedVideoClientProps) {
+  const t = useTranslations("embed");
   const [playbackUrl, setPlaybackUrl] = useState<string | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "processing" | "error">("loading");
   const [error, setError] = useState("");
@@ -37,7 +39,7 @@ export function EmbedVideoClient({ videoId }: EmbedVideoClientProps) {
       <div className="fixed inset-0 flex items-center justify-center bg-black text-white">
         <div className="flex items-center gap-3 text-sm">
           <Loader2 className="h-5 w-5 animate-spin" />
-          <span>Загружаем видео...</span>
+          <span>{t("loading")}</span>
         </div>
       </div>
     );
@@ -47,8 +49,8 @@ export function EmbedVideoClient({ videoId }: EmbedVideoClientProps) {
     return (
       <div className="fixed inset-0 flex items-center justify-center bg-black px-6 text-center text-white">
         <div className="space-y-2">
-          <p className="text-sm font-medium">Видео ещё обрабатывается</p>
-          <p className="text-xs text-white/70">Откройте встроенное видео чуть позже.</p>
+          <p className="text-sm font-medium">{t("processing")}</p>
+          <p className="text-xs text-white/70">{t("processingHint")}</p>
         </div>
       </div>
     );
@@ -57,7 +59,7 @@ export function EmbedVideoClient({ videoId }: EmbedVideoClientProps) {
   if (status === "error" || !playbackUrl) {
     return (
       <div className="fixed inset-0 flex items-center justify-center bg-black px-6 text-center text-sm text-white">
-        {error || "Не удалось подготовить встроенное видео."}
+        {error || t("error")}
       </div>
     );
   }

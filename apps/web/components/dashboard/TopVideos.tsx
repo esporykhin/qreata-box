@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { Eye, MessageSquare, Play } from "lucide-react";
+import { useTranslations } from "next-intl";
 import type { DashboardStats } from "@qreata-box/contracts";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -12,14 +13,16 @@ interface TopVideosProps {
 }
 
 export function TopVideos({ videos, className }: TopVideosProps) {
+  const t = useTranslations("dashboard");
+
   if (!videos.length) {
     return (
       <Card className={cn("border-slate-200 rounded-2xl", className)}>
         <CardHeader>
-          <CardTitle className="text-lg font-semibold text-qreata-dark">ТОП-5 видео</CardTitle>
+          <CardTitle className="text-lg font-semibold text-qreata-dark">{t("topVideos")}</CardTitle>
         </CardHeader>
         <CardContent>
-          <p className="py-8 text-center text-muted-foreground">Нет видео за выбранный период</p>
+          <p className="py-8 text-center text-muted-foreground">{t("noVideosForPeriod")}</p>
         </CardContent>
       </Card>
     );
@@ -28,7 +31,7 @@ export function TopVideos({ videos, className }: TopVideosProps) {
   return (
     <Card className={cn("border-slate-200 rounded-2xl", className)}>
       <CardHeader>
-        <CardTitle className="text-lg font-semibold text-qreata-dark">ТОП-5 видео</CardTitle>
+        <CardTitle className="text-lg font-semibold text-qreata-dark">{t("topVideos")}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
         {videos.map((video, index) => (

@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "next-intl";
+import { LocaleSwitcher } from "@/components/locale-switcher";
 import { useBranding } from "@/hooks/use-branding";
 import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -24,6 +26,8 @@ type Mode = "signin" | "signup";
 type AuthView = "auth" | "forgot-password";
 
 export function AuthForm() {
+  const t = useTranslations("auth");
+  const tc = useTranslations("common");
   const router = useRouter();
   const branding = useBranding();
   const searchParams = useSearchParams();
@@ -45,16 +49,16 @@ export function AuthForm() {
 
   const subtitle = useMemo(() => {
     if (view === "forgot-password") {
-      return "Введите email для сброса пароля";
+      return t("forgotPasswordSubtitle");
     }
 
-    return "Войдите или создайте аккаунт для начала работы";
-  }, [view]);
+    return t("subtitle");
+  }, [view, t]);
 
   async function submitAuth(currentMode: Mode) {
     setSubmitting(true);
     setError("");
-    setStatus(currentMode === "signin" ? "Входим в аккаунт..." : "Создаём аккаунт...");
+    setStatus(currentMode === "signin" ? t("signingIn") : t("creatingAccount"));
 
     try {
       const endpoint = currentMode === "signin" ? "/api/auth/login" : "/api/auth/register";
@@ -68,7 +72,7 @@ export function AuthForm() {
         body: JSON.stringify(payload)
       });
 
-      setStatus(`Сессия установлена для ${response.session.user.displayName}.`);
+      setStatus(t("sessionEstablished", { name: response.session.user.displayName }));
       startTransition(() => {
         router.push(nextPath);
       });
@@ -83,7 +87,7 @@ export function AuthForm() {
   async function handleForgotPassword() {
     setSubmitting(true);
     setError("");
-    setStatus("Создаём код сброса...");
+    setStatus(t("creatingResetCode"));
 
     try {
       const payload: ForgotPasswordRequest = { email };
@@ -92,7 +96,7 @@ export function AuthForm() {
         body: JSON.stringify(payload)
       });
 
-      setStatus(response.message || "Если аккаунт с таким email существует, инструкция отправлена.");
+      setStatus(response.message || t("resetEmailSent"));
       setResetReady(true);
       if (response.resetToken) {
         setResetToken(response.resetToken);
@@ -108,7 +112,7 @@ export function AuthForm() {
   async function handleResetPassword() {
     setSubmitting(true);
     setError("");
-    setStatus("Обновляем пароль...");
+    setStatus(t("updatingPassword"));
 
     try {
       const payload: ResetPasswordRequest = { token: resetToken, newPassword };
@@ -116,7 +120,7 @@ export function AuthForm() {
         method: "POST",
         body: JSON.stringify(payload)
       });
-      setStatus(response.message || "Пароль успешно обновлён.");
+      setStatus(response.message || t("passwordUpdated"));
       setView("auth");
       setMode("signin");
       setPassword("");
@@ -133,6 +137,9 @@ export function AuthForm() {
 
   return (
     <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-gradient-to-b from-qreata-primary-50 via-qreata-primary-100 to-white p-4">
+      <div className="absolute right-4 top-4 z-20">
+        <LocaleSwitcher />
+      </div>
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
         <div className="absolute right-0 top-20 h-[600px] w-[600px] rounded-full bg-qreata-primary-200/40 blur-3xl" />
         <div className="absolute left-0 top-40 h-[400px] w-[400px] rounded-full bg-blue-100/40 blur-3xl" />
@@ -142,7 +149,7 @@ export function AuthForm() {
         {anonymousRedirect ? (
           <Alert className="m-6 mb-0 border-amber-200 bg-amber-50">
             <AlertDescription className="text-sm text-amber-800">
-              Для доступа к личному кабинету необходима регистрация
+              {t("registrationRequired")}
             </AlertDescription>
           </Alert>
         ) : null}
@@ -178,7 +185,7 @@ export function AuthForm() {
                   className="w-full bg-qreata-dark text-white hover:bg-qreata-dark-hover"
                   disabled={submitting}
                 >
-                  {submitting ? "Создаём код..." : "Получить код сброса"}
+                  {submitting ? t("resetCodeCreatingShort") : t("getResetCode")}
                 </Button>
               </form>
 
@@ -192,7 +199,7 @@ export function AuthForm() {
                 >
                   <Input
                     type="text"
-                    placeholder="Код сброса"
+                    placeholder={t("resetCode")}
                     value={resetToken}
                     onChange={(event) => setResetToken(event.target.value)}
                     required
@@ -200,7 +207,7 @@ export function AuthForm() {
                   />
                   <Input
                     type="password"
-                    placeholder="Новый пароль (минимум 8 символов)"
+                    placeholder={t("newPasswordMin8")}
                     value={newPassword}
                     onChange={(event) => setNewPassword(event.target.value)}
                     minLength={8}
@@ -212,7 +219,7 @@ export function AuthForm() {
                     className="w-full bg-qreata-dark text-white hover:bg-qreata-dark-hover"
                     disabled={submitting}
                   >
-                    {submitting ? "Сохраняем..." : "Сбросить пароль"}
+                    {submitting ? tc("saving") : t("resetPassword")}
                   </Button>
                 </form>
               ) : null}
@@ -227,7 +234,7 @@ export function AuthForm() {
                 }}
                 className="w-full text-sm text-slate-500 transition-colors hover:text-qreata-dark"
               >
-                Вернуться ко входу
+                {t("backToLogin")}
               </button>
             </div>
           ) : (
@@ -241,10 +248,10 @@ export function AuthForm() {
             >
               <TabsList className="grid w-full grid-cols-2 bg-slate-100">
                 <TabsTrigger value="signin" className="data-[state=active]:bg-white">
-                  Вход
+                  {t("signIn")}
                 </TabsTrigger>
                 <TabsTrigger value="signup" className="data-[state=active]:bg-white">
-                  Регистрация
+                  {t("signUp")}
                 </TabsTrigger>
               </TabsList>
 
@@ -266,7 +273,7 @@ export function AuthForm() {
                   />
                   <Input
                     type="password"
-                    placeholder="Пароль"
+                    placeholder={t("password")}
                     value={password}
                     onChange={(event) => setPassword(event.target.value)}
                     required
@@ -277,7 +284,7 @@ export function AuthForm() {
                     className="w-full bg-qreata-dark text-white hover:bg-qreata-dark-hover"
                     disabled={submitting}
                   >
-                    {submitting ? "Загрузка..." : "Войти"}
+                    {submitting ? tc("loading") : t("login")}
                   </Button>
                   <button
                     type="button"
@@ -288,7 +295,7 @@ export function AuthForm() {
                     }}
                     className="w-full text-sm text-slate-500 transition-colors hover:text-qreata-dark"
                   >
-                    Забыли пароль?
+                    {t("forgotPassword")}
                   </button>
                 </form>
               </TabsContent>
@@ -311,7 +318,7 @@ export function AuthForm() {
                   />
                   <Input
                     type="password"
-                    placeholder="Пароль (минимум 8 символов)"
+                    placeholder={t("passwordMin8")}
                     value={password}
                     onChange={(event) => setPassword(event.target.value)}
                     required
@@ -323,7 +330,7 @@ export function AuthForm() {
                     className="w-full bg-gradient-to-br from-rose-400 to-orange-400 text-white hover:from-rose-500 hover:to-orange-500"
                     disabled={submitting}
                   >
-                    {submitting ? "Загрузка..." : "Зарегистрироваться"}
+                    {submitting ? tc("loading") : t("register")}
                   </Button>
                 </form>
               </TabsContent>

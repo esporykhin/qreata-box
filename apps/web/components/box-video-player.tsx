@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { useTranslations } from "next-intl";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   Loader2,
@@ -80,6 +81,7 @@ export const BoxVideoPlayer = forwardRef<BoxVideoPlayerHandle, BoxVideoPlayerPro
   },
   ref
 ) {
+  const tp = useTranslations("player");
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const progressBarRef = useRef<HTMLDivElement>(null);
@@ -176,12 +178,12 @@ export const BoxVideoPlayer = forwardRef<BoxVideoPlayerHandle, BoxVideoPlayerPro
       setNewComment("");
       setCommentError(null);
       setIsCommentMode(false);
-      toast({ title: "Комментарий добавлен", description: "Комментарий добавлен к текущему таймкоду." });
+      toast({ title: tp("commentAdded"), description: tp("commentAddedDescription") });
     },
     onError: (error) => {
       const message = getApiErrorMessage(error);
       setCommentError(message);
-      toast({ variant: "destructive", title: "Не удалось добавить комментарий", description: message });
+      toast({ variant: "destructive", title: tp("commentError"), description: message });
     }
   });
 
@@ -288,14 +290,14 @@ export const BoxVideoPlayer = forwardRef<BoxVideoPlayerHandle, BoxVideoPlayerPro
         const isIOS = /iPad|iPhone|iPod/.test(window.navigator.userAgent);
         const isWebm = currentUrl.toLowerCase().includes(".webm") || mimeType === "video/webm";
         if (isIOS && isWebm) {
-          setVideoError("Формат WebM не поддерживается на iOS. Откройте видео на компьютере или Android.");
+          setVideoError(tp("webmNotSupported"));
           return;
         }
-        setVideoError("Формат видео не поддерживается вашим браузером.");
+        setVideoError(tp("formatNotSupported"));
         return;
       }
 
-      setVideoError("Видео не удалось загрузить. Попробуйте обновить страницу.");
+      setVideoError(tp("loadError"));
     };
 
     video.addEventListener("timeupdate", handleTimeUpdate);
@@ -357,7 +359,7 @@ export const BoxVideoPlayer = forwardRef<BoxVideoPlayerHandle, BoxVideoPlayerPro
     }
 
     void videoRef.current.play().catch(() => {
-      setVideoError("Не удалось начать воспроизведение.");
+      setVideoError(tp("playbackError"));
     });
   }
 
@@ -428,7 +430,7 @@ export const BoxVideoPlayer = forwardRef<BoxVideoPlayerHandle, BoxVideoPlayerPro
         setIsFullscreen(false);
       }
     } catch {
-      setVideoError("Не удалось открыть полноэкранный режим.");
+      setVideoError(tp("fullscreenError"));
     }
   }
 
@@ -510,7 +512,7 @@ export const BoxVideoPlayer = forwardRef<BoxVideoPlayerHandle, BoxVideoPlayerPro
                       setCommentError(null);
                     }
                   }}
-                  placeholder="Добавить комментарий..."
+                  placeholder={tp("commentPlaceholder")}
                   className="flex-1"
                   onKeyDown={(event) => {
                     if (event.key === "Enter" && !event.shiftKey) {
@@ -530,7 +532,7 @@ export const BoxVideoPlayer = forwardRef<BoxVideoPlayerHandle, BoxVideoPlayerPro
                   onClick={() => addCommentMutation.mutate({ content: newComment.trim(), timestamp: currentTime })}
                   disabled={!newComment.trim() || addCommentMutation.isPending}
                 >
-                  {addCommentMutation.isPending ? "Сохраняем..." : "Добавить"}
+                  {addCommentMutation.isPending ? "..." : tp("addComment")}
                 </Button>
               </div>
               {commentError ? (

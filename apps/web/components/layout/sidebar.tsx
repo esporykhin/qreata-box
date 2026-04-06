@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -21,6 +22,7 @@ import {
   Video,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { LocaleSwitcher } from "@/components/locale-switcher";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
@@ -41,6 +43,8 @@ import type { CreateFolderRequest, VideoFolder, VideoFoldersResponse } from "@qr
 const ROOT_KEY = "__root__";
 
 export function Sidebar() {
+  const t = useTranslations("nav");
+  const tc = useTranslations("common");
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -103,10 +107,10 @@ export function Sidebar() {
       setIsCreatingFolder(false);
       setNewFolderName("");
       setNewFolderParentId(null);
-      toast({ title: "Папка создана" });
+      toast({ title: t("folderCreated") });
     },
     onError: (error: Error) => {
-      toast({ variant: "destructive", title: "Ошибка", description: error.message });
+      toast({ variant: "destructive", title: tc("error"), description: error.message });
     },
   });
 
@@ -124,11 +128,11 @@ export function Sidebar() {
       if (selectedFolderId === deletedFolderId) {
         router.push("/my-videos");
       }
-      toast({ title: "Папка удалена" });
+      toast({ title: t("folderDeleted") });
     },
     onError: (error: Error) => {
       setDeletingFolderId(null);
-      toast({ variant: "destructive", title: "Ошибка", description: error.message });
+      toast({ variant: "destructive", title: tc("error"), description: error.message });
     },
   });
 
@@ -138,15 +142,15 @@ export function Sidebar() {
   };
 
   const menuItems = [
-    { icon: LayoutDashboard, label: "Дашборд", path: "/dashboard" },
-    { icon: Video, label: "Мои видео", path: "/my-videos" },
-    { icon: Sparkles, label: "Промпты", path: "/scenarios" },
-    ...(isAdmin ? [{ icon: Users, label: "Сотрудники", path: "/employees" }] : []),
+    { icon: LayoutDashboard, label: t("dashboard"), path: "/dashboard" },
+    { icon: Video, label: t("myVideos"), path: "/my-videos" },
+    { icon: Sparkles, label: t("prompts"), path: "/scenarios" },
+    ...(isAdmin ? [{ icon: Users, label: t("employees"), path: "/employees" }] : []),
   ];
 
   const bottomMenuItems = [
-    ...(isAdmin ? [{ icon: Settings, label: "Настройки", path: "/settings" }] : []),
-    { icon: User2, label: "Аккаунт", path: "/account" },
+    ...(isAdmin ? [{ icon: Settings, label: t("settings"), path: "/settings" }] : []),
+    { icon: User2, label: t("account"), path: "/account" },
   ];
 
   const selectedFolderId = searchParams.get("folder");
@@ -209,14 +213,14 @@ export function Sidebar() {
           autoFocus
         value={newFolderName}
         maxLength={80}
-        placeholder="Новая папка"
+        placeholder={t("newFolder")}
         onChange={(event) => setNewFolderName(event.target.value)}
         onKeyDown={handleFolderInputKeyDown}
         className="h-8"
       />
       <div className="mt-2 flex gap-2">
         <Button size="sm" className="h-7 px-2" onClick={handleCreateFolder} disabled={createFolderMutation.isPending || !newFolderName.trim()}>
-          {createFolderMutation.isPending ? "..." : "Создать"}
+          {createFolderMutation.isPending ? "..." : tc("create")}
         </Button>
         <Button
           size="sm"
@@ -225,7 +229,7 @@ export function Sidebar() {
           onClick={closeFolderCreator}
           disabled={createFolderMutation.isPending}
         >
-          Отмена
+          {tc("cancel")}
         </Button>
       </div>
     </div>
@@ -331,7 +335,7 @@ export function Sidebar() {
               onClick={() => setFoldersOpen((current) => !current)}
             >
               {foldersOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-              Папки
+              {t("folders")}
             </Button>
             <Button variant="ghost" size="icon" className="h-6 w-6 text-slate-500 hover:text-qreata-dark" onClick={() => openFolderCreator(null)}>
               <FolderPlus className="h-4 w-4" />
@@ -349,7 +353,7 @@ export function Sidebar() {
                   )}
                 >
                   <Folder className="h-4 w-4" />
-                  Все видео
+                  {t("allVideos")}
                 </Button>
               </Link>
 
@@ -370,14 +374,17 @@ export function Sidebar() {
           </Link>
         ))}
 
-        <Button
-          variant="ghost"
-          className="w-full justify-start gap-3 text-red-500 hover:text-red-600 hover:bg-red-50 rounded-xl transition-all"
-          onClick={() => void handleSignOut()}
-        >
-          <LogOut className="h-5 w-5" />
-          Выйти
-        </Button>
+        <div className="flex items-center justify-between">
+          <Button
+            variant="ghost"
+            className="flex-1 justify-start gap-3 text-red-500 hover:text-red-600 hover:bg-red-50 rounded-xl transition-all"
+            onClick={() => void handleSignOut()}
+          >
+            <LogOut className="h-5 w-5" />
+            {t("signOut")}
+          </Button>
+          <LocaleSwitcher />
+        </div>
       </div>
     </div>
   );
@@ -404,13 +411,13 @@ export function Sidebar() {
       <AlertDialog open={Boolean(folderToDelete)} onOpenChange={(open) => !open && setFolderToDelete(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Удалить папку?</AlertDialogTitle>
+            <AlertDialogTitle>{t("deleteFolder")}</AlertDialogTitle>
             <AlertDialogDescription>
-              Папка {folderToDelete ? `«${folderToDelete.name}»` : ""} и все её подпапки будут удалены. Видео останутся без папки.
+              {t("deleteFolderDescription", { name: folderToDelete?.name ?? "" })}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Отмена</AlertDialogCancel>
+            <AlertDialogCancel>{tc("cancel")}</AlertDialogCancel>
             <AlertDialogAction
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               onClick={() => {
@@ -423,7 +430,7 @@ export function Sidebar() {
                 setFolderToDelete(null);
               }}
             >
-              Удалить
+              {tc("delete")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

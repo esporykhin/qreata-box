@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import type { DashboardStats } from "@qreata-box/contracts";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -33,6 +34,7 @@ function aggregateData(data: DashboardStats["viewsByDay"], maxPoints = 7) {
 }
 
 export function ViewsChart({ data, className }: ViewsChartProps) {
+  const t = useTranslations("dashboard");
   const chartData = aggregateData(data, 7);
   const maxViews = Math.max(...chartData.map((item) => item.views), 1);
   const totalViews = chartData.reduce((sum, item) => sum + item.views, 0);
@@ -41,8 +43,8 @@ export function ViewsChart({ data, className }: ViewsChartProps) {
     <Card className={cn("border-slate-200 rounded-2xl", className)}>
       <CardHeader>
         <div className="flex items-center justify-between">
-          <CardTitle className="text-lg font-semibold text-qreata-dark">Просмотры за период</CardTitle>
-          <span className="text-sm text-muted-foreground">Всего: {totalViews}</span>
+          <CardTitle className="text-lg font-semibold text-qreata-dark">{t("viewsForPeriod")}</CardTitle>
+          <span className="text-sm text-muted-foreground">{t("total")}: {totalViews}</span>
         </div>
       </CardHeader>
       <CardContent>
