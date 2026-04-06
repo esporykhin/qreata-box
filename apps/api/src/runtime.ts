@@ -1178,12 +1178,22 @@ export function createApiRuntime(environment: BoxEnvironmentShape = resolveBoxEn
 
   async function ensureVideoVisibleForViewer(videoId: string, accessToken: string | null): Promise<{ video: VideoListItem; session: AuthSession | null }> {
     const video = await context.videos.findById(videoId);
-    if (!video || video.status !== "ready") {
+    if (!video) {
       throw new DomainError("Public video not found.", "PUBLIC_VIDEO_NOT_FOUND", 404);
     }
 
     const session = await resolveViewerSession(accessToken);
     const sameOrganization = session?.user.organizationId === video.organizationId;
+
+    // Owner can always see their video (even while uploading/processing)
+    if (session && video.ownerUserId === session.user.id) {
+      return { video, session };
+    }
+
+    // Non-owners can only see ready videos
+    if (video.status !== "ready") {
+      throw new DomainError("Video is still processing.", "VIDEO_PROCESSING", 202);
+    }
 
     if (video.access === "public") {
       return { video, session };
