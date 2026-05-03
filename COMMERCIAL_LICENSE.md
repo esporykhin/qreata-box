@@ -1,31 +1,30 @@
-# Commercial License
+# Коммерческая лицензия Qreata
 
-## Dual-License Model
+Помимо Business Source License 1.1, для коммерческого использования Qreata доступны три типа лицензий.
 
-This repository is distributed under a dual-license model:
+| Тариф | Цена | Кому подходит | Что включено |
+|---|---|---|---|
+| **Personal** | бесплатно | Один пользователь, личное использование | Self-host для одного человека. Без коммерческого использования. |
+| **Company** | 60 000 ₽ | Компания (одно юр. лицо) | Безлимитное число пользователей в одном инстансе, lifetime updates до 2035-05-01, поддержка по email до 3 рабочих дней, white-label включён, custom domain. |
+| **OEM / Reseller** | по запросу | Перепродажа, ребрендинг под клиента, SaaS-модели | Полные коммерческие права. Контакт: hi@qreata.ru |
 
-1. `PolyForm Noncommercial 1.0.0` for noncommercial and personal use.
-2. A separate commercial license for any commercial use.
+## Что значит lifetime updates
 
-## When a Commercial License Is Required
+Все будущие обновления Qreata входят в стоимость лицензии Company до **2035-05-01** (Change Date по BSL 1.1). После Change Date исходный код Qreata автоматически переходит в Apache License 2.0 — становится свободным open source с полными правами на использование, изменение и распространение.
 
-A commercial license is required if you are:
+## Что НЕ входит в Company-лицензию
 
-- a company or other legal entity using this software for internal business operations;
-- an individual using this software to provide paid services;
-- using this software in connection with a paid product, paid service, or revenue-generating activity;
-- distributing this software, or a modified version of it, as part of a commercial offering;
-- offering a hosted, managed, OEM, embedded, or white-label version.
+- Перепродажа третьим лицам
+- Ребрендинг и распространение под другим брендом
+- Предоставление Qreata как hosted-сервиса (SaaS) для внешних клиентов
+- Встраивание в продукты, распространяемые третьим лицам
 
-## Grant of Commercial Rights
+Для этих сценариев нужна OEM-лицензия. Связь: hi@qreata.ru
 
-Commercial rights are granted only through a separate written agreement with the copyright holder.
-Until such an agreement is signed, your rights are limited to what is described in `LICENSE`.
+## Контакт для покупки Company-лицензии
 
-## How To Get Commercial Terms
+Email: hi@qreata.ru
+Тема: "Покупка Company-лицензии Qreata"
+В письме укажите: название компании, ИНН, контактное лицо, число пользователей.
 
-To request commercial terms, pricing, support, or deployment scope, contact the repository owner.
-
-## Note
-
-This file is a plain-language summary of the commercial model. Legally binding commercial terms must be agreed separately in a contract, order form, or enterprise agreement.
+После оплаты вы получите официальный лицензионный документ с указанием юридического лица и даты выдачи. Лицензия передаётся в одностороннем порядке без ограничения по сроку (lifetime до Change Date).

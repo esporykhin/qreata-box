@@ -4,11 +4,15 @@ Self-hosted video workspace for teams. Screen recording, video collaboration, au
 
 Cloud version: [qreata.ru](https://qreata.ru)
 
-## License
+## Лицензия
 
-- Personal and noncommercial use: [LICENSE](LICENSE) (PolyForm Noncommercial 1.0.0)
-- Commercial use and company deployments: [COMMERCIAL_LICENSE.md](COMMERCIAL_LICENSE.md)
-- Plain-language summary: [LICENSE-FAQ.md](LICENSE-FAQ.md)
+- **Personal (бесплатно):** self-host для одного пользователя в личных целях.
+- **Company (60 000 ₽):** безлимит пользователей в компании, lifetime updates до 2035-05-01. Купить: hi@qreata.ru
+- **OEM / Reseller (по запросу):** для перепродажи, ребрендинга и SaaS-моделей.
+
+Подробнее: [COMMERCIAL_LICENSE.md](./COMMERCIAL_LICENSE.md) · [LICENSE-FAQ.md](./LICENSE-FAQ.md) · [PRICING.md](./PRICING.md)
+
+Исходный код распространяется под [Business Source License 1.1](./LICENSE). Через 10 лет (2035-05-01) автоматически переходит в Apache 2.0.
 
 ## Features
 

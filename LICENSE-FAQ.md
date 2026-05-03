@@ -1,34 +1,41 @@
-# License FAQ
+# FAQ по лицензии Qreata
 
-This project uses a source-available dual-license model:
+## 1. Можно ли использовать Qreata бесплатно?
 
-- noncommercial use is allowed under `PolyForm Noncommercial 1.0.0`
-- commercial use requires a separate commercial license
+Да, для одного пользователя в личных целях. Для компании или 2+ пользователей нужна Company-лицензия.
 
-## Can I use it personally?
+## 2. Когда нужна Company-лицензия?
 
-Yes, if it is personal use, a hobby project, research, testing, or another noncommercial scenario.
+Как только Qreata становится рабочим инструментом компании или в инстансе работает 2+ человека.
 
-## Can I install it inside a company?
+## 3. Что входит в Company-лицензию?
 
-Not under the noncommercial license. Company use for business operations requires a commercial license.
+Безлимит пользователей в одном инстансе, white-label, custom domain, lifetime updates до 2035-05-01, email-поддержка до 3 рабочих дней.
 
-## Can I evaluate the product before buying?
+## 4. Что значит "lifetime updates"?
 
-Yes. Reasonable personal evaluation, research, and testing are allowed under the noncommercial license.
+Все будущие версии Qreata входят в стоимость без доплат до 2035-05-01. После этой даты код становится Apache 2.0 — свободным.
 
-## Can an agency or freelancer use it for a client?
+## 5. У нас несколько отделов / филиалов / dev-staging-prod. Сколько лицензий нужно?
 
-Not for paid client work without a commercial license.
+Одна Company-лицензия покрывает всю инфраструктуру одного юр. лица (любое число инстансов внутри одной компании).
 
-## Can I modify the code?
+## 6. Что если у нас группа компаний?
 
-Yes, for permitted noncommercial purposes under `LICENSE`.
+Каждое юр. лицо — отдельная лицензия. От 3 лицензий — скидка по запросу: hi@qreata.ru
 
-## Can I run it as a hosted service?
+## 7. Можно ли перепродавать Qreata клиентам или делать на этом SaaS?
 
-Not for commercial operation without a commercial license.
+Только по OEM-лицензии. Без неё — запрещено даже под white-label.
 
-## Is it OSI open source?
+## 8. Что значит Change Date 2035-05-01?
 
-No. The source code is public, but commercial use is restricted unless a separate license is granted.
+По BSL 1.1 через 10 лет код автоматически переходит в Apache 2.0. После этой даты любой может использовать, модифицировать и распространять Qreata свободно. Это страховка для покупателей: даже если разработчик пропадёт, код останется доступным.
+
+## 9. Что если я хочу сделать аудит безопасности?
+
+Исходный код публичный на GitHub — читайте сколько угодно. Никаких NDA не нужно.
+
+## 10. Удалите ли вы код с GitHub?
+
+Нет. Открытый репозиторий — часть продуктовой стратегии Qreata.
