@@ -21,5 +21,11 @@ struct QreataApp: App {
         MenuBarExtra("Qreata") {
             MenuBarView(viewModel: recorderViewModel)
         }
+
+        WindowGroup("Редактор", for: URL.self) { $projectURL in
+            if let projectURL {
+                EditorWindowLoaderView(projectURL: projectURL)
+            }
+        }
     }
 }

@@ -1,0 +1,117 @@
+import EditModel
+import Recorder
+import SwiftUI
+
+/// Editor window content: layered preview on top, a transport bar, and placeholder
+/// containers for the timeline (Task 7) and effects panel (Task 8). Autosaves the edit
+/// state every 2 seconds while open, and once more when it disappears.
+public struct EditorWindowView: View {
+    @ObservedObject var viewModel: EditorViewModel
+    @ObservedObject var player: PlayerController
+
+    private static let autosaveInterval: Duration = .seconds(2)
+
+    public init(viewModel: EditorViewModel, player: PlayerController) {
+        self.viewModel = viewModel
+        self.player = player
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            PreviewPlayerView(viewModel: viewModel, player: player)
+                .frame(minWidth: 480, minHeight: 270)
+
+            transportBar
+
+            // Task 7: segment/zoom timeline.
+            Color.clear.frame(height: 120)
+
+            // Task 8: background/camera/zoom effects panel.
+            Color.clear.frame(height: 0)
+        }
+        .frame(minWidth: 640, minHeight: 480)
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.autosaveInterval)
+                try? viewModel.saveIfNeeded()
+            }
+        }
+        .onDisappear {
+            try? viewModel.saveIfNeeded()
+        }
+    }
+
+    private var transportBar: some View {
+        HStack(spacing: 12) {
+            Button {
+                if player.isPlaying {
+                    player.pause()
+                } else {
+                    player.play()
+                }
+            } label: {
+                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+            }
+            .keyboardShortcut(.space, modifiers: [])
+
+            Text("\(formatTime(viewModel.playheadEdited)) / \(formatTime(viewModel.editedDuration))")
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+
+            Spacer()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    private func formatTime(_ seconds: Double) -> String {
+        let clamped = max(0, seconds.isFinite ? seconds : 0)
+        let total = Int(clamped.rounded(.down))
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+/// Loads the project referenced by a URL into an `EditorViewModel` + `PlayerController`
+/// pair before handing off to `EditorWindowView`. This is the seam the editor
+/// `WindowGroup` opens through — construction can fail (missing/corrupt project), so it
+/// happens once in `onAppear` rather than in a throwing `View` initializer.
+struct EditorWindowLoaderView: View {
+    let projectURL: URL
+
+    @State private var viewModel: EditorViewModel?
+    @State private var player: PlayerController?
+    @State private var loadErrorMessage: String?
+
+    var body: some View {
+        Group {
+            if let viewModel, let player {
+                EditorWindowView(viewModel: viewModel, player: player)
+            } else if let loadErrorMessage {
+                Text(loadErrorMessage)
+                    .padding()
+            } else {
+                ProgressView()
+                    .padding()
+            }
+        }
+        .onAppear(perform: load)
+    }
+
+    private func load() {
+        guard viewModel == nil, loadErrorMessage == nil else { return }
+        let store = ProjectStore()
+        do {
+            let vm = try EditorViewModel(projectURL: projectURL, store: store)
+            let manifest = vm.manifest
+            let screenURL = store.mediaURL(in: projectURL, file: manifest.screenFile)
+            let cameraURL = manifest.cameraFile.map { store.mediaURL(in: projectURL, file: $0) }
+            let controller = PlayerController(viewModel: vm, screenURL: screenURL, cameraURL: cameraURL,
+                                              screenStartHostTime: manifest.screenStartHostTime,
+                                              cameraStartHostTime: manifest.cameraStartHostTime)
+            viewModel = vm
+            player = controller
+        } catch {
+            loadErrorMessage = "Не удалось открыть проект: \(error.localizedDescription)"
+        }
+    }
+}
