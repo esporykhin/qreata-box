@@ -108,11 +108,15 @@ public final class PlayerController: ObservableObject {
 
     /// Positions the camera player so it stays in sync with the screen player, using the
     /// recording-time host-clock anchors from the manifest when both are present.
+    ///
+    /// A wall-clock instant seen at screen source time `ts` happened at host time
+    /// `screenAnchor + ts`. The camera frame for that same instant is at camera source
+    /// time `(screenAnchor + ts) - cameraAnchor`, i.e. `ts - (cameraAnchor - screenAnchor)`.
     private func syncCamera(toScreenSource screenSource: Double) {
         guard let cameraPlayer else { return }
         let cameraTime: Double
         if let screenAnchor = screenStartHostTime, let cameraAnchor = cameraStartHostTime {
-            cameraTime = max(0, screenSource + (cameraAnchor - screenAnchor))
+            cameraTime = max(0, screenSource - (cameraAnchor - screenAnchor))
         } else {
             cameraTime = screenSource
         }

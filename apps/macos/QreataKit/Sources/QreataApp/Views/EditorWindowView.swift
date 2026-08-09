@@ -67,7 +67,7 @@ public struct EditorWindowView: View {
     private func formatTime(_ seconds: Double) -> String {
         let clamped = max(0, seconds.isFinite ? seconds : 0)
         let total = Int(clamped.rounded(.down))
-        return String(format: "%d:%02d", total / 60, total % 60)
+        return String(format: "%02d:%02d", total / 60, total % 60)
     }
 }
 

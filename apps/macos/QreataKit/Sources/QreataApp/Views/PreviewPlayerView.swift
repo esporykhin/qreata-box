@@ -9,6 +9,12 @@ public struct PreviewPlayerView: View {
     @ObservedObject var viewModel: EditorViewModel
     @ObservedObject var player: PlayerController
 
+    /// Remembers the camera bubble's `x`/`y` (in frame %) at the start of an in-flight
+    /// drag, so `onChanged` can apply the gesture's translation as a delta instead of
+    /// reinterpreting `value.location` (which is in the bubble's own local space, not
+    /// the preview frame's).
+    @State private var cameraDragStartPercent: CGPoint?
+
     public init(viewModel: EditorViewModel, player: PlayerController) {
         self.viewModel = viewModel
         self.player = player
@@ -19,7 +25,7 @@ public struct PreviewPlayerView: View {
             ZStack {
                 backgroundLayer
 
-                videoLayer
+                videoLayer(in: proxy.size)
                     .padding(viewModel.state.videoPadding / 4)
 
                 if let camera = viewModel.state.cameraLayer, let cameraPlayer = player.cameraPlayer,
@@ -66,13 +72,27 @@ public struct PreviewPlayerView: View {
 
     // MARK: - Video
 
-    private var videoLayer: some View {
+    /// Scales the video around its center and offsets it so the zoom region's focus
+    /// point ends up centered in the frame (rather than merely pinned in place, which is
+    /// what a bare `scaleEffect(anchor:)` would do). The offset is clamped to half the
+    /// scale's overhang so the frame stays fully covered — no background peeking through
+    /// at the edges. `cornerRadius` clips *after* the scale/offset so the radius itself
+    /// never scales with the zoom.
+    private func videoLayer(in size: CGSize) -> some View {
         let transform = viewModel.zoomTransform(atSource: viewModel.playheadSource)
-        let anchor = UnitPoint(x: transform.focusX / 100, y: transform.focusY / 100)
+        let scale = transform.scale
+        let overhangX = (scale - 1) * size.width / 2
+        let overhangY = (scale - 1) * size.height / 2
+        let rawOffsetX = (50 - transform.focusX) / 100 * (scale - 1) * size.width
+        let rawOffsetY = (50 - transform.focusY) / 100 * (scale - 1) * size.height
+        let offsetX = min(abs(overhangX), max(-abs(overhangX), rawOffsetX))
+        let offsetY = min(abs(overhangY), max(-abs(overhangY), rawOffsetY))
+
         return PlayerLayerView(player: player.screenPlayer)
-            .clipShape(RoundedRectangle(cornerRadius: viewModel.state.videoBorderRadius))
-            .scaleEffect(transform.scale, anchor: anchor)
+            .scaleEffect(scale, anchor: .center)
+            .offset(x: offsetX, y: offsetY)
             .animation(player.isPlaying ? .linear(duration: 0.08) : nil, value: transform.scale)
+            .clipShape(RoundedRectangle(cornerRadius: viewModel.state.videoBorderRadius))
     }
 
     // MARK: - Camera bubble
@@ -89,10 +109,15 @@ public struct PreviewPlayerView: View {
             .gesture(
                 DragGesture()
                     .onChanged { value in
+                        let start = cameraDragStartPercent ?? CGPoint(x: camera.x, y: camera.y)
+                        if cameraDragStartPercent == nil { cameraDragStartPercent = start }
                         var updated = camera
-                        updated.x = value.location.x / size.width * 100
-                        updated.y = value.location.y / size.height * 100
+                        updated.x = start.x + value.translation.width / size.width * 100
+                        updated.y = start.y + value.translation.height / size.height * 100
                         viewModel.setCameraLayer(CameraLayerLogic.clamp(updated))
+                    }
+                    .onEnded { _ in
+                        cameraDragStartPercent = nil
                     }
             )
     }
