@@ -64,7 +64,7 @@ MyRecording.qreataproj/
 
 ```
 EditState {
-  version: Int
+  version: Int        // на macOS обязателен (в веб-схеме optional; API всегда его заполняет)
   segments: [ { id, start, end } ]                  // секунды исходника
   zoomRegions: [ { id, startTime, endTime,
                    zoom (1.2–4.0), x, y (0–100 %),
@@ -77,11 +77,13 @@ EditState {
   cameraLayer: {                                     // новое
     enabled: Bool
     shape: circle|rounded|square
-    position: {x, y (0–100 %)}
-    size: Int (% от меньшей стороны кадра)
+    x, y (0–100 %)                                   // плоские поля (by design,
+    size: Int (% от меньшей стороны кадра)           // см. EditState.swift)
     hiddenRanges: [ {start, end} ]                   // скрытие по интервалам
   }
-  cursorLayer: { enabled: Bool }                     // задел под v2
+  cursorLayer: { enabled: Bool }                     // задел под v2; в EditState
+                                                     // пока не добавлен — поле
+                                                     // добавится аддитивно в Плане 4
   updatedAt: ISO8601
 }
 ```
