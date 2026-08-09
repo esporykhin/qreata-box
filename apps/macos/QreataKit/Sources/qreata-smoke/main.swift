@@ -92,9 +92,9 @@ func formatBytes(_ bytes: Int64) -> String {
 // MARK: - record
 
 /// Blocks the calling (main) thread while still servicing the run loop, so AppKit sources
-/// like the global `NSEvent` monitor actually get to deliver their callbacks. `Task.sleep`
-/// alone does not pump the run loop in a CLI with no `NSApplication`, so global monitors
-/// never fire during a plain sleep.
+/// (the move-position `Timer` and, when available, the click `NSEvent` monitor) actually
+/// get to fire. `Task.sleep` alone does not pump the run loop in a CLI with no
+/// `NSApplication`, so neither would ever fire during a plain sleep.
 @MainActor
 func pumpRunLoop(for seconds: Double) {
     let deadline = Date().addingTimeInterval(seconds)
@@ -103,20 +103,37 @@ func pumpRunLoop(for seconds: Double) {
     }
 }
 
-func startCursorMonitor(session: RecordingSession) -> Any? {
-    NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .leftMouseUp]) { event in
-        guard let frame = NSScreen.main?.frame, frame.width > 0, frame.height > 0 else { return }
-        let point = event.locationInWindow
-        let x = (point.x - frame.minX) / frame.width
-        let y = 1 - (point.y - frame.minY) / frame.height
+/// Normalizes a screen-coordinate point (bottom-left origin) against the main screen's
+/// frame into the 0...1, top-left-origin space `cursor.json` expects.
+func normalizedScreenPoint(_ point: CGPoint) -> (x: Double, y: Double)? {
+    guard let frame = NSScreen.main?.frame, frame.width > 0, frame.height > 0 else { return nil }
+    let x = (point.x - frame.minX) / frame.width
+    let y = 1 - (point.y - frame.minY) / frame.height
+    return (Double(x), Double(y))
+}
+
+/// Polls the mouse position at ~60Hz via `NSEvent.mouseLocation`, which needs no
+/// permission at all (unlike a global `mouseMoved` monitor, which is silently a no-op
+/// without Accessibility trust). This is the sole source of move events; the accumulator's
+/// own `moveSampleInterval` throttling dedupes samples, so polling unconditionally is fine.
+func startMovePolling(session: RecordingSession) -> Timer {
+    Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { _ in
+        guard let point = normalizedScreenPoint(NSEvent.mouseLocation) else { return }
+        session.cursor.recordMove(t: session.elapsed(), x: point.x, y: point.y)
+    }
+}
+
+/// Global monitor kept only for clicks — those still need Accessibility trust, but unlike
+/// moves there's no permission-free alternative for detecting mouse-down/up system-wide.
+func startClickMonitor(session: RecordingSession) -> Any? {
+    NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { event in
+        guard let point = normalizedScreenPoint(event.locationInWindow) else { return }
         let t = session.elapsed()
         switch event.type {
-        case .mouseMoved:
-            session.cursor.recordMove(t: t, x: x, y: y)
         case .leftMouseDown:
-            session.cursor.recordClick(t: t, x: x, y: y, down: true)
+            session.cursor.recordClick(t: t, x: point.x, y: point.y, down: true)
         case .leftMouseUp:
-            session.cursor.recordClick(t: t, x: x, y: y, down: false)
+            session.cursor.recordClick(t: t, x: point.x, y: point.y, down: false)
         default:
             break
         }
@@ -158,28 +175,35 @@ func runRecord(_ args: [String]) async throws {
     print("Recording \(options.seconds)s to \(projectURL.path)")
     try await session.start(projectURL: projectURL, dimensions: dimensions)
 
-    var monitor: Any?
+    // Moves are polled unconditionally — no permission needed and no reliance on the
+    // global monitor actually firing.
+    let moveTimer = startMovePolling(session: session)
+
+    var clickMonitor: Any?
     if AXIsProcessTrusted() {
-        monitor = startCursorMonitor(session: session)
-        if monitor == nil {
-            print("Warning: no global event monitor available — recording without cursor")
+        clickMonitor = startClickMonitor(session: session)
+        if clickMonitor == nil {
+            print("Warning: no global event monitor available — recording without click capture")
         }
     } else {
         print("""
-        Warning: Accessibility permission not granted for this terminal — cursor capture \
-        disabled. Grant it in System Settings → Privacy & Security → Accessibility, then re-run.
+        Warning: Accessibility permission not granted for this terminal — click capture \
+        disabled (moves are always captured). Grant it in System Settings → Privacy & \
+        Security → Accessibility, then re-run for clicks too.
         """)
     }
 
     pumpRunLoop(for: options.seconds)
 
-    if let monitor {
-        NSEvent.removeMonitor(monitor)
+    moveTimer.invalidate()
+    if let clickMonitor {
+        NSEvent.removeMonitor(clickMonitor)
     }
 
     let resultURL = try await session.stop()
-    if monitor != nil, session.cursor.timeline.events.isEmpty {
-        print("Notice: cursor monitor was active for the whole recording but captured no events")
+    let moveEventCount = session.cursor.timeline.events.filter { $0.type == .move }.count
+    if moveEventCount == 0 {
+        print("Notice: move polling was active for the whole recording but captured no events — likely a real bug")
     }
     try printSummary(at: resultURL)
 }
