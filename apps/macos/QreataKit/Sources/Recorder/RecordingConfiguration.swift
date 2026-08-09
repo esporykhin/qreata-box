@@ -1,0 +1,57 @@
+import Foundation
+
+public struct Dimensions: Equatable {
+    public let width: Int
+    public let height: Int
+    public init(width: Int, height: Int) { self.width = width; self.height = height }
+}
+
+public enum QualityPreset: String, CaseIterable, Codable {
+    case p720, p1080, p4k, native
+
+    var targetHeight: Int? {
+        switch self {
+        case .p720: 720
+        case .p1080: 1080
+        case .p4k: 2160
+        case .native: nil
+        }
+    }
+}
+
+public struct RecordingConfiguration: Equatable {
+    public var preset: QualityPreset
+    public var fps: Int
+    public var captureCamera: Bool
+    public var captureMic: Bool
+
+    public static let audioBitrate = 128_000
+
+    public init(preset: QualityPreset = .p1080, fps: Int = 30,
+                captureCamera: Bool = false, captureMic: Bool = false) {
+        self.preset = preset; self.fps = fps
+        self.captureCamera = captureCamera; self.captureMic = captureMic
+    }
+
+    public var videoBitrate: Int {
+        switch preset {
+        case .p720: 4_000_000
+        case .p1080: 8_000_000
+        case .p4k: 16_000_000
+        case .native: 10_000_000
+        }
+    }
+
+    public func dimensions(nativeWidth: Int, nativeHeight: Int,
+                           scaleFactor: Double) -> Dimensions {
+        guard let targetHeight = preset.targetHeight else {
+            let scale = min(scaleFactor, 2)
+            return Dimensions(width: even(Double(nativeWidth) * scale),
+                              height: even(Double(nativeHeight) * scale))
+        }
+        let width = Double(nativeWidth) * Double(targetHeight) / Double(nativeHeight)
+        return Dimensions(width: even(width), height: targetHeight)
+    }
+
+    private func even(_ value: Double) -> Int { Int(value) / 2 * 2 }
+}
