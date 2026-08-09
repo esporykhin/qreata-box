@@ -1,0 +1,79 @@
+import Foundation
+import EditModel
+
+public struct RecordingTracks {
+    public let screen: TrackRecorder
+    public let camera: TrackRecorder?
+    public let mic: TrackRecorder?
+    public init(screen: TrackRecorder, camera: TrackRecorder? = nil,
+                mic: TrackRecorder? = nil) {
+        self.screen = screen; self.camera = camera; self.mic = mic
+    }
+}
+
+/// Orchestrates a multi-track recording: routes each `TrackRecorder` to its canonical
+/// output file, tracks elapsed time via an injected clock, and assembles the
+/// `.qreataproj` package on stop.
+public final class RecordingSession {
+    private let store: ProjectStore
+    private let tracks: RecordingTracks
+    private let configuration: RecordingConfiguration
+    private let clock: () -> Double
+    private let now: () -> String
+
+    private var projectURL: URL?
+    private var dimensions = Dimensions(width: 0, height: 0)
+    private var startTime: Double?
+    public var cursor = CursorEventAccumulator()
+
+    public init(store: ProjectStore, tracks: RecordingTracks,
+                configuration: RecordingConfiguration,
+                clock: @escaping () -> Double = { Date().timeIntervalSinceReferenceDate },
+                now: @escaping () -> String = { ISO8601DateFormatter().string(from: Date()) }) {
+        self.store = store; self.tracks = tracks
+        self.configuration = configuration; self.clock = clock; self.now = now
+    }
+
+    public func elapsed() -> Double {
+        guard let startTime else { return 0 }
+        return clock() - startTime
+    }
+
+    public func start(projectURL: URL, dimensions: Dimensions) async throws {
+        self.projectURL = projectURL
+        self.dimensions = dimensions
+        try FileManager.default.createDirectory(at: projectURL,
+                                                withIntermediateDirectories: true)
+        startTime = clock()
+        var started: [TrackRecorder] = []
+        do {
+            for (recorder, file) in activeTracks() {
+                try await recorder.start(outputURL: projectURL.appendingPathComponent(file))
+                started.append(recorder)
+            }
+        } catch {
+            for recorder in started.reversed() { try? await recorder.stop() }
+            throw error
+        }
+    }
+
+    public func stop() async throws -> URL {
+        guard let projectURL else { throw RecordingError.writerFailed("not started") }
+        let duration = elapsed()
+        for (recorder, _) in activeTracks().reversed() { try await recorder.stop() }
+        let manifest = ProjectManifest.standard(
+            duration: duration, width: dimensions.width, height: dimensions.height,
+            fps: configuration.fps, hasCamera: tracks.camera != nil,
+            hasMic: tracks.mic != nil, hasCursor: true, now: now())
+        try store.create(at: projectURL, manifest: manifest)
+        try store.saveCursorTimeline(cursor.timeline, to: projectURL)
+        return projectURL
+    }
+
+    private func activeTracks() -> [(TrackRecorder, String)] {
+        var list: [(TrackRecorder, String)] = [(tracks.screen, "screen.mp4")]
+        if let camera = tracks.camera { list.append((camera, "camera.mp4")) }
+        if let mic = tracks.mic { list.append((mic, "mic.m4a")) }
+        return list
+    }
+}
