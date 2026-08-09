@@ -27,7 +27,23 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         // attempt must not make AVAssetWriter's construction fail.
         try? FileManager.default.removeItem(at: outputURL)
 
+        do {
+            try setUpWriter(outputURL: outputURL)
+            try await setUpStream()
+        } catch {
+            cleanUpAfterStartFailure(outputURL: outputURL)
+            throw error as? RecordingError ?? mapStartError(error)
+        }
+    }
+
+    /// Builds the `AVAssetWriter` and its inputs and assigns them to `self` as soon as the
+    /// writer exists, so any later throw in this method (or in `setUpStream`) is still
+    /// covered by `cleanUpAfterStartFailure`, which removes the on-disk file the writer's
+    /// constructor already created at `outputURL`.
+    private func setUpWriter(outputURL: URL) throws {
         let writer = try makeWriter(outputURL: outputURL)
+        self.writer = writer
+
         let videoInput = makeVideoInput()
         let audioInput = makeAudioInput()
         guard writer.canAdd(videoInput), writer.canAdd(audioInput) else {
@@ -35,28 +51,24 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         }
         writer.add(videoInput)
         writer.add(audioInput)
+        self.videoInput = videoInput
+        self.audioInput = audioInput
+
         guard writer.startWriting() else {
             throw RecordingError.writerFailed(writer.error?.localizedDescription ?? "startWriting failed")
         }
+        sessionStarted = false
+    }
 
-        self.writer = writer
-        self.videoInput = videoInput
-        self.audioInput = audioInput
-        self.sessionStarted = false
+    private func setUpStream() async throws {
+        let filter = SCContentFilter(display: try await resolveSCDisplay(), excludingWindows: [])
+        let streamConfiguration = makeStreamConfiguration()
+        let stream = SCStream(filter: filter, configuration: streamConfiguration, delegate: nil)
+        self.stream = stream
 
-        do {
-            let filter = SCContentFilter(display: try await resolveSCDisplay(), excludingWindows: [])
-            let streamConfiguration = makeStreamConfiguration()
-            let stream = SCStream(filter: filter, configuration: streamConfiguration, delegate: nil)
-            self.stream = stream
-
-            try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: outputQueue)
-            try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: outputQueue)
-            try await stream.startCapture()
-        } catch {
-            cleanUpAfterStartFailure(outputURL: outputURL)
-            throw error as? RecordingError ?? mapStartError(error)
-        }
+        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: outputQueue)
+        try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: outputQueue)
+        try await stream.startCapture()
     }
 
     /// Undoes the writer/stream state built up before the failure so a retry at the same
