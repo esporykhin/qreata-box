@@ -7,7 +7,16 @@ import QuartzCore
 /// semantics only, exercised by the smoke CLI.
 public final class MicTrackRecorderLive: NSObject, TrackRecorder, @unchecked Sendable {
     private var recorder: AVAudioRecorder?
+    /// `nil` keeps the existing behavior of picking the system's default microphone.
+    /// `AVAudioRecorder` has no per-instance input-device API on macOS (unlike
+    /// `AVCaptureSession`), so a non-nil id is accepted for API parity with
+    /// `CameraTrackRecorderLive` but device routing still follows the system default.
+    private let deviceID: String?
     public private(set) var startedAtHostTime: Double?
+
+    public init(deviceID: String? = nil) {
+        self.deviceID = deviceID
+    }
 
     public func start(outputURL: URL) async throws {
         // The session owns the target path; a stale file from a prior failed/aborted

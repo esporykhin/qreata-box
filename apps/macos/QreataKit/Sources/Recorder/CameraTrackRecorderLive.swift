@@ -8,10 +8,16 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
     private let session = AVCaptureSession()
     private let output = AVCaptureMovieFileOutput()
     private let sessionQueue = DispatchQueue(label: "recorder.camera.session")
+    /// `nil` keeps the existing behavior of picking AVFoundation's default camera.
+    private let deviceID: String?
 
     private var startContinuation: CheckedContinuation<Void, Error>?
     private var stopContinuation: CheckedContinuation<Void, Error>?
     public private(set) var startedAtHostTime: Double?
+
+    public init(deviceID: String? = nil) {
+        self.deviceID = deviceID
+    }
 
     public func start(outputURL: URL) async throws {
         // The session owns the target path; a stale file from a prior failed/aborted
@@ -52,7 +58,7 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
     }
 
     private func configureSession() throws {
-        guard let device = AVCaptureDevice.default(for: .video) else {
+        guard let device = resolveDevice() else {
             throw RecordingError.deviceUnavailable("camera")
         }
 
@@ -78,6 +84,13 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
         }
         session.addOutput(output)
         session.commitConfiguration()
+    }
+
+    /// Resolves the requested `deviceID` to a live `AVCaptureDevice`, falling back to
+    /// AVFoundation's default camera when no id was requested.
+    private func resolveDevice() -> AVCaptureDevice? {
+        guard let deviceID else { return AVCaptureDevice.default(for: .video) }
+        return AVCaptureDevice(uniqueID: deviceID)
     }
 
     private func beginRecording(outputURL: URL) async throws {

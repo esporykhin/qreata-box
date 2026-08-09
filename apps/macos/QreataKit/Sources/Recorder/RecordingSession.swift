@@ -64,7 +64,7 @@ public final class RecordingSession {
     public func stop() async throws -> URL {
         guard let projectURL else { throw RecordingError.writerFailed("not started") }
         let duration = elapsed()
-        for (recorder, _) in activeTracks().reversed() { try await recorder.stop() }
+        try await stopTracks(swallowErrors: false)
         let manifest = ProjectManifest.standard(
             duration: duration, width: dimensions.width, height: dimensions.height,
             fps: configuration.fps, hasCamera: tracks.camera != nil,
@@ -76,6 +76,30 @@ public final class RecordingSession {
         try store.create(at: projectURL, manifest: manifest)
         try store.saveCursorTimeline(cursor.timeline, to: projectURL)
         return projectURL
+    }
+
+    /// Aborts an in-progress recording: stops the tracks (best-effort — errors are swallowed
+    /// since there's nothing useful to surface once the caller has decided to discard the
+    /// recording) and removes the partial project directory instead of assembling a manifest.
+    public func cancel() async {
+        try? await stopTracks(swallowErrors: true)
+        if let projectURL {
+            try? FileManager.default.removeItem(at: projectURL)
+        }
+        projectURL = nil
+        startTime = nil
+    }
+
+    /// Shared by `stop()` (must surface a track's stop failure) and `cancel()` (best-effort —
+    /// errors don't matter once the recording is being discarded).
+    private func stopTracks(swallowErrors: Bool) async throws {
+        for (recorder, _) in activeTracks().reversed() {
+            if swallowErrors {
+                try? await recorder.stop()
+            } else {
+                try await recorder.stop()
+            }
+        }
     }
 
     private func activeTracks() -> [(TrackRecorder, String)] {

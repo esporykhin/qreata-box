@@ -16,11 +16,26 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     private var videoInput: AVAssetWriterInput?
     private var audioInput: AVAssetWriterInput?
     private var sessionStarted = false
-    public private(set) var startedAtHostTime: Double?
+
+    /// `startedAtHostTime` and `streamError` are written from SCK's delegate/output callback
+    /// contexts (which fire on `outputQueue`/an SCK-owned thread) and read from `stop()` on
+    /// the caller's thread; `stateLock` guards both so those two sides never race.
+    private let stateLock = NSLock()
+    private var _startedAtHostTime: Double?
+    private var _streamError: Error?
+
+    public var startedAtHostTime: Double? {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return _startedAtHostTime
+    }
+
     /// Set when SCK reports the stream stopped unexpectedly (display disconnect, permission
     /// revoked mid-recording, etc). `stop()` surfaces it so callers know the file may be
     /// partial even though `finishWriting` itself succeeded.
-    public private(set) var streamError: Error?
+    public var streamError: Error? {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return _streamError
+    }
 
     public init(display: DisplayInfo, configuration: RecordingConfiguration, dimensions: Dimensions) {
         self.display = display
@@ -88,8 +103,10 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         videoInput = nil
         audioInput = nil
         sessionStarted = false
-        startedAtHostTime = nil
-        streamError = nil
+        stateLock.lock()
+        _startedAtHostTime = nil
+        _streamError = nil
+        stateLock.unlock()
         try? FileManager.default.removeItem(at: outputURL)
     }
 
@@ -113,7 +130,9 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     }
 
     public func stream(_ stream: SCStream, didStopWithError error: Error) {
-        streamError = error
+        stateLock.lock()
+        _streamError = error
+        stateLock.unlock()
     }
 
     public func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
@@ -137,7 +156,10 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         if !sessionStarted {
             writer?.startSession(atSourceTime: sampleBuffer.presentationTimeStamp)
             sessionStarted = true
-            startedAtHostTime = CACurrentMediaTime()
+            let hostTime = CACurrentMediaTime()
+            stateLock.lock()
+            _startedAtHostTime = hostTime
+            stateLock.unlock()
         }
         videoInput.append(sampleBuffer)
     }
