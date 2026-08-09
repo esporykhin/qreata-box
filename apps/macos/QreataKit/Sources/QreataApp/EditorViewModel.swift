@@ -13,6 +13,7 @@ public final class EditorViewModel: ObservableObject {
     @Published public private(set) var state: EditState
     @Published public private(set) var isDirty: Bool = false
     @Published public var playheadEdited: Double = 0
+    @Published public var selectedZoomRegionID: String?
 
     public let manifest: ProjectManifest
 

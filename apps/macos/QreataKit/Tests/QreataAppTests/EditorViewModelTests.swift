@@ -254,6 +254,17 @@ final class EditorViewModelTests: XCTestCase {
         XCTAssertTrue(vm.cameraVisible(atSource: 6))
     }
 
+    // MARK: - Zoom region selection
+
+    func testSelectedZoomRegionIDDefaultsToNilAndIsSettable() throws {
+        let vm = try makeVM(duration: 10)
+        XCTAssertNil(vm.selectedZoomRegionID)
+        vm.addZoomRegion(atSource: 0, x: 50, y: 50)
+        let id = vm.state.zoomRegions[0].id
+        vm.selectedZoomRegionID = id
+        XCTAssertEqual(vm.selectedZoomRegionID, id)
+    }
+
     // MARK: - Save
 
     func testSaveIfNeededPersistsAndResetsDirty() throws {
