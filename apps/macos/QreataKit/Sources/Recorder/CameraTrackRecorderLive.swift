@@ -6,6 +6,7 @@ import AVFoundation
 public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFileOutputRecordingDelegate, @unchecked Sendable {
     private let session = AVCaptureSession()
     private let output = AVCaptureMovieFileOutput()
+    private let sessionQueue = DispatchQueue(label: "recorder.camera.session")
 
     private var startContinuation: CheckedContinuation<Void, Error>?
     private var stopContinuation: CheckedContinuation<Void, Error>?
@@ -20,7 +21,7 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
             try configureSession()
             try await beginRecording(outputURL: outputURL)
         } catch {
-            cleanUpAfterStartFailure(outputURL: outputURL)
+            await cleanUpAfterStartFailure(outputURL: outputURL)
             throw error as? RecordingError ?? RecordingError.deviceUnavailable("camera")
         }
     }
@@ -31,7 +32,7 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
             stopContinuation = continuation
             output.stopRecording()
         }
-        session.stopRunning()
+        await stopSessionRunning()
     }
 
     private func authorizeIfNeeded() async throws {
@@ -78,18 +79,40 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
     }
 
     private func beginRecording(outputURL: URL) async throws {
-        session.startRunning()
+        await startSessionRunning()
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             startContinuation = continuation
             output.startRecording(to: outputURL, recordingDelegate: self)
         }
     }
 
+    /// `AVCaptureSession.startRunning()`/`stopRunning()` are synchronous and can block for
+    /// tens of milliseconds while the capture graph spins up/down; running them on
+    /// `sessionQueue` keeps that off the calling (cooperative-pool) thread, mirroring how
+    /// `ScreenTrackRecorderLive` isolates its own IO work.
+    private func startSessionRunning() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            sessionQueue.async { [self] in
+                session.startRunning()
+                continuation.resume()
+            }
+        }
+    }
+
+    private func stopSessionRunning() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            sessionQueue.async { [self] in
+                session.stopRunning()
+                continuation.resume()
+            }
+        }
+    }
+
     /// Undoes the session/input/output state built up before the failure so a retry at the
     /// same `outputURL` starts from a clean slate.
-    private func cleanUpAfterStartFailure(outputURL: URL) {
+    private func cleanUpAfterStartFailure(outputURL: URL) async {
         if session.isRunning {
-            session.stopRunning()
+            await stopSessionRunning()
         }
         for input in session.inputs {
             session.removeInput(input)
@@ -104,17 +127,39 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
 
     public func fileOutput(_ output: AVCaptureFileOutput, didStartRecordingTo fileURL: URL,
                             from connections: [AVCaptureConnection]) {
-        startContinuation?.resume()
+        guard let continuation = startContinuation else { return }
         startContinuation = nil
+        continuation.resume()
     }
 
     public func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo outputFileURL: URL,
                             from connections: [AVCaptureConnection], error: Error?) {
-        if let error {
-            stopContinuation?.resume(throwing: RecordingError.writerFailed(error.localizedDescription))
-        } else {
-            stopContinuation?.resume()
+        // If recording never actually started, AVFoundation only calls this delegate method
+        // (with an error) — didStartRecordingTo never fires. Resume startContinuation first
+        // so start() doesn't hang forever; stopContinuation is nil in that case anyway.
+        if let continuation = startContinuation {
+            startContinuation = nil
+            let mapped = error.map { RecordingError.writerFailed($0.localizedDescription) }
+                ?? RecordingError.writerFailed("recording did not start")
+            continuation.resume(throwing: mapped)
+            return
         }
+
+        guard let continuation = stopContinuation else { return }
         stopContinuation = nil
+        if let error, !isSuccessfulFinish(error) {
+            continuation.resume(throwing: RecordingError.writerFailed(error.localizedDescription))
+        } else {
+            continuation.resume()
+        }
+    }
+
+    /// `didFinishRecordingTo` can report a non-nil `error` even when the file is complete
+    /// and usable — e.g. `AVErrorMaximumDurationReached` or other benign stop reasons. Per
+    /// AVFoundation's documented contract, `AVErrorRecordingSuccessfullyFinishedKey` in the
+    /// error's `userInfo` tells us which case it is.
+    private func isSuccessfulFinish(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        return (nsError.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool) ?? false
     }
 }
