@@ -12,6 +12,6 @@ let package = Package(
         .target(name: "EditModel"),
         .target(name: "Recorder", dependencies: ["EditModel"]),
         .testTarget(name: "EditModelTests", dependencies: ["EditModel"]),
-        .testTarget(name: "RecorderTests", dependencies: ["Recorder"])
+        .testTarget(name: "RecorderTests", dependencies: ["Recorder", "EditModel"])
     ]
 )
