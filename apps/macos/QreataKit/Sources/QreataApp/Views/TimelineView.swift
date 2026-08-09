@@ -14,6 +14,12 @@ public struct TimelineView: View {
     /// view depends on this, so it stays view-local rather than living on the VM.
     @State private var selectedSegmentID: String?
 
+    /// Whether playback was running when a playhead scrub began — remembered so
+    /// scrubbing can pause playback for the duration of the drag and resume it
+    /// afterwards. See `playheadLine` for why this is needed.
+    @State private var wasPlayingBeforeScrub = false
+    @State private var isScrubbingPlayhead = false
+
     private static let badgeHeight: CGFloat = 18
     private static let trackHeight: CGFloat = 44
     private static let rowSpacing: CGFloat = 4
@@ -171,6 +177,12 @@ public struct TimelineView: View {
 
     // MARK: - Playhead
 
+    /// While playing, `PlayerController`'s periodic time observer overwrites
+    /// `playheadEdited` from the pre-seek player position roughly every 33ms — racing
+    /// with a drag's own seeks and making the playhead jitter/snap back. The standard
+    /// scrubber fix: pause at the start of the drag (remembering whether playback was
+    /// running), seek freely while dragging with no observer fighting back, and resume
+    /// on release only if it was playing before.
     private func playheadLine(geometry: TimelineGeometry, totalHeight: CGFloat) -> some View {
         let x = geometry.x(forEdited: viewModel.playheadEdited)
         return Rectangle()
@@ -180,7 +192,16 @@ public struct TimelineView: View {
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.trackCoordinateSpace))
                     .onChanged { value in
+                        if !isScrubbingPlayhead {
+                            isScrubbingPlayhead = true
+                            wasPlayingBeforeScrub = player.isPlaying
+                            if player.isPlaying { player.pause() }
+                        }
                         player.seek(toEdited: geometry.editedTime(forX: value.location.x))
+                    }
+                    .onEnded { _ in
+                        isScrubbingPlayhead = false
+                        if wasPlayingBeforeScrub { player.play() }
                     }
             )
     }

@@ -111,4 +111,22 @@ final class TimelineGeometryTests: XCTestCase {
         // source [7,9] -> edited [5,7] (4s of segment "a" plus 1s/3s into "b") -> x 50/70.
         XCTAssertEqual(rects[0].rect, CGRect(x: 50, y: 0, width: 20, height: 10))
     }
+
+    func testZoomBadgeRectsClipsRegionPartiallyOverlappingACut() {
+        // segments [0,4] and [6,10]: the cut is (4,6). Region source [3,5] straddles the
+        // cut, so only its [3,4] slice survives in edited time; the [4,5] half falls in
+        // the cut and both source times collapse to the same edited point (4). The badge
+        // must reflect just the surviving [3,4] slice, with a non-negative clipped width.
+        let segs = [EditSegment(id: "a", start: 0, end: 4),
+                    EditSegment(id: "b", start: 6, end: 10)]
+        let regions = [ZoomRegion(id: "straddle", startTime: 3, endTime: 5, zoom: 2, x: 50, y: 50, easeIn: 0.2, easeOut: 0.2)]
+        let geo = TimelineGeometry(editedDuration: 8, width: 80)
+        let rects = geo.zoomBadgeRects(regions: regions, segments: segs, height: 10)
+
+        XCTAssertEqual(rects.count, 1)
+        XCTAssertEqual(rects[0].id, "straddle")
+        // source 3 -> edited 3 -> x 30; source 5 -> edited 4 (start of "b") -> x 40.
+        XCTAssertEqual(rects[0].rect, CGRect(x: 30, y: 0, width: 10, height: 10))
+        XCTAssertGreaterThanOrEqual(rects[0].rect.width, 0)
+    }
 }
