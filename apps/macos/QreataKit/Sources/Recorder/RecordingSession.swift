@@ -44,7 +44,6 @@ public final class RecordingSession {
         self.dimensions = dimensions
         try FileManager.default.createDirectory(at: projectURL,
                                                 withIntermediateDirectories: true)
-        startTime = clock()
         var started: [TrackRecorder] = []
         do {
             for (recorder, file) in activeTracks() {
@@ -55,6 +54,10 @@ public final class RecordingSession {
             for recorder in started.reversed() { try? await recorder.stop() }
             throw error
         }
+        // Measured after every track has actually started writing, so slow-to-initialize
+        // recorders (SCK stream setup, camera session configuration) don't get counted into
+        // the recording's elapsed duration or shift cursor timestamps relative to the media.
+        startTime = clock()
     }
 
     public func stop() async throws -> URL {

@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Foundation
 import EditModel
 import Recorder
@@ -90,6 +91,18 @@ func formatBytes(_ bytes: Int64) -> String {
 
 // MARK: - record
 
+/// Blocks the calling (main) thread while still servicing the run loop, so AppKit sources
+/// like the global `NSEvent` monitor actually get to deliver their callbacks. `Task.sleep`
+/// alone does not pump the run loop in a CLI with no `NSApplication`, so global monitors
+/// never fire during a plain sleep.
+@MainActor
+func pumpRunLoop(for seconds: Double) {
+    let deadline = Date().addingTimeInterval(seconds)
+    while Date() < deadline {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+    }
+}
+
 func startCursorMonitor(session: RecordingSession) -> Any? {
     NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .leftMouseUp]) { event in
         guard let frame = NSScreen.main?.frame, frame.width > 0, frame.height > 0 else { return }
@@ -120,6 +133,12 @@ func printSummary(at projectURL: URL) throws {
     }
 }
 
+/// `@MainActor` so the whole recording pass — including the wait — runs pinned to the
+/// main thread. `NSEvent.addGlobalMonitorForEvents` callbacks are delivered through the
+/// main thread's `CFRunLoop`; if this hopped to a background thread while awaiting,
+/// `pumpRunLoop` would be pumping the wrong thread's run loop and cursor events would
+/// still never arrive.
+@MainActor
 func runRecord(_ args: [String]) async throws {
     let options = try parseRecordOptions(args)
     let display = try await DisplayInfo.mainDisplay()
@@ -139,18 +158,29 @@ func runRecord(_ args: [String]) async throws {
     print("Recording \(options.seconds)s to \(projectURL.path)")
     try await session.start(projectURL: projectURL, dimensions: dimensions)
 
-    let monitor = startCursorMonitor(session: session)
-    if monitor == nil {
-        print("Warning: no global event monitor available (Accessibility permission missing) — recording without cursor")
+    var monitor: Any?
+    if AXIsProcessTrusted() {
+        monitor = startCursorMonitor(session: session)
+        if monitor == nil {
+            print("Warning: no global event monitor available — recording without cursor")
+        }
+    } else {
+        print("""
+        Warning: Accessibility permission not granted for this terminal — cursor capture \
+        disabled. Grant it in System Settings → Privacy & Security → Accessibility, then re-run.
+        """)
     }
 
-    try await Task.sleep(nanoseconds: UInt64(options.seconds * 1_000_000_000))
+    pumpRunLoop(for: options.seconds)
 
     if let monitor {
         NSEvent.removeMonitor(monitor)
     }
 
     let resultURL = try await session.stop()
+    if monitor != nil, session.cursor.timeline.events.isEmpty {
+        print("Notice: cursor monitor was active for the whole recording but captured no events")
+    }
     try printSummary(at: resultURL)
 }
 
