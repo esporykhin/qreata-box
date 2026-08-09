@@ -1,0 +1,103 @@
+import AppKit
+import SwiftUI
+
+/// Hands a just-finished recording off to whatever should show it next. Today that's just
+/// revealing it in Finder; this is the single seam Task 8 replaces with opening the editor
+/// window, so nothing else needs to change when that lands.
+func openRecordedProject(url: URL) {
+    NSWorkspace.shared.activateFileViewerSelecting([url])
+}
+
+/// Menu-bar popover content: idle controls, an in-progress timer + stop/cancel, or an
+/// error message, driven entirely by `RecorderViewModel.phase`.
+public struct MenuBarView: View {
+    @ObservedObject var viewModel: RecorderViewModel
+    @State private var showingSetup = false
+
+    public init(viewModel: RecorderViewModel) {
+        self.viewModel = viewModel
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            switch viewModel.phase {
+            case .idle:
+                idleControls
+            case .preparing:
+                Text("Подготовка…")
+            case .recording(let started):
+                recordingControls(started: started)
+            case .error(let message):
+                errorControls(message: message)
+            }
+        }
+        .padding(8)
+        .sheet(isPresented: $showingSetup) {
+            RecordSetupView(viewModel: viewModel, isPresented: $showingSetup)
+        }
+    }
+
+    @ViewBuilder
+    private var idleControls: some View {
+        Button("Начать запись") { showingSetup = true }
+        Divider()
+        Button("Открыть проект…", action: openExistingProject)
+        Divider()
+        Button("Выход") { NSApplication.shared.terminate(nil) }
+    }
+
+    @ViewBuilder
+    private func recordingControls(started: Date) -> some View {
+        RecordingTimerView(started: started)
+        Button("Стоп") {
+            Task {
+                if let url = await viewModel.stopRecording() {
+                    openRecordedProject(url: url)
+                }
+            }
+        }
+        Button("Отменить") {
+            Task { await viewModel.cancelRecording() }
+        }
+    }
+
+    @ViewBuilder
+    private func errorControls(message: String) -> some View {
+        Text(message)
+            .foregroundStyle(.red)
+        Button("Начать запись") { showingSetup = true }
+        Divider()
+        Button("Выход") { NSApplication.shared.terminate(nil) }
+    }
+
+    private func openExistingProject() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Открыть"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        openRecordedProject(url: url)
+    }
+}
+
+/// Renders elapsed time as `mm:ss`, refreshing itself once a second off `started` — no
+/// dependency on the recorder's own clock, so it keeps ticking even while the view model
+/// is otherwise idle between renders.
+private struct RecordingTimerView: View {
+    let started: Date
+    @State private var now = Date()
+
+    private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        Text(formatted)
+            .monospacedDigit()
+            .onReceive(timer) { now = $0 }
+    }
+
+    private var formatted: String {
+        let total = max(0, Int(now.timeIntervalSince(started)))
+        return String(format: "%02d:%02d", total / 60, total % 60)
+    }
+}
