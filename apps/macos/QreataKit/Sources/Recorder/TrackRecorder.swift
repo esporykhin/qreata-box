@@ -11,12 +11,9 @@ public enum RecordingError: Error, Equatable {
 public protocol TrackRecorder: AnyObject {
     func start(outputURL: URL) async throws
     func stop() async throws
-}
 
-public struct RecordedTrackResult: Equatable {
-    public let file: String
-
-    public init(file: String) {
-        self.file = file
-    }
+    /// Host-clock time (same clock as `RecordingSession`'s default clock) at which this
+    /// track actually began capturing media — `nil` until that has happened. Lets the
+    /// future `RenderEngine` align tracks that started writing at different real moments.
+    var startedAtHostTime: Double? { get }
 }

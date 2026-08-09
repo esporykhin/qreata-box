@@ -27,7 +27,7 @@ public struct DisplayInfo: Equatable, Sendable {
         do {
             content = try await SCShareableContent.current
         } catch {
-            throw RecordingError.permissionDenied("screen")
+            throw mapShareableContentError(error)
         }
         guard let display = content.displays.first else {
             throw RecordingError.deviceUnavailable("no display")
@@ -38,4 +38,18 @@ public struct DisplayInfo: Equatable, Sendable {
                             height: display.height,
                             scaleFactor: scaleFactor)
     }
+}
+
+/// Mirrors `ScreenTrackRecorderLive`'s `mapStartError` precision: only a declined/TCC-denied
+/// SCK error maps to `.permissionDenied`; every other `SCShareableContent` failure (e.g. no
+/// displays connected, SCK internal error) maps to `.deviceUnavailable` with the underlying
+/// description instead of being lumped into permission-denied.
+private func mapShareableContentError(_ error: Error) -> RecordingError {
+    let nsError = error as NSError
+    if nsError.domain == SCStreamError.errorDomain,
+       let code = SCStreamError.Code(rawValue: nsError.code),
+       code == .userDeclined {
+        return .permissionDenied("screen")
+    }
+    return .deviceUnavailable(nsError.localizedDescription)
 }

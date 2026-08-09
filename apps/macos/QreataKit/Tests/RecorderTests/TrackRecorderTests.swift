@@ -9,8 +9,4 @@ final class TrackRecorderTests: XCTestCase {
                           RecordingError.deviceUnavailable("screen"))
     }
 
-    func testRecordedTrackResult() {
-        XCTAssertEqual(RecordedTrackResult(file: "screen.mp4"),
-                       RecordedTrackResult(file: "screen.mp4"))
-    }
 }

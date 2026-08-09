@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import QuartzCore
 
 /// Records the default camera to an `.mp4` via `AVCaptureSession` + `AVCaptureMovieFileOutput`.
 /// Thin IO wrapper — semantics only, exercised by the smoke CLI.
@@ -10,6 +11,7 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
 
     private var startContinuation: CheckedContinuation<Void, Error>?
     private var stopContinuation: CheckedContinuation<Void, Error>?
+    public private(set) var startedAtHostTime: Double?
 
     public func start(outputURL: URL) async throws {
         // The session owns the target path; a stale file from a prior failed/aborted
@@ -122,6 +124,7 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
         }
         startContinuation = nil
         stopContinuation = nil
+        startedAtHostTime = nil
         try? FileManager.default.removeItem(at: outputURL)
     }
 
@@ -129,6 +132,7 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
                             from connections: [AVCaptureConnection]) {
         guard let continuation = startContinuation else { return }
         startContinuation = nil
+        startedAtHostTime = CACurrentMediaTime()
         continuation.resume()
     }
 

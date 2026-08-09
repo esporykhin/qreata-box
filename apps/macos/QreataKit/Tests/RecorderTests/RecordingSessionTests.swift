@@ -6,6 +6,7 @@ final class FakeRecorder: TrackRecorder {
     var started: URL?
     var stopped = false
     var failOnStart = false
+    var startedAtHostTime: Double?
     func start(outputURL: URL) async throws {
         if failOnStart { throw RecordingError.deviceUnavailable("fake") }
         started = outputURL
@@ -69,6 +70,21 @@ final class RecordingSessionTests: XCTestCase {
         } catch {
             XCTAssertTrue(screen.stopped)
         }
+    }
+
+    func testStopCarriesTrackHostTimeAnchorsIntoManifest() async throws {
+        let screen = FakeRecorder(); let camera = FakeRecorder(); let mic = FakeRecorder()
+        let s = makeSession(camera: camera, mic: mic, screen: screen, clockValues: [100, 130])
+        try await s.start(projectURL: dir, dimensions: Dimensions(width: 1920, height: 1080))
+        screen.startedAtHostTime = 101.5
+        camera.startedAtHostTime = 102.25
+        mic.startedAtHostTime = 100.75
+        let url = try await s.stop()
+        let manifest = try ProjectStore().loadManifest(from: url)
+        XCTAssertEqual(manifest.sessionStartHostTime, 100)
+        XCTAssertEqual(manifest.screenStartHostTime, 101.5)
+        XCTAssertEqual(manifest.cameraStartHostTime, 102.25)
+        XCTAssertEqual(manifest.micStartHostTime, 100.75)
     }
 
     func testCursorEventsLandInSavedTimeline() async throws {

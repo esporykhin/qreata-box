@@ -1,4 +1,5 @@
 import Foundation
+import QuartzCore
 import EditModel
 
 public struct RecordingTracks {
@@ -28,7 +29,7 @@ public final class RecordingSession {
 
     public init(store: ProjectStore, tracks: RecordingTracks,
                 configuration: RecordingConfiguration,
-                clock: @escaping () -> Double = { Date().timeIntervalSinceReferenceDate },
+                clock: @escaping () -> Double = { CACurrentMediaTime() },
                 now: @escaping () -> String = { ISO8601DateFormatter().string(from: Date()) }) {
         self.store = store; self.tracks = tracks
         self.configuration = configuration; self.clock = clock; self.now = now
@@ -67,7 +68,11 @@ public final class RecordingSession {
         let manifest = ProjectManifest.standard(
             duration: duration, width: dimensions.width, height: dimensions.height,
             fps: configuration.fps, hasCamera: tracks.camera != nil,
-            hasMic: tracks.mic != nil, hasCursor: true, now: now())
+            hasMic: tracks.mic != nil, hasCursor: true, now: now(),
+            screenStartHostTime: tracks.screen.startedAtHostTime,
+            cameraStartHostTime: tracks.camera?.startedAtHostTime,
+            micStartHostTime: tracks.mic?.startedAtHostTime,
+            sessionStartHostTime: startTime)
         try store.create(at: projectURL, manifest: manifest)
         try store.saveCursorTimeline(cursor.timeline, to: projectURL)
         return projectURL

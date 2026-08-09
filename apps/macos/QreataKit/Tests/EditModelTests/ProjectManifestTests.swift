@@ -23,4 +23,43 @@ final class ProjectManifestTests: XCTestCase {
         XCTAssertNil(decoded.cameraFile)
         XCTAssertEqual(decoded.micFile, "mic.m4a")
     }
+
+    func testStandardManifestCarriesHostTimeAnchors() {
+        let m = ProjectManifest.standard(duration: 30, width: 1920, height: 1080, fps: 30,
+                                         hasCamera: true, hasMic: true, hasCursor: true,
+                                         now: "t", screenStartHostTime: 1.5,
+                                         cameraStartHostTime: 2.5, micStartHostTime: 1.75,
+                                         sessionStartHostTime: 1.0)
+        XCTAssertEqual(m.screenStartHostTime, 1.5)
+        XCTAssertEqual(m.cameraStartHostTime, 2.5)
+        XCTAssertEqual(m.micStartHostTime, 1.75)
+        XCTAssertEqual(m.sessionStartHostTime, 1.0)
+    }
+
+    /// Manifests written before the sync-anchor fields existed must still decode: the new
+    /// fields are additive and Optional, so missing keys should decode to `nil` rather than
+    /// failing.
+    func testDecodesLegacyManifestWithoutHostTimeFields() throws {
+        let legacyJSON = """
+        {
+            "version": 1,
+            "createdAt": "2026-08-09T10:00:00.000Z",
+            "screenFile": "screen.mp4",
+            "cameraFile": null,
+            "micFile": null,
+            "cursorFile": "cursor.json",
+            "durationSeconds": 30,
+            "width": 1920,
+            "height": 1080,
+            "fps": 30
+        }
+        """
+        let decoded = try JSONDecoder().decode(ProjectManifest.self,
+                                               from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decoded.screenFile, "screen.mp4")
+        XCTAssertNil(decoded.screenStartHostTime)
+        XCTAssertNil(decoded.cameraStartHostTime)
+        XCTAssertNil(decoded.micStartHostTime)
+        XCTAssertNil(decoded.sessionStartHostTime)
+    }
 }

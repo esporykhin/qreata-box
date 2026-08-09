@@ -1,11 +1,13 @@
 import Foundation
 import AVFoundation
+import QuartzCore
 
 /// Records the default microphone to an `.m4a` via `AVAudioRecorder`. Simplest working
 /// option for a standalone audio track — no session graph needed. Thin IO wrapper —
 /// semantics only, exercised by the smoke CLI.
 public final class MicTrackRecorderLive: NSObject, TrackRecorder, @unchecked Sendable {
     private var recorder: AVAudioRecorder?
+    public private(set) var startedAtHostTime: Double?
 
     public func start(outputURL: URL) async throws {
         // The session owns the target path; a stale file from a prior failed/aborted
@@ -58,6 +60,7 @@ public final class MicTrackRecorderLive: NSObject, TrackRecorder, @unchecked Sen
         guard recorder.record() else {
             throw RecordingError.writerFailed("mic")
         }
+        startedAtHostTime = CACurrentMediaTime()
         self.recorder = recorder
     }
 
@@ -66,6 +69,7 @@ public final class MicTrackRecorderLive: NSObject, TrackRecorder, @unchecked Sen
     private func cleanUpAfterStartFailure(outputURL: URL) {
         recorder?.stop()
         recorder = nil
+        startedAtHostTime = nil
         try? FileManager.default.removeItem(at: outputURL)
     }
 }

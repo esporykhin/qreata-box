@@ -1,10 +1,11 @@
 import Foundation
 import ScreenCaptureKit
 import AVFoundation
+import QuartzCore
 
 /// Records the main display (video + system audio) to an `.mp4` via ScreenCaptureKit
 /// and `AVAssetWriter`. Thin IO wrapper — semantics only, exercised by the smoke CLI.
-public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOutput, @unchecked Sendable {
+public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let display: DisplayInfo
     private let configuration: RecordingConfiguration
     private let dimensions: Dimensions
@@ -15,6 +16,11 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     private var videoInput: AVAssetWriterInput?
     private var audioInput: AVAssetWriterInput?
     private var sessionStarted = false
+    public private(set) var startedAtHostTime: Double?
+    /// Set when SCK reports the stream stopped unexpectedly (display disconnect, permission
+    /// revoked mid-recording, etc). `stop()` surfaces it so callers know the file may be
+    /// partial even though `finishWriting` itself succeeded.
+    public private(set) var streamError: Error?
 
     public init(display: DisplayInfo, configuration: RecordingConfiguration, dimensions: Dimensions) {
         self.display = display
@@ -63,7 +69,7 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     private func setUpStream() async throws {
         let filter = SCContentFilter(display: try await resolveSCDisplay(), excludingWindows: [])
         let streamConfiguration = makeStreamConfiguration()
-        let stream = SCStream(filter: filter, configuration: streamConfiguration, delegate: nil)
+        let stream = SCStream(filter: filter, configuration: streamConfiguration, delegate: self)
         self.stream = stream
 
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: outputQueue)
@@ -82,6 +88,8 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         videoInput = nil
         audioInput = nil
         sessionStarted = false
+        startedAtHostTime = nil
+        streamError = nil
         try? FileManager.default.removeItem(at: outputURL)
     }
 
@@ -99,6 +107,13 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         if writer.status == .failed {
             throw RecordingError.writerFailed(writer.error?.localizedDescription ?? "finishWriting failed")
         }
+        if let streamError {
+            throw RecordingError.writerFailed("stream stopped: \(streamError.localizedDescription)")
+        }
+    }
+
+    public func stream(_ stream: SCStream, didStopWithError error: Error) {
+        streamError = error
     }
 
     public func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
@@ -122,6 +137,7 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         if !sessionStarted {
             writer?.startSession(atSourceTime: sampleBuffer.presentationTimeStamp)
             sessionStarted = true
+            startedAtHostTime = CACurrentMediaTime()
         }
         videoInput.append(sampleBuffer)
     }
