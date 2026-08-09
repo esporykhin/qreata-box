@@ -23,6 +23,10 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     }
 
     public func start(outputURL: URL) async throws {
+        // The session owns the target path; a stale file from a prior failed/aborted
+        // attempt must not make AVAssetWriter's construction fail.
+        try? FileManager.default.removeItem(at: outputURL)
+
         let writer = try makeWriter(outputURL: outputURL)
         let videoInput = makeVideoInput()
         let audioInput = makeAudioInput()
@@ -40,18 +44,33 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         self.audioInput = audioInput
         self.sessionStarted = false
 
-        let filter = SCContentFilter(display: try await resolveSCDisplay(), excludingWindows: [])
-        let streamConfiguration = makeStreamConfiguration()
-        let stream = SCStream(filter: filter, configuration: streamConfiguration, delegate: nil)
-        self.stream = stream
-
         do {
+            let filter = SCContentFilter(display: try await resolveSCDisplay(), excludingWindows: [])
+            let streamConfiguration = makeStreamConfiguration()
+            let stream = SCStream(filter: filter, configuration: streamConfiguration, delegate: nil)
+            self.stream = stream
+
             try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: outputQueue)
             try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: outputQueue)
             try await stream.startCapture()
         } catch {
-            throw mapStartError(error)
+            cleanUpAfterStartFailure(outputURL: outputURL)
+            throw error as? RecordingError ?? mapStartError(error)
         }
+    }
+
+    /// Undoes the writer/stream state built up before the failure so a retry at the same
+    /// `outputURL` doesn't fail with a stale "file already exists" / already-writing error.
+    private func cleanUpAfterStartFailure(outputURL: URL) {
+        if writer?.status == .writing {
+            writer?.cancelWriting()
+        }
+        stream = nil
+        writer = nil
+        videoInput = nil
+        audioInput = nil
+        sessionStarted = false
+        try? FileManager.default.removeItem(at: outputURL)
     }
 
     public func stop() async throws {
@@ -86,6 +105,7 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     }
 
     private func handleVideo(_ sampleBuffer: CMSampleBuffer) {
+        guard isCompleteVideoFrame(sampleBuffer) else { return }
         guard let videoInput, videoInput.isReadyForMoreMediaData else { return }
         if !sessionStarted {
             writer?.startSession(atSourceTime: sampleBuffer.presentationTimeStamp)
@@ -142,6 +162,19 @@ private func makeAudioSettings(audioBitrate: Int) -> [String: Any] {
         AVNumberOfChannelsKey: 2,
         AVEncoderBitRateKey: audioBitrate
     ]
+}
+
+/// SCK attaches per-frame status to video sample buffers; structurally-valid buffers can
+/// still carry `.blank`/`.suspended`/`.idle`/`.stopped` content around display sleep, lock,
+/// or window/space transitions. Only `.complete` frames should reach the writer.
+private func isCompleteVideoFrame(_ sampleBuffer: CMSampleBuffer) -> Bool {
+    guard let attachmentsArray = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+          let attachments = attachmentsArray.first,
+          let statusRawValue = attachments[.status] as? Int,
+          let status = SCFrameStatus(rawValue: statusRawValue) else {
+        return false
+    }
+    return status == .complete
 }
 
 private func mapStartError(_ error: Error) -> RecordingError {
