@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Recorder
 
 /// Floating circular camera bubble shown while recording with the camera enabled — mirrors
 /// the classic screen-recorder "talking head" overlay. Lives outside the menu-bar popover
@@ -46,9 +47,23 @@ final class CameraPreviewWindowController {
         panel.orderFrontRegardless()
     }
 
+    /// Hiding the panel isn't enough to fully let go of the capture session: an
+    /// `AVCaptureVideoPreviewLayer(session:)` also holds a live connection into that
+    /// session's graph, independent of its layer hierarchy membership. To neutralize a
+    /// hypothesis raised by a stop-hang repro (the preview layer sharing
+    /// `CameraTrackRecorderLive`'s `AVCaptureSession` might keep that session's graph busy
+    /// and make `AVCaptureMovieFileOutput.stopRecording()`'s delegate callback behave
+    /// differently), explicitly detach the layer from the session (`layer.session = nil`)
+    /// *before* removing it from its superlayer — and, critically, before
+    /// `RecorderViewModel.stopRecording()` goes on to await the session's own `stop()`
+    /// (this call already happens first there; see that call site's comment).
     private func hide() {
         panel?.orderOut(nil)
-        previewLayer?.removeFromSuperlayer()
+        if let previewLayer {
+            FileLog.log("CameraPreviewWindowController.hide: detaching preview layer from capture session")
+            previewLayer.session = nil
+            previewLayer.removeFromSuperlayer()
+        }
         previewLayer = nil
     }
 

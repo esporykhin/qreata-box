@@ -7,15 +7,26 @@ final class FakeRecorder: TrackRecorder {
     var stopped = false
     var failOnStart = false
     var failOnStop = false
+    /// Simulates a wedged `stop()` (the fix-wave #2 repro: a track's `stop()` never
+    /// returns) by sleeping far longer than `RecordingSession`'s per-track stop timeout.
+    /// `Task.sleep` responds to cooperative cancellation, so once
+    /// `withStopStageTimeout`'s task group cancels this task after its own timeout wins the
+    /// race, this actually throws `CancellationError` promptly rather than really sleeping
+    /// for an hour — the point is just that this recorder never resolves `stop()` on its
+    /// own.
+    var hangOnStop = false
     var startedAtHostTime: Double?
     func start(outputURL: URL) async throws {
         if failOnStart { throw RecordingError.deviceUnavailable("fake") }
         started = outputURL
     }
     func stop() async throws {
-        // Marked before the throw so callers can assert "stop was attempted" even when
+        // Marked before the throw/hang so callers can assert "stop was attempted" even when
         // this recorder is the one simulating a stuck/failing track.
         stopped = true
+        if hangOnStop {
+            try await Task.sleep(nanoseconds: 3_600 * 1_000_000_000)
+        }
         if failOnStop { throw RecordingError.writerFailed("fake stop failed") }
     }
 }
@@ -110,6 +121,38 @@ final class RecordingSessionTests: XCTestCase {
             XCTAssertEqual(error as? RecordingError, .writerFailed("fake stop failed"))
         }
 
+        XCTAssertTrue(screen.stopped)
+        XCTAssertTrue(camera.stopped)
+        XCTAssertTrue(mic.stopped)
+
+        let manifest = try ProjectStore().loadManifest(from: dir)
+        XCTAssertEqual(manifest.durationSeconds, 30)
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: dir.appendingPathComponent("cursor.json").path))
+    }
+
+    /// Live repro #2 (via `FileLog`): `RecordingSession.stop()` hung with no further log
+    /// output once it reached a track's `stop()` — that call itself had no timeout at all
+    /// guarding it. `stop()` must now bound each track's `stop()` (6s, well under the 10s
+    /// bound asserted here), still attempt every remaining track, still persist the
+    /// manifest, and rethrow a timeout error — same overall contract as the
+    /// track-throws-synchronously case above, just for a track that never resolves at all.
+    func testStopTimesOutAHangingTrackWithinBoundedTimeAndStillPersistsManifest() async throws {
+        let screen = FakeRecorder(); screen.hangOnStop = true
+        let camera = FakeRecorder(); let mic = FakeRecorder()
+        let s = makeSession(camera: camera, mic: mic, screen: screen)
+        try await s.start(projectURL: dir, dimensions: Dimensions(width: 1920, height: 1080))
+
+        let started = Date()
+        do {
+            _ = try await s.stop()
+            XCTFail("expected throw (stop timeout)")
+        } catch {
+            // A timeout error should surface — exact message isn't load-bearing here.
+        }
+        let elapsed = Date().timeIntervalSince(started)
+
+        XCTAssertLessThan(elapsed, 10, "a wedged track must not hang RecordingSession.stop()")
         XCTAssertTrue(screen.stopped)
         XCTAssertTrue(camera.stopped)
         XCTAssertTrue(mic.stopped)

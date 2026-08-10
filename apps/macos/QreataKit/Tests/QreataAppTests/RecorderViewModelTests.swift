@@ -12,6 +12,10 @@ private final class FakeSessionHandle: SessionHandle {
     var stopError: Error?
     var cancelCalled = false
     var elapsedValue: Double = 0
+    /// Called at the very start of `stop()`/`cancel()`, before either does anything else —
+    /// lets tests observe ordering relative to `cameraPreviewPresenter` calls.
+    var onStopBegin: (() -> Void)?
+    var onCancelBegin: (() -> Void)?
 
     func start(projectURL: URL, dimensions: Dimensions) async throws {
         if let startError { throw startError }
@@ -20,11 +24,13 @@ private final class FakeSessionHandle: SessionHandle {
     }
 
     func stop() async throws -> URL {
+        onStopBegin?()
         if let stopError { throw stopError }
         return stopURL
     }
 
     func cancel() async {
+        onCancelBegin?()
         cancelCalled = true
     }
 
@@ -312,6 +318,31 @@ final class RecorderViewModelTests: XCTestCase {
         try? FileManager.default.removeItem(at: tempDir)
     }
 
+    /// Guards against a stop-hang hypothesis: the camera preview layer shares the camera's
+    /// `AVCaptureSession`, so hiding the preview (which detaches the layer from that
+    /// session) must run BEFORE `session.stop()` is awaited, not after — otherwise the
+    /// preview layer could still be attached while the camera track tries to stop.
+    func test_stopRecording_callsCameraPreviewPresenterWithNilBeforeAwaitingSessionStop() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        fake.cameraPreviewSession = AVCaptureSession()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        sut.cameraEnabled = true
+        var events: [String] = []
+        sut.cameraPreviewPresenter = { session in
+            if session == nil { events.append("presenter:nil") }
+        }
+        fake.onStopBegin = { events.append("session:stop") }
+        await sut.startRecording()
+        events.removeAll()
+
+        _ = await sut.stopRecording()
+
+        XCTAssertEqual(events, ["presenter:nil", "session:stop"])
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
     func test_cancelRecording_callsCameraPreviewPresenterWithNil() async {
         let tempDir = makeTempDirectory()
         let fake = FakeSessionHandle()
@@ -329,6 +360,28 @@ final class RecorderViewModelTests: XCTestCase {
             return XCTFail("expected a second presenter call")
         }
         XCTAssertNil(lastCall)
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    /// Same ordering guard as `stopRecording`'s, for `cancelRecording`.
+    func test_cancelRecording_callsCameraPreviewPresenterWithNilBeforeAwaitingSessionCancel() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        fake.cameraPreviewSession = AVCaptureSession()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        sut.cameraEnabled = true
+        var events: [String] = []
+        sut.cameraPreviewPresenter = { session in
+            if session == nil { events.append("presenter:nil") }
+        }
+        fake.onCancelBegin = { events.append("session:cancel") }
+        await sut.startRecording()
+        events.removeAll()
+
+        await sut.cancelRecording()
+
+        XCTAssertEqual(events, ["presenter:nil", "session:cancel"])
 
         try? FileManager.default.removeItem(at: tempDir)
     }

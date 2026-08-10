@@ -113,6 +113,11 @@ public final class RecorderViewModel: ObservableObject {
     public func stopRecording() async -> URL? {
         guard let session else { return nil }
         self.session = nil
+        // IMPORTANT: must run before `session.stop()` below, not after. The preview bubble's
+        // `AVCaptureVideoPreviewLayer` shares the camera's `AVCaptureSession`; hiding it here
+        // detaches the layer from that session (see `CameraPreviewWindowController.hide()`)
+        // before the camera track's own `stop()` runs, to rule out the preview layer keeping
+        // the session's capture graph busy during a stop-hang repro.
         cameraPreviewPresenter?(nil)
         do {
             let url = try await session.stop()
@@ -133,6 +138,8 @@ public final class RecorderViewModel: ObservableObject {
             return
         }
         self.session = nil
+        // Same ordering requirement as `stopRecording()` above — detach the preview layer
+        // before awaiting the session's own teardown.
         cameraPreviewPresenter?(nil)
         await session.cancel()
         lastErrorKind = nil

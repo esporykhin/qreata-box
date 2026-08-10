@@ -345,43 +345,10 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     }
 }
 
-/// Opts a non-`Sendable` reference (e.g. `AVAssetWriter`) into crossing a `@Sendable`
-/// closure boundary explicitly, for the narrow case (like `withStopStageTimeout`'s task
-/// group racing a call against a deadline) where nothing else touches the value
-/// concurrently.
-private struct UncheckedSendableBox<T>: @unchecked Sendable {
-    let value: T
-    init(_ value: T) { self.value = value }
-}
-
-/// Thrown by `withStopStageTimeout` when its ceiling elapses before `operation` finishes.
-private struct StopStageTimeoutError: Error {}
-
 /// Internal signal used by `awaitFirstFrame()` to distinguish "grace period elapsed, no
 /// frame yet" (not an error — caught and swallowed there) from a genuine stream failure
 /// (propagated as-is). Never crosses `awaitFirstFrame()`'s own `do`/`catch`.
 private struct FirstFrameGracePeriodElapsed: Error {}
-
-/// Races `operation` against a `seconds`-second timeout. If the timeout wins, cancels the
-/// task group (best-effort — cancellation doesn't force a wedged ScreenCaptureKit/
-/// AVFoundation call to actually return, it just stops us waiting on it) and throws
-/// `StopStageTimeoutError`, so a stuck `stop()` stage can never hang the whole pipeline.
-private func withStopStageTimeout<T: Sendable>(
-    seconds: Double, _ operation: @escaping @Sendable () async throws -> T
-) async throws -> T {
-    try await withThrowingTaskGroup(of: T.self) { group in
-        group.addTask { try await operation() }
-        group.addTask {
-            try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-            throw StopStageTimeoutError()
-        }
-        defer { group.cancelAll() }
-        guard let result = try await group.next() else {
-            throw StopStageTimeoutError()
-        }
-        return result
-    }
-}
 
 private func makeWriter(outputURL: URL) throws -> AVAssetWriter {
     do {

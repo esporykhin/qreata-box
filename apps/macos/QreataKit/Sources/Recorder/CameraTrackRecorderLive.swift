@@ -40,12 +40,29 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
     }
 
     public func stop() async throws {
-        guard session.isRunning else { return }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            stopContinuation = continuation
-            output.stopRecording()
+        FileLog.log("CameraTrackRecorderLive.stop: begin isRunning=\(session.isRunning) isRecording=\(output.isRecording)")
+        guard session.isRunning else {
+            FileLog.log("CameraTrackRecorderLive.stop: session not running, no-op")
+            return
+        }
+        // `didFinishRecordingTo` — the delegate callback `stopContinuation` waits on — only
+        // fires in response to an in-progress recording actually stopping. If `output` isn't
+        // recording (e.g. it already finished/errored out on its own, or the live preview
+        // layer sharing this session left it in a state where `startRecording` never took),
+        // calling `stopRecording()` and waiting for that callback can hang forever — a live
+        // repro found exactly this: `RecordingSession.stop()` wedged with no further log
+        // lines once it reached the camera track. Skip the continuation entirely in that
+        // case; there is nothing to wait for.
+        if output.isRecording {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                stopContinuation = continuation
+                output.stopRecording()
+            }
+        } else {
+            FileLog.log("CameraTrackRecorderLive.stop: output not recording, skipping stopRecording() wait")
         }
         await stopSessionRunning()
+        FileLog.log("CameraTrackRecorderLive.stop: end OK")
     }
 
     private func authorizeIfNeeded() async throws {

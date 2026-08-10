@@ -19,6 +19,14 @@ public struct RecordingTracks {
 public final class RecordingSession {
     private static let logger = Logger(subsystem: "ru.qreata.studio", category: "recorder")
 
+    /// Ceiling for each track's `stop()` in `stopAllTracksCollectingFirstError`. A live
+    /// repro found `RecordingSession.stop()` hanging with `"SessionHandleLive.stop: begin"`
+    /// as the last log line — the hang was inside a track's own `stop()` (camera, in that
+    /// repro) with nothing here bounding it; `ScreenTrackRecorderLive`'s own internal
+    /// per-stage timeouts don't help if the hang is in a *different* track, or anywhere
+    /// `RecordingSession` calls `stop()` without itself timing out.
+    private static let trackStopTimeout: Double = 6
+
     private let store: ProjectStore
     private let tracks: RecordingTracks
     private let configuration: RecordingConfiguration
@@ -75,6 +83,7 @@ public final class RecordingSession {
         guard let projectURL else { throw RecordingError.writerFailed("not started") }
         let duration = elapsed()
         let firstError = await stopAllTracksCollectingFirstError()
+        FileLog.log("RecordingSession.stop: writing manifest")
         let manifest = ProjectManifest.standard(
             duration: duration, width: dimensions.width, height: dimensions.height,
             fps: configuration.fps, hasCamera: tracks.camera != nil,
@@ -105,18 +114,34 @@ public final class RecordingSession {
 
     /// Stops every active track in turn, always attempting every remaining one even after a
     /// failure, and returns the first error encountered (if any) so the caller can decide
-    /// whether/how to surface it. Logged per-track so a hung stop can be pinpointed to a
-    /// specific track from Console.app.
+    /// whether/how to surface it. Each track's `stop()` is itself bounded by
+    /// `trackStopTimeout` (`withStopStageTimeout`, shared with `ScreenTrackRecorderLive`) —
+    /// a wedged track must not hang this whole loop, and thus `RecordingSession.stop()`
+    /// itself, indefinitely. Logged per-track (both `os.Logger` and `FileLog`) so a hung
+    /// stop can be pinpointed to a specific track.
     private func stopAllTracksCollectingFirstError() async -> Error? {
         var firstError: Error?
         for (recorder, name) in activeTracks().reversed() {
             Self.logger.info("stop track \(name, privacy: .public) begin")
+            FileLog.log("RecordingSession.stop: \(name) begin")
+            let boxedRecorder = UncheckedSendableBox(recorder)
             do {
-                try await recorder.stop()
+                try await withStopStageTimeout(seconds: Self.trackStopTimeout) {
+                    try await boxedRecorder.value.stop()
+                }
                 Self.logger.info("stop track \(name, privacy: .public) end")
+                FileLog.log("RecordingSession.stop: \(name) end OK")
+            } catch is StopStageTimeoutError {
+                Self.logger.error(
+                    "stop track \(name, privacy: .public) TIMEOUT after \(Self.trackStopTimeout, privacy: .public)s")
+                FileLog.log("RecordingSession.stop: \(name) TIMEOUT после \(Int(Self.trackStopTimeout))с")
+                if firstError == nil {
+                    firstError = RecordingError.writerFailed("\(name): stop timeout")
+                }
             } catch {
                 Self.logger.error(
                     "stop track \(name, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+                FileLog.log("RecordingSession.stop: \(name) failed: \(String(describing: error))")
                 if firstError == nil {
                     firstError = error
                 }
