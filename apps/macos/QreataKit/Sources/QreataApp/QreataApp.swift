@@ -27,6 +27,10 @@ struct QreataApp: App {
         } label: {
             Image(systemName: menuBarIconName)
         }
+        // `.menu` (the default) renders the content as an NSMenu, which can't host a
+        // `.sheet` — presenting one just closes the menu with nothing shown. `.window`
+        // gives the popover a real window, so sheets/inline content both work.
+        .menuBarExtraStyle(.window)
 
         WindowGroup("Редактор", for: URL.self) { $projectURL in
             if let projectURL {

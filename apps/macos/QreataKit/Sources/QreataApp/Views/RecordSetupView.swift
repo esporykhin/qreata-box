@@ -2,9 +2,10 @@ import AppKit
 import Recorder
 import SwiftUI
 
-/// Sheet shown before recording starts: main display (fixed, disabled for now — multi-
-/// display selection is a future task), camera/mic toggles + device pickers, quality
-/// preset, and the "Записать" button that kicks off `RecorderViewModel.startRecording()`.
+/// Record-setup screen shown inline in the menu-bar popover before recording starts: main
+/// display (fixed, disabled for now — multi-display selection is a future task),
+/// camera/mic toggles + device pickers, quality preset, a "Назад" button that returns to
+/// the idle popover content, and "Записать" which kicks off `RecorderViewModel.startRecording()`.
 public struct RecordSetupView: View {
     @ObservedObject var viewModel: RecorderViewModel
     @Binding var isPresented: Bool
@@ -44,7 +45,7 @@ public struct RecordSetupView: View {
 
             HStack {
                 Spacer()
-                Button("Отмена") { isPresented = false }
+                Button("Назад") { isPresented = false }
                 Button("Записать") {
                     isPresented = false
                     Task { await viewModel.startRecording() }

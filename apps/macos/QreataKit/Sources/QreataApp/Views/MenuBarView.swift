@@ -6,31 +6,42 @@ import UniformTypeIdentifiers
 /// error message, driven entirely by `RecorderViewModel.phase`. A just-finished (or
 /// previously recorded) project opens straight into the editor window via `openWindow`,
 /// keyed on the project's `.qreataproj` URL — see `QreataApp`'s `WindowGroup(for: URL.self)`.
+///
+/// `MenuBarExtra` renders as an `NSMenu` by default, which can't host a `.sheet` — a
+/// sheet presented from menu content just closes the menu with nothing shown. `QreataApp`
+/// opts into `.menuBarExtraStyle(.window)` so the popover is a real window, and the
+/// record-setup screen is swapped in inline (`showingSetup`) rather than sheeted.
 public struct MenuBarView: View {
     @ObservedObject var viewModel: RecorderViewModel
     @State private var showingSetup = false
     @Environment(\.openWindow) private var openWindow
+
+    private static let popoverWidth: CGFloat = 300
 
     public init(viewModel: RecorderViewModel) {
         self.viewModel = viewModel
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            switch viewModel.phase {
-            case .idle:
-                idleControls
-            case .preparing:
-                Text("Подготовка…")
-            case .recording(let started):
-                recordingControls(started: started)
-            case .error(let message):
-                errorControls(message: message)
+        Group {
+            if showingSetup {
+                RecordSetupView(viewModel: viewModel, isPresented: $showingSetup)
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    switch viewModel.phase {
+                    case .idle:
+                        idleControls
+                    case .preparing:
+                        Text("Подготовка…")
+                    case .recording(let started):
+                        recordingControls(started: started)
+                    case .error(let message):
+                        errorControls(message: message)
+                    }
+                }
+                .padding(8)
+                .frame(width: Self.popoverWidth, alignment: .leading)
             }
-        }
-        .padding(8)
-        .sheet(isPresented: $showingSetup) {
-            RecordSetupView(viewModel: viewModel, isPresented: $showingSetup)
         }
     }
 
@@ -76,6 +87,9 @@ public struct MenuBarView: View {
         if let qreataProjectType = UTType(filenameExtension: "qreataproj", conformingTo: .folder) {
             panel.allowedContentTypes = [qreataProjectType]
         }
+        // This is an `LSUIElement` (menu-bar-only) app, so without an explicit activation
+        // the panel can open behind other windows / not take key focus.
+        NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         openWindow(value: url)
     }
