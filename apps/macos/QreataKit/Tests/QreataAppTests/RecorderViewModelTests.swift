@@ -241,6 +241,38 @@ final class RecorderViewModelTests: XCTestCase {
         try? FileManager.default.removeItem(at: tempDir)
     }
 
+    /// Reentrancy guard: `startRecording()` only proceeds from `.idle`/`.error`. A second
+    /// call while already `.recording` (e.g. a double-tap, or a second `Task {
+    /// await viewModel.startRecording() }` firing before the first one's `await` chain
+    /// resolves) must not race a second `sessionFactory`/`handle.start(...)` against the
+    /// first — asserted here via the factory call count, which the guard's early `return`
+    /// prevents from incrementing a second time.
+    func test_startRecording_whenAlreadyRecording_isANoOp() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        var factoryCallCount = 0
+        let sut = RecorderViewModel(sessionFactory: { _ in
+            factoryCallCount += 1
+            return fake
+        }, projectDirectory: tempDir)
+
+        await sut.startRecording()
+        XCTAssertEqual(factoryCallCount, 1)
+        guard case .recording = sut.phase else {
+            return XCTFail("expected .recording after the first start, got \(sut.phase)")
+        }
+
+        await sut.startRecording()
+
+        XCTAssertEqual(factoryCallCount, 1,
+            "a second startRecording() while already .recording must be a no-op")
+        guard case .recording = sut.phase else {
+            return XCTFail("expected to remain .recording, got \(sut.phase)")
+        }
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
     func test_defaultProjectDirectory_isMoviesQreataUnderHomeDirectory() {
         let expected = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Movies")

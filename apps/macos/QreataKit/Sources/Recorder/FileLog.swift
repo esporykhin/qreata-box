@@ -17,22 +17,48 @@ public enum FileLog {
             .appendingPathComponent("qreata.log")
     }()
 
-    /// Appends `"<ISO8601 timestamp> | <message>\n"` to the log file. Serialized on a
-    /// private queue (safe to call from any thread/task) and fails silently — a logging
-    /// failure must never surface as a recording failure.
+    /// `true` when running under a test runner — checked by whether `XCTest.framework`'s
+    /// `XCTestCase` class is loaded into this process, which holds regardless of *how*
+    /// the tests were launched (`ProcessInfo.environment["XCTestConfigurationFilePath"]`,
+    /// the more commonly cited check, is set by Xcode's own test host but is NOT set by
+    /// plain `swift test` — confirmed empirically: `swift test` runs `xctest` directly,
+    /// with no such variable in its environment, so that check alone would have missed
+    /// the exact case this guard exists for). `log(_:)` no-ops entirely when this is
+    /// `true`: `RecordingSession`/`SessionHandleLive`/the `*Live` recorders all call
+    /// `FileLog.log` unconditionally, including from code paths the test suite exercises
+    /// directly (e.g. `RecordingSession.stop()`), so without this guard every `swift
+    /// test` run was appending to the real `~/Library/Logs/Qreata/qreata.log` on the
+    /// machine running the tests.
+    private static let isRunningTests = NSClassFromString("XCTestCase") != nil
+
+    /// Where a log line actually goes once `log(_:)` decides to write one. Defaults to
+    /// appending to `fileURL`; overridable (e.g. to capture output in a test that
+    /// specifically wants to exercise `FileLog` itself, bypassing `isRunningTests`'
+    /// no-op). Not part of the public API surface — `log(_:)`'s signature is what every
+    /// call site outside this file uses and stays unchanged.
+    static var sink: (String) -> Void = defaultSink
+
+    private static func defaultSink(_ line: String) {
+        let directory = fileURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        guard let data = line.data(using: .utf8) else { return }
+        if let handle = try? FileHandle(forWritingTo: fileURL) {
+            defer { try? handle.close() }
+            handle.seekToEndOfFile()
+            handle.write(data)
+        } else {
+            try? data.write(to: fileURL)
+        }
+    }
+
+    /// Appends `"<ISO8601 timestamp> | <message>\n"` via `sink`, unless `isRunningTests`.
+    /// Serialized on a private queue (safe to call from any thread/task) and fails
+    /// silently — a logging failure must never surface as a recording failure.
     public static func log(_ message: String) {
+        guard !isRunningTests else { return }
         let line = "\(ISO8601DateFormatter().string(from: Date())) | \(message)\n"
         queue.async {
-            let directory = fileURL.deletingLastPathComponent()
-            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            guard let data = line.data(using: .utf8) else { return }
-            if let handle = try? FileHandle(forWritingTo: fileURL) {
-                defer { try? handle.close() }
-                handle.seekToEndOfFile()
-                handle.write(data)
-            } else {
-                try? data.write(to: fileURL)
-            }
+            sink(line)
         }
     }
 }

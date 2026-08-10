@@ -11,25 +11,52 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
     /// `nil` keeps the existing behavior of picking AVFoundation's default camera.
     private let deviceID: String?
 
-    private var startContinuation: CheckedContinuation<Void, Error>?
-    private var stopContinuation: CheckedContinuation<Void, Error>?
-    public private(set) var startedAtHostTime: Double?
-    /// Set right before `output.stopRecording()` is called — lets `fileOutput(_:
-    /// didFinishRecordingTo:...)` tell "we asked for this" apart from an unprompted early
-    /// finalize (see `unexpectedFinishError`).
-    private var stopWasRequested = false
-    /// Set when `didFinishRecordingTo` fires without either continuation set (i.e. the
-    /// movie output finalized on its own, unprompted) AND that finalize is NOT
-    /// AVFoundation's documented benign case (`isSuccessfulFinish` — an error with
-    /// `AVErrorRecordingSuccessfullyFinishedKey == true`, e.g. a graph reconfiguration
-    /// that still produced a complete file). Originally added after a live repro of a
-    /// genuine truncation bug (attaching the preview to an already-recording session cut
-    /// `camera.mp4` to ~0.3s — fixed at the source, see `attachPreviewIfNeeded`); a
-    /// *second* repro then showed this same unprompted-finalize path firing benignly
-    /// (full 16.5MB file, `-11806 "Recording Stopped"` with the success key true) and
-    /// being misclassified as a failure — hence routing through `isSuccessfulFinish`
-    /// before ever setting this. `stop()` surfaces a non-nil value here as `writerFailed`.
-    private var unexpectedFinishError: Error?
+    /// All state written from both the calling task (`start`/`stop`) and AVFoundation's
+    /// delegate callbacks (`fileOutput(_:didStartRecordingTo:...)`/`didFinishRecordingTo:`,
+    /// which fire on an AVFoundation-owned thread, not necessarily the caller's) lives here,
+    /// behind `stateLock` — mirrors `ScreenTrackRecorderLive`'s `stateLock`/`_startedAtHostTime`
+    /// pattern. Continuations are always taken-and-niled under the lock, then `.resume()`d
+    /// *outside* it (resuming a continuation can synchronously run arbitrary caller code, which
+    /// must never happen while `stateLock` is held).
+    private struct MutableState {
+        var startContinuation: CheckedContinuation<Void, Error>?
+        var stopContinuation: CheckedContinuation<Void, Error>?
+        var startedAtHostTime: Double?
+        /// Set right before `output.stopRecording()` is called — lets `fileOutput(_:
+        /// didFinishRecordingTo:...)` tell "we asked for this" apart from an unprompted
+        /// early finalize (see `unexpectedFinishError`).
+        var stopWasRequested = false
+        /// Set when `didFinishRecordingTo` fires without either continuation set (i.e. the
+        /// movie output finalized on its own, unprompted) AND that finalize is NOT
+        /// AVFoundation's documented benign case (`isSuccessfulFinish` — an error with
+        /// `AVErrorRecordingSuccessfullyFinishedKey == true`, e.g. a graph reconfiguration
+        /// that still produced a complete file). Originally added after a live repro of a
+        /// genuine truncation bug (attaching the preview to an already-recording session cut
+        /// `camera.mp4` to ~0.3s — fixed at the source, see `attachPreviewIfNeeded`); a
+        /// *second* repro then showed this same unprompted-finalize path firing benignly
+        /// (full 16.5MB file, `-11806 "Recording Stopped"` with the success key true) and
+        /// being misclassified as a failure — hence routing through `isSuccessfulFinish`
+        /// before ever setting this. `stop()` surfaces a non-nil value here as `writerFailed`.
+        var unexpectedFinishError: Error?
+    }
+
+    private let stateLock = NSLock()
+    private var state = MutableState()
+
+    /// Runs `body` with exclusive access to `state`, returning its result. `body` must not
+    /// call back into any method that itself takes `stateLock` (no re-entrant locking) or
+    /// resume a continuation (see `MutableState`'s doc comment on why continuations are
+    /// resumed outside the lock).
+    private func withLockedState<T>(_ body: (inout MutableState) -> T) -> T {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return body(&state)
+    }
+
+    public private(set) var startedAtHostTime: Double? {
+        get { withLockedState { $0.startedAtHostTime } }
+        set { withLockedState { $0.startedAtHostTime = newValue } }
+    }
 
     /// The live capture session, exposed so a caller (the camera preview bubble) can hang
     /// an `AVCaptureVideoPreviewLayer` off it. Only meaningfully non-nil once `start()` has
@@ -76,16 +103,16 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
         // lines once it reached the camera track. Skip the continuation entirely in that
         // case; there is nothing to wait for.
         if output.isRecording {
-            stopWasRequested = true
+            withLockedState { $0.stopWasRequested = true }
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                stopContinuation = continuation
+                withLockedState { $0.stopContinuation = continuation }
                 output.stopRecording()
             }
         } else {
             FileLog.log("CameraTrackRecorderLive.stop: output not recording, skipping stopRecording() wait")
         }
         await stopSessionRunning()
-        if let unexpectedFinishError {
+        if let unexpectedFinishError = withLockedState({ $0.unexpectedFinishError }) {
             FileLog.log("CameraTrackRecorderLive.stop: surfacing earlier unexpected finalize as failure: \(String(describing: unexpectedFinishError))")
             throw RecordingError.writerFailed("камера: запись завершилась раньше времени — \(unexpectedFinishError.localizedDescription)")
         }
@@ -146,7 +173,7 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
         await startSessionRunning()
         await attachPreviewIfNeeded()
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            startContinuation = continuation
+            withLockedState { $0.startContinuation = continuation }
             FileLog.log("CameraTrackRecorderLive.beginRecording: output.startRecording called")
             output.startRecording(to: outputURL, recordingDelegate: self)
         }
@@ -212,20 +239,21 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
         if session.outputs.contains(where: { $0 === output }) {
             session.removeOutput(output)
         }
-        startContinuation = nil
-        stopContinuation = nil
-        startedAtHostTime = nil
-        stopWasRequested = false
-        unexpectedFinishError = nil
+        withLockedState { $0 = MutableState() }
         try? FileManager.default.removeItem(at: outputURL)
     }
 
     public func fileOutput(_ output: AVCaptureFileOutput, didStartRecordingTo fileURL: URL,
                             from connections: [AVCaptureConnection]) {
-        guard let continuation = startContinuation else { return }
-        startContinuation = nil
-        startedAtHostTime = CACurrentMediaTime()
-        continuation.resume()
+        let continuation = withLockedState { state -> CheckedContinuation<Void, Error>? in
+            let taken = state.startContinuation
+            state.startContinuation = nil
+            if taken != nil {
+                state.startedAtHostTime = CACurrentMediaTime()
+            }
+            return taken
+        }
+        continuation?.resume()
     }
 
     public func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo outputFileURL: URL,
@@ -235,6 +263,7 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
         // always ~0.3s" bug) can never hide again. Includes the file's byte size, which is
         // a much clearer "something is wrong" signal than duration for a movie fragment
         // that may not even have a fully-written moov atom yet.
+        let stopWasRequested = withLockedState { $0.stopWasRequested }
         let byteSize = (try? FileManager.default.attributesOfItem(atPath: outputFileURL.path)[.size] as? Int) ?? nil
         FileLog.log("""
             CameraTrackRecorderLive.fileOutput.didFinishRecordingTo: url=\(outputFileURL.lastPathComponent) \
@@ -245,20 +274,28 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
         // If recording never actually started, AVFoundation only calls this delegate method
         // (with an error) — didStartRecordingTo never fires. Resume startContinuation first
         // so start() doesn't hang forever; stopContinuation is nil in that case anyway.
-        if let continuation = startContinuation {
-            startContinuation = nil
+        let startContinuation = withLockedState { state -> CheckedContinuation<Void, Error>? in
+            let taken = state.startContinuation
+            state.startContinuation = nil
+            return taken
+        }
+        if let startContinuation {
             let mapped = error.map { RecordingError.writerFailed($0.localizedDescription) }
                 ?? RecordingError.writerFailed("recording did not start")
-            continuation.resume(throwing: mapped)
+            startContinuation.resume(throwing: mapped)
             return
         }
 
-        if let continuation = stopContinuation {
-            stopContinuation = nil
+        let stopContinuation = withLockedState { state -> CheckedContinuation<Void, Error>? in
+            let taken = state.stopContinuation
+            state.stopContinuation = nil
+            return taken
+        }
+        if let stopContinuation {
             if let error, !isSuccessfulFinish(error) {
-                continuation.resume(throwing: RecordingError.writerFailed(error.localizedDescription))
+                stopContinuation.resume(throwing: RecordingError.writerFailed(error.localizedDescription))
             } else {
-                continuation.resume()
+                stopContinuation.resume()
             }
             return
         }
@@ -279,10 +316,10 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
         if !stopWasRequested {
             if let error, !isSuccessfulFinish(error) {
                 FileLog.log("CameraTrackRecorderLive.fileOutput: camera recording ended unexpectedly: \(String(describing: error))")
-                unexpectedFinishError = error
+                withLockedState { $0.unexpectedFinishError = error }
             } else if error == nil {
                 FileLog.log("CameraTrackRecorderLive.fileOutput: camera recording ended unexpectedly with no error — treating as failure")
-                unexpectedFinishError = RecordingError.writerFailed("recording ended unexpectedly")
+                withLockedState { $0.unexpectedFinishError = RecordingError.writerFailed("recording ended unexpectedly") }
             } else {
                 FileLog.log("CameraTrackRecorderLive.fileOutput: finalize benign (successfully finished), файл полный")
             }

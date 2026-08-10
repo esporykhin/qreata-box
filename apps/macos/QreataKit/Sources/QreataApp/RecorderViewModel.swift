@@ -94,6 +94,18 @@ public final class RecorderViewModel: ObservableObject {
     /// moves to `.recording`. Any failure (directory creation, session factory, or the
     /// session's own `start`) lands in `.error` with a Russian message instead of throwing.
     public func startRecording() async {
+        // Reentrancy guard: only idle/error phases may start a new recording. Without
+        // this, a double-tap (or a second `Task { await viewModel.startRecording() }`
+        // firing while the first is still mid-`await`) during `.preparing`/`.recording`
+        // would race a second `sessionFactory`/`handle.start(...)` against the first —
+        // e.g. two `SessionHandleLive`s fighting over the same camera/screen devices.
+        switch phase {
+        case .preparing, .recording:
+            return
+        case .idle, .error:
+            break
+        }
+
         phase = .preparing
         let configuration = RecordingConfiguration(preset: preset, fps: 30,
                                                     captureCamera: cameraEnabled,
