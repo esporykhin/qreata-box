@@ -2,10 +2,22 @@ import Foundation
 import ScreenCaptureKit
 import AVFoundation
 import QuartzCore
+import os
 
 /// Records the main display (video + system audio) to an `.mp4` via ScreenCaptureKit
 /// and `AVAssetWriter`. Thin IO wrapper — semantics only, exercised by the smoke CLI.
 public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    /// Per-stage logging around `start`/`stop` so a hung recording can be pinpointed to a
+    /// specific await (stopCapture vs finishWriting vs a specific track) from Console.app.
+    static let logger = Logger(subsystem: "ru.qreata.studio", category: "recorder")
+
+    /// Ceiling for the two blocking `stop()` awaits below — SCK's `stopCapture()` and
+    /// `AVAssetWriter.finishWriting()` have both been observed to hang indefinitely in the
+    /// field (see stop-fixwave repro). Either timing out must never prevent `stop()` from
+    /// returning/throwing so the caller (and, up the chain, `RecordingSession.stop()`) can
+    /// still finalize the other tracks and persist the project.
+    private static let stopStageTimeout: Double = 5
+
     private let display: DisplayInfo
     private let configuration: RecordingConfiguration
     private let dimensions: Dimensions
@@ -16,6 +28,13 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     private var videoInput: AVAssetWriterInput?
     private var audioInput: AVAssetWriterInput?
     private var sessionStarted = false
+
+    /// Resumed by the first complete video frame `start()` sees, so `start()` doesn't
+    /// return until capture has actually begun producing frames (mirrors camera/mic, which
+    /// already await their own started signal). `nil` once resumed/torn down. Written from
+    /// both the caller's thread (`awaitFirstFrame`) and SCK's output-queue callback
+    /// (`handleVideo`), so access goes through `stateLock` like `_startedAtHostTime`.
+    private var _firstFrameContinuation: CheckedContinuation<Void, Error>?
 
     /// `startedAtHostTime` and `streamError` are written from SCK's delegate/output callback
     /// contexts (which fire on `outputQueue`/an SCK-owned thread) and read from `stop()` on
@@ -43,6 +62,10 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         self.dimensions = dimensions
     }
 
+    /// Ceiling for `awaitFirstFrame()` — if SCK never delivers a complete frame (permission
+    /// revoked mid-flow, display asleep, etc.), `start()` must fail rather than hang.
+    private static let firstFrameTimeout: Double = 10
+
     public func start(outputURL: URL) async throws {
         // The session owns the target path; a stale file from a prior failed/aborted
         // attempt must not make AVAssetWriter's construction fail.
@@ -51,9 +74,47 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         do {
             try setUpWriter(outputURL: outputURL)
             try await setUpStream()
+            try await awaitFirstFrame()
         } catch {
             cleanUpAfterStartFailure(outputURL: outputURL)
             throw error as? RecordingError ?? mapStartError(error)
+        }
+    }
+
+    /// Doesn't return until capture has actually produced a complete frame (and
+    /// `startedAtHostTime` is set) — mirrors camera/mic, which already await their own
+    /// started signal before returning from `start()`. Without this, `screenStartHostTime`
+    /// could resolve arbitrarily later than `RecordingSession`'s `sessionStartHostTime`
+    /// (measured right after every track's `start()` returns), breaking the anchor
+    /// invariant the render/edit pipeline relies on.
+    private func awaitFirstFrame() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            stateLock.lock()
+            _firstFrameContinuation = continuation
+            stateLock.unlock()
+
+            outputQueue.asyncAfter(deadline: .now() + Self.firstFrameTimeout) { [weak self] in
+                self?.resumeFirstFrameContinuation(
+                    with: .failure(RecordingError.deviceUnavailable(
+                        "screen: no frame received within \(Int(Self.firstFrameTimeout))s")))
+            }
+        }
+    }
+
+    /// Resumes `_firstFrameContinuation` exactly once, whichever of "first complete frame
+    /// arrived" (`handleVideo`) or "timeout fired" (`awaitFirstFrame`) gets there first;
+    /// the loser's call becomes a no-op since the continuation is already cleared.
+    private func resumeFirstFrameContinuation(with result: Result<Void, Error>) {
+        stateLock.lock()
+        let continuation = _firstFrameContinuation
+        _firstFrameContinuation = nil
+        stateLock.unlock()
+        guard let continuation else { return }
+        switch result {
+        case .success:
+            continuation.resume()
+        case .failure(let error):
+            continuation.resume(throwing: error)
         }
     }
 
@@ -83,7 +144,7 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
 
     private func setUpStream() async throws {
         let scDisplay = try await resolveSCDisplay()
-        let filter = SCContentFilter(display: scDisplay, excludingWindows: try await ownWindows())
+        let filter = SCContentFilter(display: scDisplay, excludingWindows: await resolveOwnWindows())
         let streamConfiguration = makeStreamConfiguration()
         let stream = SCStream(filter: filter, configuration: streamConfiguration, delegate: self)
         self.stream = stream
@@ -91,6 +152,20 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: outputQueue)
         try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: outputQueue)
         try await stream.startCapture()
+    }
+
+    /// Excluding this app's own windows from the capture is a nice-to-have (keeps the menu
+    /// bar popover / editor window / camera preview bubble out of frame); a failure
+    /// resolving `SCShareableContent` here must not block starting the recording at all —
+    /// log and fall back to capturing with no window exclusions.
+    private func resolveOwnWindows() async -> [SCWindow] {
+        do {
+            return try await ownWindows()
+        } catch {
+            Self.logger.error(
+                "screen start: ownWindows resolution failed, capturing without exclusions: \(String(describing: error), privacy: .public)")
+            return []
+        }
     }
 
     /// Undoes the writer/stream state built up before the failure so a retry at the same
@@ -108,25 +183,63 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         _startedAtHostTime = nil
         _streamError = nil
         stateLock.unlock()
+        // Defensive: normally already consumed by `handleVideo` or `awaitFirstFrame`'s own
+        // timeout by the time a start failure lands here, but guard against any leak.
+        resumeFirstFrameContinuation(with: .failure(RecordingError.deviceUnavailable("screen start failed")))
         try? FileManager.default.removeItem(at: outputURL)
     }
 
     public func stop() async throws {
-        if let stream {
-            try? await stream.stopCapture()
-        }
+        Self.logger.info("screen stop: stopCapture begin")
+        await stopCaptureWithTimeout()
+        Self.logger.info("screen stop: stopCapture end")
         stream = nil
 
+        Self.logger.info("screen stop: markAsFinished")
         videoInput?.markAsFinished()
         audioInput?.markAsFinished()
 
         guard let writer else { return }
-        await writer.finishWriting()
+
+        Self.logger.info("screen stop: finishWriting begin")
+        // `AVAssetWriter` isn't `Sendable`; boxing it makes the capture-across-tasks intent
+        // explicit (matches this class's own `@unchecked Sendable` — nothing else touches
+        // `writer` concurrently while this task group races the timeout).
+        let boxedWriter = UncheckedSendableBox(writer)
+        do {
+            try await withStopStageTimeout(seconds: Self.stopStageTimeout) {
+                await boxedWriter.value.finishWriting()
+            }
+            Self.logger.info("screen stop: finishWriting end status=\(writer.status.rawValue, privacy: .public)")
+        } catch {
+            Self.logger.error(
+                "screen stop: finishWriting timed out after \(Self.stopStageTimeout, privacy: .public)s — cancelling writer")
+            writer.cancelWriting()
+            throw RecordingError.writerFailed("screen finalize timeout")
+        }
+
         if writer.status == .failed {
             throw RecordingError.writerFailed(writer.error?.localizedDescription ?? "finishWriting failed")
         }
         if let streamError {
             throw RecordingError.writerFailed("stream stopped: \(streamError.localizedDescription)")
+        }
+    }
+
+    /// `stopCapture()` failing or hanging must not block finalizing the writer — on timeout
+    /// (or any other error) this logs and proceeds anyway, so `stop()` can still finalize
+    /// whatever frames already reached the writer instead of hanging forever.
+    private func stopCaptureWithTimeout() async {
+        guard let stream else { return }
+        do {
+            try await withStopStageTimeout(seconds: Self.stopStageTimeout) {
+                try await stream.stopCapture()
+            }
+        } catch is StopStageTimeoutError {
+            Self.logger.error(
+                "screen stop: stopCapture timed out after \(Self.stopStageTimeout, privacy: .public)s — proceeding to finalize writer anyway")
+        } catch {
+            Self.logger.error("screen stop: stopCapture failed: \(String(describing: error), privacy: .public)")
         }
     }
 
@@ -161,6 +274,7 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
             stateLock.lock()
             _startedAtHostTime = hostTime
             stateLock.unlock()
+            resumeFirstFrameContinuation(with: .success(()))
         }
         videoInput.append(sampleBuffer)
     }
@@ -204,6 +318,39 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
             throw RecordingError.deviceUnavailable("display unavailable")
         }
         return match
+    }
+}
+
+/// Opts a non-`Sendable` reference (e.g. `AVAssetWriter`) into crossing a `@Sendable`
+/// closure boundary explicitly, for the narrow case (like `withStopStageTimeout`'s task
+/// group racing a call against a deadline) where nothing else touches the value
+/// concurrently.
+private struct UncheckedSendableBox<T>: @unchecked Sendable {
+    let value: T
+    init(_ value: T) { self.value = value }
+}
+
+/// Thrown by `withStopStageTimeout` when its ceiling elapses before `operation` finishes.
+private struct StopStageTimeoutError: Error {}
+
+/// Races `operation` against a `seconds`-second timeout. If the timeout wins, cancels the
+/// task group (best-effort — cancellation doesn't force a wedged ScreenCaptureKit/
+/// AVFoundation call to actually return, it just stops us waiting on it) and throws
+/// `StopStageTimeoutError`, so a stuck `stop()` stage can never hang the whole pipeline.
+private func withStopStageTimeout<T: Sendable>(
+    seconds: Double, _ operation: @escaping @Sendable () async throws -> T
+) async throws -> T {
+    try await withThrowingTaskGroup(of: T.self) { group in
+        group.addTask { try await operation() }
+        group.addTask {
+            try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            throw StopStageTimeoutError()
+        }
+        defer { group.cancelAll() }
+        guard let result = try await group.next() else {
+            throw StopStageTimeoutError()
+        }
+        return result
     }
 }
 

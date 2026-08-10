@@ -31,7 +31,7 @@ private final class FakeSessionHandle: SessionHandle {
     func elapsed() -> Double { elapsedValue }
     func feedCursorMove(t: Double, x: Double, y: Double) {}
     func feedCursorClick(t: Double, x: Double, y: Double, down: Bool) {}
-    var cameraPreviewSession: AVCaptureSession? { nil }
+    var cameraPreviewSession: AVCaptureSession?
 }
 
 @MainActor
@@ -203,5 +203,87 @@ final class RecorderViewModelTests: XCTestCase {
                                     projectDirectory: tempDir)
 
         XCTAssertNil(sut.selectedDisplayID)
+    }
+
+    func test_startRecording_whenCameraEnabled_callsCameraPreviewPresenterWithNonNilSession() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        fake.cameraPreviewSession = AVCaptureSession()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        sut.cameraEnabled = true
+        var presented: [AVCaptureSession?] = []
+        var presentedCount = 0
+        sut.cameraPreviewPresenter = { session in
+            presented.append(session)
+            presentedCount += 1
+        }
+
+        await sut.startRecording()
+
+        XCTAssertEqual(presentedCount, 1)
+        guard let firstCall = presented.first, let session = firstCall else {
+            return XCTFail("expected a non-nil session on the first presenter call")
+        }
+        XCTAssertTrue(session === fake.cameraPreviewSession)
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_startRecording_whenCameraDisabled_doesNotCallCameraPreviewPresenter() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        fake.cameraPreviewSession = AVCaptureSession()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        sut.cameraEnabled = false
+        var presentedCount = 0
+        sut.cameraPreviewPresenter = { _ in presentedCount += 1 }
+
+        await sut.startRecording()
+
+        XCTAssertEqual(presentedCount, 0)
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_stopRecording_callsCameraPreviewPresenterWithNil() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        fake.cameraPreviewSession = AVCaptureSession()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        sut.cameraEnabled = true
+        var presented: [AVCaptureSession?] = []
+        sut.cameraPreviewPresenter = { session in presented.append(session) }
+        await sut.startRecording()
+
+        _ = await sut.stopRecording()
+
+        XCTAssertEqual(presented.count, 2)
+        guard let lastCall = presented.last else {
+            return XCTFail("expected a second presenter call")
+        }
+        XCTAssertNil(lastCall)
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_cancelRecording_callsCameraPreviewPresenterWithNil() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        fake.cameraPreviewSession = AVCaptureSession()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        sut.cameraEnabled = true
+        var presented: [AVCaptureSession?] = []
+        sut.cameraPreviewPresenter = { session in presented.append(session) }
+        await sut.startRecording()
+
+        await sut.cancelRecording()
+
+        XCTAssertEqual(presented.count, 2)
+        guard let lastCall = presented.last else {
+            return XCTFail("expected a second presenter call")
+        }
+        XCTAssertNil(lastCall)
+
+        try? FileManager.default.removeItem(at: tempDir)
     }
 }

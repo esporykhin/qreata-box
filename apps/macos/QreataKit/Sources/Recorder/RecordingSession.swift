@@ -1,6 +1,7 @@
 import Foundation
 import QuartzCore
 import EditModel
+import os
 
 public struct RecordingTracks {
     public let screen: TrackRecorder
@@ -16,6 +17,8 @@ public struct RecordingTracks {
 /// output file, tracks elapsed time via an injected clock, and assembles the
 /// `.qreataproj` package on stop.
 public final class RecordingSession {
+    private static let logger = Logger(subsystem: "ru.qreata.studio", category: "recorder")
+
     private let store: ProjectStore
     private let tracks: RecordingTracks
     private let configuration: RecordingConfiguration
@@ -61,10 +64,17 @@ public final class RecordingSession {
         startTime = clock()
     }
 
+    /// Stops every active track — continuing through the rest even if one throws (or hangs
+    /// and times out at the track level; see `ScreenTrackRecorderLive`'s own stop timeouts)
+    /// — then *always* persists the manifest + cursor timeline for whatever files exist
+    /// before surfacing any failure. A stuck/failing screen track must not orphan the whole
+    /// project (no manifest at all) the way it did before this fix: mic/camera would
+    /// finalize fine but `stop()` would still be hung on the screen track, and the manifest
+    /// write it never reached.
     public func stop() async throws -> URL {
         guard let projectURL else { throw RecordingError.writerFailed("not started") }
         let duration = elapsed()
-        try await stopTracks(swallowErrors: false)
+        let firstError = await stopAllTracksCollectingFirstError()
         let manifest = ProjectManifest.standard(
             duration: duration, width: dimensions.width, height: dimensions.height,
             fps: configuration.fps, hasCamera: tracks.camera != nil,
@@ -75,6 +85,9 @@ public final class RecordingSession {
             sessionStartHostTime: startTime)
         try store.create(at: projectURL, manifest: manifest)
         try store.saveCursorTimeline(cursor.timeline, to: projectURL)
+        if let firstError {
+            throw firstError
+        }
         return projectURL
     }
 
@@ -82,7 +95,7 @@ public final class RecordingSession {
     /// since there's nothing useful to surface once the caller has decided to discard the
     /// recording) and removes the partial project directory instead of assembling a manifest.
     public func cancel() async {
-        try? await stopTracks(swallowErrors: true)
+        _ = await stopAllTracksCollectingFirstError()
         if let projectURL {
             try? FileManager.default.removeItem(at: projectURL)
         }
@@ -90,16 +103,26 @@ public final class RecordingSession {
         startTime = nil
     }
 
-    /// Shared by `stop()` (must surface a track's stop failure) and `cancel()` (best-effort —
-    /// errors don't matter once the recording is being discarded).
-    private func stopTracks(swallowErrors: Bool) async throws {
-        for (recorder, _) in activeTracks().reversed() {
-            if swallowErrors {
-                try? await recorder.stop()
-            } else {
+    /// Stops every active track in turn, always attempting every remaining one even after a
+    /// failure, and returns the first error encountered (if any) so the caller can decide
+    /// whether/how to surface it. Logged per-track so a hung stop can be pinpointed to a
+    /// specific track from Console.app.
+    private func stopAllTracksCollectingFirstError() async -> Error? {
+        var firstError: Error?
+        for (recorder, name) in activeTracks().reversed() {
+            Self.logger.info("stop track \(name, privacy: .public) begin")
+            do {
                 try await recorder.stop()
+                Self.logger.info("stop track \(name, privacy: .public) end")
+            } catch {
+                Self.logger.error(
+                    "stop track \(name, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+                if firstError == nil {
+                    firstError = error
+                }
             }
         }
+        return firstError
     }
 
     private func activeTracks() -> [(TrackRecorder, String)] {

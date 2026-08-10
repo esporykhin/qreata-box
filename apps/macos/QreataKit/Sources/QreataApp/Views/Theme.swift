@@ -6,9 +6,15 @@ enum Theme {
 
     // MARK: - Colors
 
-    /// Violet-blue accent, close to the web app's brand color.
-    static let accent = Color(hex: "#6E56CF")
-    static let danger = Color(hex: "#E5484D")
+    /// Qreata brand rose — matches `--accent` in the web app's `globals.css`.
+    static let accent = Color(hex: "#F43F5E")
+    /// Supporting orange, used with `accent` for the segment-block gradient (mirrors the
+    /// web app's `linear-gradient(135deg, #f43f5e 0%, #fb923c 100%)`).
+    static let accentSecondary = Color(hex: "#FB923C")
+    /// "Стоп" / destructive-action red — a touch deeper than the brand rose so it still
+    /// reads as distinct from `accent`.
+    static let danger = Color(hex: "#E11D48")
+    /// Zoom-badge amber — intentionally unrelated to the rose/orange brand pair.
     static let amber = Color(hex: "#F5A623")
 
     /// Rich near-black editor window background.

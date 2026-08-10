@@ -6,12 +6,18 @@ final class FakeRecorder: TrackRecorder {
     var started: URL?
     var stopped = false
     var failOnStart = false
+    var failOnStop = false
     var startedAtHostTime: Double?
     func start(outputURL: URL) async throws {
         if failOnStart { throw RecordingError.deviceUnavailable("fake") }
         started = outputURL
     }
-    func stop() async throws { stopped = true }
+    func stop() async throws {
+        // Marked before the throw so callers can assert "stop was attempted" even when
+        // this recorder is the one simulating a stuck/failing track.
+        stopped = true
+        if failOnStop { throw RecordingError.writerFailed("fake stop failed") }
+    }
 }
 
 final class RecordingSessionTests: XCTestCase {
@@ -85,6 +91,33 @@ final class RecordingSessionTests: XCTestCase {
         XCTAssertEqual(manifest.screenStartHostTime, 101.5)
         XCTAssertEqual(manifest.cameraStartHostTime, 102.25)
         XCTAssertEqual(manifest.micStartHostTime, 100.75)
+    }
+
+    /// The fix-wave repro: the screen track's `stop()` throws (representing a stuck/failed
+    /// stop) — `stop()` must still attempt the other tracks, still persist the manifest and
+    /// cursor timeline for whatever files exist, and only then rethrow the first error,
+    /// instead of leaving the project directory without a `project.json` at all.
+    func testStopPersistsManifestForRemainingTracksThenRethrowsWhenATrackStopFails() async throws {
+        let screen = FakeRecorder(); screen.failOnStop = true
+        let camera = FakeRecorder(); let mic = FakeRecorder()
+        let s = makeSession(camera: camera, mic: mic, screen: screen)
+        try await s.start(projectURL: dir, dimensions: Dimensions(width: 1920, height: 1080))
+
+        do {
+            _ = try await s.stop()
+            XCTFail("expected throw")
+        } catch {
+            XCTAssertEqual(error as? RecordingError, .writerFailed("fake stop failed"))
+        }
+
+        XCTAssertTrue(screen.stopped)
+        XCTAssertTrue(camera.stopped)
+        XCTAssertTrue(mic.stopped)
+
+        let manifest = try ProjectStore().loadManifest(from: dir)
+        XCTAssertEqual(manifest.durationSeconds, 30)
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: dir.appendingPathComponent("cursor.json").path))
     }
 
     func testCursorEventsLandInSavedTimeline() async throws {

@@ -169,12 +169,13 @@ public struct TimelineView: View {
         .frame(height: Self.trackHeight)
     }
 
+    /// Subtle rose→orange brand gradient (mirrors the web app's
+    /// `linear-gradient(135deg, #f43f5e 0%, #fb923c 100%)`), dimmed further when the
+    /// segment isn't selected.
     private func segmentGradient(selected: Bool) -> LinearGradient {
-        let base = Theme.accent
-        let colors = selected
-            ? [base.opacity(1), base.opacity(0.85)]
-            : [base.opacity(0.55), base.opacity(0.4)]
-        return LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
+        let opacity: Double = selected ? 0.9 : 0.5
+        let colors = [Theme.accent.opacity(opacity), Theme.accentSecondary.opacity(opacity)]
+        return LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
     /// Draggable handle at the outer edge of the very first/last segment. Only the
