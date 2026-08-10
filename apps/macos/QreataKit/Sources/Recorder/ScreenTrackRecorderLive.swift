@@ -163,7 +163,9 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
 
     private func setUpStream() async throws {
         let scDisplay = try await resolveSCDisplay()
-        let filter = SCContentFilter(display: scDisplay, excludingWindows: await resolveOwnWindows())
+        let filter = SCContentFilter(display: scDisplay,
+                                      excludingApplications: await resolveOwnApplication(),
+                                      exceptingWindows: [])
         let streamConfiguration = makeStreamConfiguration()
         let stream = SCStream(filter: filter, configuration: streamConfiguration, delegate: self)
         self.stream = stream
@@ -173,18 +175,38 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         try await stream.startCapture()
     }
 
-    /// Excluding this app's own windows from the capture is a nice-to-have (keeps the menu
-    /// bar popover / editor window / camera preview bubble out of frame); a failure
-    /// resolving `SCShareableContent` here must not block starting the recording at all —
-    /// log and fall back to capturing with no window exclusions.
-    private func resolveOwnWindows() async -> [SCWindow] {
-        do {
-            return try await ownWindows()
-        } catch {
-            Self.logger.error(
-                "screen start: ownWindows resolution failed, capturing without exclusions: \(String(describing: error), privacy: .public)")
+    /// Excludes this whole app (not a per-window snapshot) from the capture — keeps the
+    /// menu bar popover, editor window, and the live camera preview bubble out of frame.
+    /// A per-window `excludingWindows:` list taken once at stream setup went stale the
+    /// moment a window was created *after* recording started (a live repro caught exactly
+    /// this: the camera preview panel is created only once recording begins, so it wasn't
+    /// in that snapshot and got burned into `screen.mp4`). Excluding the whole application
+    /// instead means any window this app creates — now or later — is excluded, regardless
+    /// of when it appears. A failure resolving `SCShareableContent`, or not finding this
+    /// app's bundle ID among the shareable applications (e.g. an unsigned dev build with no
+    /// bundle identifier), must not block starting the recording at all — log and fall back
+    /// to capturing with no exclusions.
+    private func resolveOwnApplication() async -> [SCRunningApplication] {
+        guard let bundleID = Bundle.main.bundleIdentifier else {
+            Self.logger.error("screen start: Bundle.main.bundleIdentifier is nil — capturing without self-exclusion")
+            FileLog.log("ScreenTrackRecorderLive.resolveOwnApplication: no bundle identifier, capturing without self-exclusion")
             return []
         }
+        let content: SCShareableContent
+        do {
+            content = try await SCShareableContent.current
+        } catch {
+            Self.logger.error(
+                "screen start: resolving own application failed, capturing without exclusions: \(String(describing: error), privacy: .public)")
+            FileLog.log("ScreenTrackRecorderLive.resolveOwnApplication: SCShareableContent failed: \(String(describing: error))")
+            return []
+        }
+        let ownApps = content.applications.filter { $0.bundleIdentifier == bundleID }
+        if ownApps.isEmpty {
+            Self.logger.error("screen start: own application (bundleID=\(bundleID, privacy: .public)) not found among shareable applications")
+            FileLog.log("ScreenTrackRecorderLive.resolveOwnApplication: bundleID=\(bundleID) not found among shareable applications")
+        }
+        return ownApps
     }
 
     /// Undoes the writer/stream state built up before the failure so a retry at the same
@@ -307,26 +329,6 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         guard sessionStarted else { return }
         guard let audioInput, audioInput.isReadyForMoreMediaData else { return }
         audioInput.append(sampleBuffer)
-    }
-
-    /// Excludes this app's own windows (menu-bar popover, editor window, and — the live
-    /// camera preview bubble — a floating `NSPanel` belonging to the same bundle) from the
-    /// capture filter. Since the preview bubble is just another window owned by this
-    /// bundle, this exclusion is what keeps it out of the recorded video with no
-    /// bubble-specific logic needed here.
-    private func ownWindows() async throws -> [SCWindow] {
-        let content: SCShareableContent
-        do {
-            content = try await SCShareableContent.current
-        } catch {
-            throw mapStartError(error)
-        }
-        return Self.ownWindows(from: content.windows)
-    }
-
-    static func ownWindows(from windows: [SCWindow]) -> [SCWindow] {
-        guard let bundleID = Bundle.main.bundleIdentifier else { return [] }
-        return windows.filter { $0.owningApplication?.bundleIdentifier == bundleID }
     }
 
     /// `SCContentFilter` needs a live `SCDisplay`, not just an id, so the shareable-content

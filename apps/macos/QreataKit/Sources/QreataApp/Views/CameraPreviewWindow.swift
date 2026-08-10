@@ -7,9 +7,12 @@ import Recorder
 /// (an `NSPanel`, not SwiftUI) so it can float above every other window and space.
 ///
 /// IMPORTANT: this panel belongs to our own app bundle, so `ScreenTrackRecorderLive`'s
-/// own-window exclusion (`SCContentFilter(excludingWindows:)`, see `ownWindows()` there)
-/// keeps it out of the recorded video automatically — no bubble-specific capture logic
-/// is needed here.
+/// whole-application exclusion (`SCContentFilter(display:excludingApplications:exceptingWindows:)`,
+/// see `resolveOwnApplication()` there) keeps it out of the recorded video automatically —
+/// no bubble-specific capture logic is needed here. This also covers the case where the
+/// panel is created *after* recording already started (it always is — the bubble only
+/// appears once recording begins), which a per-window exclusion snapshot taken once at
+/// stream setup could not.
 ///
 /// `Live`-ish: excluded from the coverage gate as a thin AppKit/AVFoundation IO wrapper
 /// with no fake seam to unit test against (same rationale as the `*Live` recorder types).

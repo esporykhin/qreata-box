@@ -124,11 +124,17 @@ public struct TimelineView: View {
         .frame(height: Self.badgeHeight + Self.rowSpacing + Self.trackHeight)
     }
 
-    /// Zoom regions as small amber pills sitting above the segment track.
+    /// Zoom regions as small amber pills sitting above the segment track. This row also
+    /// doubles as the "ruler": `rulerSeekLayer` sits behind the badges (drawn first, so
+    /// badges — drawn after, on top — still win their own tap area and keep selecting
+    /// the region; see that view's doc comment for why this row and not `segmentTrack`
+    /// owns tap/drag-to-seek).
     private func zoomBadgeRow(geometry: TimelineGeometry) -> some View {
         let rects = geometry.zoomBadgeRects(regions: viewModel.state.zoomRegions,
                                             segments: viewModel.state.segments, height: Self.badgeHeight)
         return ZStack(alignment: .topLeading) {
+            rulerSeekLayer(geometry: geometry)
+
             ForEach(rects, id: \.id) { item in
                 Capsule(style: .continuous)
                     .fill(viewModel.selectedZoomRegionID == item.id
@@ -139,6 +145,39 @@ public struct TimelineView: View {
             }
         }
         .frame(height: Self.badgeHeight)
+    }
+
+    /// Tap-or-drag-to-seek layer spanning this row's full width, doubling as both "empty
+    /// strip area" seeking and the playhead's drag handle. Diagnosed root cause of a bug
+    /// where clicking a segment (especially right after a split, when the playhead sits
+    /// exactly on the new segment boundary) failed to select it: the playhead's own
+    /// full-height `DragGesture(minimumDistance: 0)` was a ZStack sibling drawn on top of
+    /// `segmentTrack`, so any tap near the playhead's x — which a just-split segment's
+    /// boundary always is — was claimed by that drag gesture instead of the segment's own
+    /// `.onTapGesture`. Fix: the playhead's visual line (`playheadLine`) is now purely
+    /// decorative (`allowsHitTesting(false)`, no gesture at all) and never overlaps
+    /// `segmentTrack`'s own taps; all seek/scrub interaction moved up here, to this row,
+    /// which `segmentTrack` never shares space with.
+    private func rulerSeekLayer(geometry: TimelineGeometry) -> some View {
+        Rectangle()
+            .fill(Color.clear)
+            .contentShape(Rectangle())
+            .frame(height: Self.badgeHeight)
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.trackCoordinateSpace))
+                    .onChanged { value in
+                        if !isScrubbingPlayhead {
+                            isScrubbingPlayhead = true
+                            wasPlayingBeforeScrub = player.isPlaying
+                            if player.isPlaying { player.pause() }
+                        }
+                        player.seek(toEdited: geometry.editedTime(forX: value.location.x))
+                    }
+                    .onEnded { _ in
+                        isScrubbingPlayhead = false
+                        if wasPlayingBeforeScrub { player.play() }
+                    }
+            )
     }
 
     /// Segments as rounded blocks with a subtle vertical accent gradient; the selected
@@ -219,12 +258,15 @@ public struct TimelineView: View {
 
     // MARK: - Playhead
 
-    /// While playing, `PlayerController`'s periodic time observer overwrites
-    /// `playheadEdited` from the pre-seek player position roughly every 33ms — racing
-    /// with a drag's own seeks and making the playhead jitter/snap back. The standard
-    /// scrubber fix: pause at the start of the drag (remembering whether playback was
-    /// running), seek freely while dragging with no observer fighting back, and resume
-    /// on release only if it was playing before.
+    /// Purely decorative — the triangle handle + vertical line marking the current
+    /// playhead position. `allowsHitTesting(false)` and no gesture of its own: it used to
+    /// carry the drag-to-scrub gesture directly (spanning the full track height as a
+    /// `ZStack` sibling on top of `segmentTrack`), which meant it could sit right on top
+    /// of a segment's tap target — most visibly right after a split, where the playhead
+    /// sits exactly on the new segment boundary — and swallow that segment's selection
+    /// tap. Scrubbing now lives entirely in `rulerSeekLayer` (see its doc comment), which
+    /// this view never overlaps with `segmentTrack`, so segment taps can never be
+    /// intercepted by playhead interaction again regardless of where the playhead is.
     private func playheadLine(geometry: TimelineGeometry, totalHeight: CGFloat) -> some View {
         let x = geometry.x(forEdited: viewModel.playheadEdited)
         return VStack(spacing: 0) {
@@ -237,22 +279,7 @@ public struct TimelineView: View {
         }
         .frame(width: 10, height: totalHeight, alignment: .top)
         .position(x: x, y: totalHeight / 2)
-        .contentShape(Rectangle())
-        .gesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.trackCoordinateSpace))
-                    .onChanged { value in
-                        if !isScrubbingPlayhead {
-                            isScrubbingPlayhead = true
-                            wasPlayingBeforeScrub = player.isPlaying
-                            if player.isPlaying { player.pause() }
-                        }
-                        player.seek(toEdited: geometry.editedTime(forX: value.location.x))
-                    }
-                    .onEnded { _ in
-                        isScrubbingPlayhead = false
-                        if wasPlayingBeforeScrub { player.play() }
-                    }
-            )
+        .allowsHitTesting(false)
     }
 
     // MARK: - Keyboard shortcuts

@@ -102,14 +102,40 @@ public final class PlayerController: ObservableObject {
 
     // MARK: - Transport
 
+    /// Diagnosed bug: the camera bubble rendered a static frame while the screen kept
+    /// playing. Root cause was a classic `AVPlayer` race — `syncCamera`/`syncMic` issue an
+    /// exact (`toleranceBefore/After: .zero`) `seek(to:)`, which is asynchronous and, for
+    /// an exact seek, can take a while to actually land; calling `.play()` immediately
+    /// afterward (as this method used to, right after `syncCamera`/`syncMic`) can race
+    /// AVFoundation's internal "resume after seek" bookkeeping and leave the player parked
+    /// at rate 0 even though `.play()` was called — this was especially likely to bite the
+    /// negative-`leadIn` clamp-to-0 path (playhead near session start, camera/mic clamped
+    /// to file time 0), but isn't limited to it. Screen never hit this because `play()`
+    /// never seeks it (only `.play()`s it directly). Fix: for camera/mic specifically,
+    /// `.play()` only after their seek's completion handler fires, guaranteeing the seek
+    /// has actually landed first.
     public func play() {
         let sessionSource = screenPlayer.currentTime().seconds - screenLeadIn
-        syncCamera(toSessionSource: sessionSource)
-        syncMic(toSessionSource: sessionSource)
+        seekThenPlay(cameraPlayer, toSessionSource: sessionSource, leadIn: cameraLeadIn)
+        seekThenPlay(micPlayer, toSessionSource: sessionSource, leadIn: micLeadIn)
         screenPlayer.play()
-        cameraPlayer?.play()
-        micPlayer?.play()
         isPlaying = true
+    }
+
+    /// Seeks `player` to `sessionSource + leadIn` (clamped to `≥ 0`, same formula as
+    /// `syncCamera`/`syncMic`) and calls `.play()` only once that seek's completion
+    /// handler fires — see `play()`'s doc comment for why this matters. The completion
+    /// handler isn't guaranteed to run on the main actor, so it hops back explicitly
+    /// before touching `player` again.
+    private func seekThenPlay(_ player: AVPlayer?, toSessionSource sessionSource: Double, leadIn: Double) {
+        guard let player else { return }
+        let fileTime = max(0, sessionSource + leadIn)
+        let target = CMTime(seconds: fileTime, preferredTimescale: 600)
+        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak player] _ in
+            Task { @MainActor in
+                player?.play()
+            }
+        }
     }
 
     public func pause() {
