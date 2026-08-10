@@ -1,17 +1,17 @@
-import AppKit
 import Recorder
 import SwiftUI
 
-/// Record-setup screen shown inline in the menu-bar popover before recording starts: main
-/// display (fixed, disabled for now — multi-display selection is a future task),
-/// camera/mic toggles + device pickers, quality preset, a "Назад" button that returns to
-/// the idle popover content, and "Записать" which kicks off `RecorderViewModel.startRecording()`.
+/// Record-setup screen shown inline in the menu-bar popover before recording starts:
+/// display picker, camera/mic toggles + device pickers, quality preset, a "Назад" button
+/// that returns to the idle popover content, and "Записать" which kicks off
+/// `RecorderViewModel.startRecording()`.
 public struct RecordSetupView: View {
     @ObservedObject var viewModel: RecorderViewModel
     @Binding var isPresented: Bool
 
     @State private var cameras: [CaptureDevice] = []
     @State private var microphones: [CaptureDevice] = []
+    @State private var displays: [DisplayInfo] = []
 
     public init(viewModel: RecorderViewModel, isPresented: Binding<Bool>) {
         self.viewModel = viewModel
@@ -26,11 +26,12 @@ public struct RecordSetupView: View {
 
             VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
                 row("Дисплей") {
-                    Picker("", selection: .constant(0)) {
-                        Text(mainDisplayName).tag(0)
+                    Picker("", selection: $viewModel.selectedDisplayID) {
+                        ForEach(displays, id: \.displayID) { display in
+                            Text(display.name).tag(Optional(display.displayID))
+                        }
                     }
                     .labelsHidden()
-                    .disabled(true)
                 }
 
                 row("Камера") {
@@ -76,6 +77,19 @@ public struct RecordSetupView: View {
         .onAppear {
             cameras = DeviceCatalog.cameras()
             microphones = DeviceCatalog.microphones()
+            Task { await loadDisplays() }
+        }
+    }
+
+    /// Loads the shareable displays for the picker. `SCShareableContent` is async, so this
+    /// runs after the first render; the picker just shows nothing until it resolves. If the
+    /// view model has no selection yet, defaults it to the first (main) display so the
+    /// picker always shows a concrete choice while `nil` still means "main" to the VM.
+    private func loadDisplays() async {
+        guard let resolved = try? await DisplayInfo.allDisplays() else { return }
+        displays = resolved
+        if viewModel.selectedDisplayID == nil {
+            viewModel.selectedDisplayID = resolved.first?.displayID
         }
     }
 
@@ -102,10 +116,6 @@ public struct RecordSetupView: View {
             .labelsHidden()
         }
         .padding(.leading, Theme.Spacing.md)
-    }
-
-    private var mainDisplayName: String {
-        NSScreen.main?.localizedName ?? "Основной дисплей"
     }
 
     private func presetLabel(_ preset: QualityPreset) -> String {

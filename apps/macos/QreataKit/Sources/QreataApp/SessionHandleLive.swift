@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import AVFoundation
 import Foundation
 @preconcurrency import Recorder
 
@@ -16,30 +17,38 @@ public final class SessionHandleLive: SessionHandle {
     private let configuration: RecordingConfiguration
     private let cameraID: String?
     private let micID: String?
+    private let displayID: CGDirectDisplayID?
     private let store = ProjectStore()
 
     private var session: RecordingSession?
     private var moveTimer: Timer?
     private var clickMonitor: Any?
+    private var camera: CameraTrackRecorderLive?
 
-    public init(configuration: RecordingConfiguration, cameraID: String? = nil, micID: String? = nil) {
+    /// The live camera capture session while recording, exposed for the preview bubble.
+    public var cameraPreviewSession: AVCaptureSession? { camera?.captureSession }
+
+    public init(configuration: RecordingConfiguration, cameraID: String? = nil, micID: String? = nil,
+                displayID: CGDirectDisplayID? = nil) {
         self.configuration = configuration
         self.cameraID = cameraID
         self.micID = micID
+        self.displayID = displayID
     }
 
     /// Ignores the passed-in `dimensions` — the real capture size depends on the live
-    /// display's actual resolution, which is only known once `DisplayInfo.mainDisplay()`
-    /// resolves here. The parameter exists purely to satisfy `SessionHandle`'s shape for
-    /// fakes in tests.
+    /// display's actual resolution, which is only known once the chosen display resolves
+    /// here. The parameter exists purely to satisfy `SessionHandle`'s shape for fakes in
+    /// tests.
     public func start(projectURL: URL, dimensions: Dimensions) async throws {
-        let display = try await DisplayInfo.mainDisplay()
+        let display = try await resolveDisplay()
         let resolvedDimensions = configuration.dimensions(nativeWidth: display.width,
                                                            nativeHeight: display.height,
                                                            scaleFactor: display.scaleFactor)
         let screen = ScreenTrackRecorderLive(display: display, configuration: configuration,
                                              dimensions: resolvedDimensions)
         let camera = configuration.captureCamera ? CameraTrackRecorderLive(deviceID: cameraID) : nil
+        self.camera = camera
         let mic = configuration.captureMic ? MicTrackRecorderLive(deviceID: micID) : nil
         let tracks = RecordingTracks(screen: screen, camera: camera, mic: mic)
         let session = RecordingSession(store: store, tracks: tracks, configuration: configuration)
@@ -49,10 +58,22 @@ public final class SessionHandleLive: SessionHandle {
         startCursorTracking(for: session)
     }
 
+    /// Resolves the user-selected display (falling back to the main display if the
+    /// selection is `nil` or no longer present among the shareable displays).
+    private func resolveDisplay() async throws -> DisplayInfo {
+        guard let displayID else { return try await DisplayInfo.mainDisplay() }
+        let displays = try await DisplayInfo.allDisplays()
+        if let match = displays.first(where: { $0.displayID == displayID }) {
+            return match
+        }
+        return try await DisplayInfo.mainDisplay()
+    }
+
     public func stop() async throws -> URL {
         stopCursorTracking()
         guard let session else { throw RecordingError.writerFailed("not started") }
         self.session = nil
+        camera = nil
         return try await session.stop()
     }
 
@@ -60,6 +81,7 @@ public final class SessionHandleLive: SessionHandle {
         stopCursorTracking()
         guard let session else { return }
         self.session = nil
+        camera = nil
         await session.cancel()
     }
 

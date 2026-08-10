@@ -1,3 +1,5 @@
+import AVFoundation
+import CoreGraphics
 import Foundation
 import Recorder
 
@@ -21,6 +23,9 @@ public protocol SessionHandle: AnyObject {
     func elapsed() -> Double
     func feedCursorMove(t: Double, x: Double, y: Double)
     func feedCursorClick(t: Double, x: Double, y: Double, down: Bool)
+    /// The live camera capture session while recording, for driving a preview bubble.
+    /// `nil` when no camera track is active (or before/after recording).
+    var cameraPreviewSession: AVCaptureSession? { get }
 }
 
 /// Drives the menu-bar recording flow: owns the current phase and recording options,
@@ -33,7 +38,15 @@ public final class RecorderViewModel: ObservableObject {
     @Published public var micEnabled = false
     @Published public var selectedCameraID: String?
     @Published public var selectedMicID: String?
+    /// `nil` means the main display.
+    @Published public var selectedDisplayID: CGDirectDisplayID?
     @Published public private(set) var lastProjectURL: URL?
+
+    /// Shows/hides the floating camera preview bubble. Called with the live capture
+    /// session on record start (when `cameraEnabled`) and with `nil` on stop/cancel.
+    /// Injected rather than called directly so the view model stays testable without
+    /// AppKit; `QreataApp` wires the real panel-presenting implementation.
+    public var cameraPreviewPresenter: ((AVCaptureSession?) -> Void)?
 
     private let sessionFactory: (RecordingConfiguration) throws -> SessionHandle
     private let projectDirectory: URL
@@ -75,6 +88,9 @@ public final class RecorderViewModel: ObservableObject {
             try await handle.start(projectURL: projectURL, dimensions: Dimensions(width: 0, height: 0))
             session = handle
             phase = .recording(started: now())
+            if cameraEnabled {
+                cameraPreviewPresenter?(handle.cameraPreviewSession)
+            }
         } catch {
             session = nil
             phase = .error(errorMessage(for: error))
@@ -86,6 +102,7 @@ public final class RecorderViewModel: ObservableObject {
     public func stopRecording() async -> URL? {
         guard let session else { return nil }
         self.session = nil
+        cameraPreviewPresenter?(nil)
         do {
             let url = try await session.stop()
             lastProjectURL = url
@@ -104,6 +121,7 @@ public final class RecorderViewModel: ObservableObject {
             return
         }
         self.session = nil
+        cameraPreviewPresenter?(nil)
         await session.cancel()
         phase = .idle
     }

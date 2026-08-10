@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 import Recorder
 @testable import QreataApp
@@ -30,6 +31,7 @@ private final class FakeSessionHandle: SessionHandle {
     func elapsed() -> Double { elapsedValue }
     func feedCursorMove(t: Double, x: Double, y: Double) {}
     func feedCursorClick(t: Double, x: Double, y: Double, down: Bool) {}
+    var cameraPreviewSession: AVCaptureSession? { nil }
 }
 
 @MainActor
@@ -193,5 +195,13 @@ final class RecorderViewModelTests: XCTestCase {
             .appendingPathComponent("Qreata")
 
         XCTAssertEqual(RecorderViewModel.defaultProjectDirectory, expected)
+    }
+
+    func test_selectedDisplayID_defaultsToNil_meaningMainDisplay() {
+        let tempDir = makeTempDirectory()
+        let sut = RecorderViewModel(sessionFactory: { _ in FakeSessionHandle() },
+                                    projectDirectory: tempDir)
+
+        XCTAssertNil(sut.selectedDisplayID)
     }
 }

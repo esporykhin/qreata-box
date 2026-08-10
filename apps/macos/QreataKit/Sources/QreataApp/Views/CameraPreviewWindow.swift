@@ -1,0 +1,85 @@
+import AppKit
+import AVFoundation
+
+/// Floating circular camera bubble shown while recording with the camera enabled — mirrors
+/// the classic screen-recorder "talking head" overlay. Lives outside the menu-bar popover
+/// (an `NSPanel`, not SwiftUI) so it can float above every other window and space.
+///
+/// IMPORTANT: this panel belongs to our own app bundle, so `ScreenTrackRecorderLive`'s
+/// own-window exclusion (`SCContentFilter(excludingWindows:)`, see `ownWindows()` there)
+/// keeps it out of the recorded video automatically — no bubble-specific capture logic
+/// is needed here.
+///
+/// `Live`-ish: excluded from the coverage gate as a thin AppKit/AVFoundation IO wrapper
+/// with no fake seam to unit test against (same rationale as the `*Live` recorder types).
+@MainActor
+final class CameraPreviewWindowController {
+    private static let diameter: CGFloat = 180
+    private static let margin: CGFloat = 24
+
+    private var panel: NSPanel?
+    private var previewLayer: AVCaptureVideoPreviewLayer?
+
+    /// Shows the bubble wired to `session`, or hides it when `session` is `nil`. Safe to
+    /// call repeatedly (e.g. on every phase change) — it no-ops when already in the
+    /// requested state.
+    func present(session: AVCaptureSession?) {
+        guard let session else {
+            hide()
+            return
+        }
+        show(session: session)
+    }
+
+    private func show(session: AVCaptureSession) {
+        let panel = self.panel ?? makePanel()
+        self.panel = panel
+
+        let layer = AVCaptureVideoPreviewLayer(session: session)
+        layer.videoGravity = .resizeAspectFill
+        layer.frame = CGRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter)
+        panel.contentView?.layer?.sublayers?.forEach { $0.removeFromSuperlayer() }
+        panel.contentView?.layer?.addSublayer(layer)
+        previewLayer = layer
+
+        positionBottomRight(panel)
+        panel.orderFrontRegardless()
+    }
+
+    private func hide() {
+        panel?.orderOut(nil)
+        previewLayer?.removeFromSuperlayer()
+        previewLayer = nil
+    }
+
+    private func makePanel() -> NSPanel {
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter),
+                             styleMask: [.borderless, .nonactivatingPanel],
+                             backing: .buffered,
+                             defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.isMovableByWindowBackground = true
+        panel.ignoresMouseEvents = false
+
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter))
+        content.wantsLayer = true
+        content.layer?.cornerRadius = Self.diameter / 2
+        content.layer?.masksToBounds = true
+        panel.contentView = content
+
+        return panel
+    }
+
+    /// Default placement: bottom-right of the main screen, inset by `margin`. The user can
+    /// drag it anywhere afterward via `isMovableByWindowBackground`.
+    private func positionBottomRight(_ panel: NSPanel) {
+        guard let screenFrame = NSScreen.main?.visibleFrame else { return }
+        let origin = NSPoint(x: screenFrame.maxX - Self.diameter - Self.margin,
+                              y: screenFrame.minY + Self.margin)
+        panel.setFrameOrigin(origin)
+    }
+}

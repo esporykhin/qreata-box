@@ -8,12 +8,16 @@ public struct DisplayInfo: Equatable, Sendable {
     public let width: Int
     public let height: Int
     public let scaleFactor: Double
+    /// Human-readable label for a display picker, e.g. "Дисплей 1 (1728×1117)".
+    public var name: String
 
-    public init(displayID: CGDirectDisplayID, width: Int, height: Int, scaleFactor: Double) {
+    public init(displayID: CGDirectDisplayID, width: Int, height: Int, scaleFactor: Double,
+                name: String = "") {
         self.displayID = displayID
         self.width = width
         self.height = height
         self.scaleFactor = scaleFactor
+        self.name = name.isEmpty ? "Дисплей (\(width)×\(height))" : name
     }
 
     /// Resolves the primary shareable display via `SCShareableContent`.
@@ -36,7 +40,51 @@ public struct DisplayInfo: Equatable, Sendable {
         return DisplayInfo(displayID: display.displayID,
                             width: display.width,
                             height: display.height,
-                            scaleFactor: scaleFactor)
+                            scaleFactor: scaleFactor,
+                            name: displayName(for: display.displayID, index: 1,
+                                              width: display.width, height: display.height))
+    }
+
+    /// Resolves every shareable display via `SCShareableContent`, in the order SCK reports
+    /// them, for a display picker in the record-setup UI.
+    public static func allDisplays() async throws -> [DisplayInfo] {
+        let content: SCShareableContent
+        do {
+            content = try await SCShareableContent.current
+        } catch {
+            throw mapShareableContentError(error)
+        }
+        guard !content.displays.isEmpty else {
+            throw RecordingError.deviceUnavailable("no display")
+        }
+        return content.displays.enumerated().map { index, display in
+            let scaleFactor = matchingScreen(for: display.displayID)?.backingScaleFactor ?? 2.0
+            return DisplayInfo(displayID: display.displayID,
+                                width: display.width,
+                                height: display.height,
+                                scaleFactor: scaleFactor,
+                                name: displayName(for: display.displayID, index: index + 1,
+                                                   width: display.width, height: display.height))
+        }
+    }
+
+    /// The `NSScreen` whose backing `CGDirectDisplayID` matches, if any — used both for the
+    /// screen's localized name and its backing scale factor.
+    private static func matchingScreen(for displayID: CGDirectDisplayID) -> NSScreen? {
+        NSScreen.screens.first { screen in
+            (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) == displayID
+        }
+    }
+
+    /// Prefers the matching `NSScreen`'s localized name (e.g. "Built-in Retina Display");
+    /// falls back to a numbered label with pixel dimensions when no match is found, e.g.
+    /// "Дисплей 2 (1728×1117)".
+    private static func displayName(for displayID: CGDirectDisplayID, index: Int,
+                                     width: Int, height: Int) -> String {
+        if let screen = matchingScreen(for: displayID) {
+            return screen.localizedName
+        }
+        return "Дисплей \(index) (\(width)×\(height))"
     }
 }
 

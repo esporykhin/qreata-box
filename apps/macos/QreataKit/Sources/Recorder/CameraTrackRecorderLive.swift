@@ -15,6 +15,11 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
     private var stopContinuation: CheckedContinuation<Void, Error>?
     public private(set) var startedAtHostTime: Double?
 
+    /// The live capture session, exposed so a caller (the camera preview bubble) can hang
+    /// an `AVCaptureVideoPreviewLayer` off it. Only meaningfully non-nil once `start()` has
+    /// configured and started `session`; nil-ish (running but no input) otherwise.
+    public var captureSession: AVCaptureSession? { session.isRunning ? session : nil }
+
     public init(deviceID: String? = nil) {
         self.deviceID = deviceID
     }

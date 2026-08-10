@@ -3,17 +3,27 @@ import SwiftUI
 @main
 struct QreataApp: App {
     @StateObject private var recorderViewModel: RecorderViewModel
+    /// Owns the floating camera preview bubble's lifecycle; retained for the app's
+    /// lifetime alongside the view model that drives it.
+    private let cameraPreviewController: CameraPreviewWindowController
 
     init() {
         // Two-phase construction: `sessionFactory` needs to read the view model's current
         // device selection at recording time, but the view model itself needs the factory
         // to be constructed first. `vm` is captured by the closure and assigned right after.
+        let previewController = CameraPreviewWindowController()
+        cameraPreviewController = previewController
+
         var vm: RecorderViewModel!
         vm = RecorderViewModel(sessionFactory: { configuration in
             SessionHandleLive(configuration: configuration,
                               cameraID: vm.selectedCameraID,
-                              micID: vm.selectedMicID)
+                              micID: vm.selectedMicID,
+                              displayID: vm.selectedDisplayID)
         })
+        vm.cameraPreviewPresenter = { session in
+            previewController.present(session: session)
+        }
         _recorderViewModel = StateObject(wrappedValue: vm)
     }
 

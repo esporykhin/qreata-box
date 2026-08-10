@@ -82,7 +82,8 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     }
 
     private func setUpStream() async throws {
-        let filter = SCContentFilter(display: try await resolveSCDisplay(), excludingWindows: [])
+        let scDisplay = try await resolveSCDisplay()
+        let filter = SCContentFilter(display: scDisplay, excludingWindows: try await ownWindows())
         let streamConfiguration = makeStreamConfiguration()
         let stream = SCStream(filter: filter, configuration: streamConfiguration, delegate: self)
         self.stream = stream
@@ -168,6 +169,26 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         guard sessionStarted else { return }
         guard let audioInput, audioInput.isReadyForMoreMediaData else { return }
         audioInput.append(sampleBuffer)
+    }
+
+    /// Excludes this app's own windows (menu-bar popover, editor window, and — the live
+    /// camera preview bubble — a floating `NSPanel` belonging to the same bundle) from the
+    /// capture filter. Since the preview bubble is just another window owned by this
+    /// bundle, this exclusion is what keeps it out of the recorded video with no
+    /// bubble-specific logic needed here.
+    private func ownWindows() async throws -> [SCWindow] {
+        let content: SCShareableContent
+        do {
+            content = try await SCShareableContent.current
+        } catch {
+            throw mapStartError(error)
+        }
+        return Self.ownWindows(from: content.windows)
+    }
+
+    static func ownWindows(from windows: [SCWindow]) -> [SCWindow] {
+        guard let bundleID = Bundle.main.bundleIdentifier else { return [] }
+        return windows.filter { $0.owningApplication?.bundleIdentifier == bundleID }
     }
 
     /// `SCContentFilter` needs a live `SCDisplay`, not just an id, so the shareable-content
