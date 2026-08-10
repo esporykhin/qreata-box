@@ -8,6 +8,7 @@ import SwiftUI
 /// visible in a single scroll, unlike the web app's tabbed layout.
 public struct EffectsPanelView: View {
     @ObservedObject var viewModel: EditorViewModel
+    @ObservedObject var exportViewModel: ExportViewModel
 
     /// Solid-color presets, verbatim from `apps/web/components/effects-panel.tsx`.
     private static let presetColors = [
@@ -33,8 +34,9 @@ public struct EffectsPanelView: View {
     private static let colorGridColumns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 5)
     private static let gradientGridColumns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 4)
 
-    public init(viewModel: EditorViewModel) {
+    public init(viewModel: EditorViewModel, exportViewModel: ExportViewModel) {
         self.viewModel = viewModel
+        self.exportViewModel = exportViewModel
     }
 
     public var body: some View {
@@ -465,13 +467,17 @@ public struct EffectsPanelView: View {
 
     private var exportSection: some View {
         section("Экспорт") {
-            Button("Экспорт") {}
-                .buttonStyle(.qreataSecondary)
-                .disabled(true)
-            Text("Появится в следующем обновлении")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            Button("Экспорт") {
+                Task { await exportViewModel.start() }
+            }
+            .buttonStyle(.qreataSecondary)
+            .disabled(isExporting)
         }
+    }
+
+    private var isExporting: Bool {
+        if case .exporting = exportViewModel.phase { return true }
+        return false
     }
 
     // MARK: - Section helper

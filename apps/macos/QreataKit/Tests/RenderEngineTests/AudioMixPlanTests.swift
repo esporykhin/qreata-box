@@ -1,0 +1,160 @@
+import XCTest
+@testable import RenderEngine
+import EditModel
+
+final class AudioMixPlanTests: XCTestCase {
+
+    // MARK: - Positions stitch together
+
+    func test_twoSegments_screenAndMic_positionsStitchTogetherBackToBack() {
+        let segments = [
+            EditSegment(id: "s1", start: 0, end: 1),
+            EditSegment(id: "s2", start: 5, end: 6)
+        ]
+        let state = editState(segments: segments)
+        let manifest = ProjectManifest.standard(
+            duration: 6, width: 1920, height: 1080, fps: 30,
+            hasCamera: false, hasMic: true, hasCursor: false, now: "now")
+        let plan = RenderPlan(state: state, manifest: manifest)
+
+        let insertions = AudioMixPlanner.insertions(plan: plan)
+
+        XCTAssertEqual(insertions, [
+            AudioInsertion(track: .screenAudio, fileStart: 0, duration: 1, at: 0),
+            AudioInsertion(track: .mic, fileStart: 0, duration: 1, at: 0),
+            AudioInsertion(track: .screenAudio, fileStart: 5, duration: 1, at: 1),
+            AudioInsertion(track: .mic, fileStart: 5, duration: 1, at: 1)
+        ])
+    }
+
+    // MARK: - Empty ranges are skipped; falls back to mic length for positioning
+
+    func test_screenRangeClampedEmpty_screenSkippedMicUsedForBothInsertionAndPosition() {
+        let segments = [
+            EditSegment(id: "s1", start: 0, end: 1),
+            EditSegment(id: "s2", start: 5, end: 6)
+        ]
+        let state = editState(segments: segments)
+        // A large negative screen lead-in clamps every screen range to empty (0,0),
+        // while mic (lead-in 0) stays full length.
+        let manifest = ProjectManifest.standard(
+            duration: 6, width: 1920, height: 1080, fps: 30,
+            hasCamera: false, hasMic: true, hasCursor: false, now: "now",
+            screenStartHostTime: 100, sessionStartHostTime: 0)
+        let plan = RenderPlan(state: state, manifest: manifest)
+
+        let insertions = AudioMixPlanner.insertions(plan: plan)
+
+        // No screenAudio insertions at all (every screen range clamped to length 0);
+        // mic insertions use the mic range's own length both as content and as the
+        // fallback that advances the output position.
+        XCTAssertEqual(insertions, [
+            AudioInsertion(track: .mic, fileStart: 0, duration: 1, at: 0),
+            AudioInsertion(track: .mic, fileStart: 5, duration: 1, at: 1)
+        ])
+    }
+
+    // MARK: - No mic track present
+
+    func test_noMicFile_onlyScreenAudioInsertionsEmitted() {
+        let segments = [
+            EditSegment(id: "s1", start: 0, end: 2),
+            EditSegment(id: "s2", start: 10, end: 11)
+        ]
+        let state = editState(segments: segments)
+        let manifest = ProjectManifest.standard(
+            duration: 11, width: 1920, height: 1080, fps: 30,
+            hasCamera: false, hasMic: false, hasCursor: false, now: "now")
+        let plan = RenderPlan(state: state, manifest: manifest)
+
+        let insertions = AudioMixPlanner.insertions(plan: plan)
+
+        XCTAssertEqual(insertions, [
+            AudioInsertion(track: .screenAudio, fileStart: 0, duration: 2, at: 0),
+            AudioInsertion(track: .screenAudio, fileStart: 10, duration: 1, at: 2)
+        ])
+    }
+
+    // MARK: - Head-clamp shifts the insertion, never the later segments' positions
+
+    /// Regression for a progressive-desync bug: a negative screen lead-in that partially
+    /// clamps the FIRST segment's range (eats some of its head, but the range isn't fully
+    /// empty) must (a) shift that segment's own insertion forward by exactly the missing
+    /// head, and (b) leave the SECOND segment's `at` at its true accumulated edited
+    /// position — not the shorter, clamped length of the first segment.
+    func test_headClampOnFirstSegment_shiftsItsInsertionWithoutDisplacingLaterSegments() {
+        let segments = [
+            EditSegment(id: "s1", start: 1, end: 3), // trueDuration 2
+            EditSegment(id: "s2", start: 5, end: 7)  // trueDuration 2
+        ]
+        let state = editState(segments: segments)
+        // screen leadIn = sessionStart - screenStart = 0 - 2 = -2.
+        // s1: fileStart = max(0, 1-2) = 0, fileEnd = max(0, 3-2) = 1 -> length 1 (head-clamped
+        //     by 1s: trueDuration 2 - length 1 = missing head 1).
+        // s2: fileStart = max(0, 5-2) = 3, fileEnd = max(0, 7-2) = 5 -> length 2, unclamped.
+        let manifest = ProjectManifest.standard(
+            duration: 7, width: 1920, height: 1080, fps: 30,
+            hasCamera: false, hasMic: false, hasCursor: false, now: "now",
+            screenStartHostTime: 2, sessionStartHostTime: 0)
+        let plan = RenderPlan(state: state, manifest: manifest)
+
+        let insertions = AudioMixPlanner.insertions(plan: plan)
+
+        XCTAssertEqual(insertions, [
+            // Missing head (1s) shifts this insertion's `at` forward from 0 to 1: the
+            // surviving content genuinely starts 1s later in the output.
+            AudioInsertion(track: .screenAudio, fileStart: 0, duration: 1, at: 1),
+            // True accumulated edited position (0 + trueDuration(s1)=2), NOT 0 + the
+            // clamped screen length (1) a length-based accumulator would have produced.
+            AudioInsertion(track: .screenAudio, fileStart: 3, duration: 2, at: 2)
+        ])
+    }
+
+    /// When a segment is clamped to empty on BOTH tracks it contributes no insertions at
+    /// all, but the accumulator must still advance by its full true duration so the next
+    /// segment lands at the correct position.
+    func test_bothTracksClampedEmptyForOneSegment_contributesNoInsertionsButStillAdvancesPosition() {
+        let segments = [
+            EditSegment(id: "s1", start: 0, end: 1), // trueDuration 1, fully clamped away
+            EditSegment(id: "s2", start: 5, end: 7)  // trueDuration 2, unclamped
+        ]
+        let state = editState(segments: segments)
+        // Both screen and mic share leadIn = 0 - 2 = -2.
+        // s1: fileStart = max(0, 0-2) = 0, fileEnd = max(0, 1-2) = 0 -> length 0 (both tracks).
+        // s2: fileStart = max(0, 5-2) = 3, fileEnd = max(0, 7-2) = 5 -> length 2, unclamped.
+        let manifest = ProjectManifest.standard(
+            duration: 7, width: 1920, height: 1080, fps: 30,
+            hasCamera: false, hasMic: true, hasCursor: false, now: "now",
+            screenStartHostTime: 2, micStartHostTime: 2, sessionStartHostTime: 0)
+        let plan = RenderPlan(state: state, manifest: manifest)
+
+        let insertions = AudioMixPlanner.insertions(plan: plan)
+
+        XCTAssertEqual(insertions, [
+            AudioInsertion(track: .screenAudio, fileStart: 3, duration: 2, at: 1),
+            AudioInsertion(track: .mic, fileStart: 3, duration: 2, at: 1)
+        ])
+    }
+
+    func test_emptyPlan_noSegments_producesNoInsertions() {
+        let state = editState(segments: [])
+        let manifest = ProjectManifest.standard(
+            duration: 0, width: 1920, height: 1080, fps: 30,
+            hasCamera: false, hasMic: true, hasCursor: false, now: "now")
+        let plan = RenderPlan(state: state, manifest: manifest)
+
+        let insertions = AudioMixPlanner.insertions(plan: plan)
+
+        XCTAssertEqual(insertions, [])
+    }
+
+    // MARK: - helpers
+
+    private func editState(segments: [EditSegment]) -> EditState {
+        EditState(
+            version: 1, segments: segments, zoomRegions: [],
+            background: BackgroundState(type: .solid, color: "#000000"),
+            videoPadding: 0, videoBorderRadius: 0, cameraLayer: nil,
+            updatedAt: "now")
+    }
+}

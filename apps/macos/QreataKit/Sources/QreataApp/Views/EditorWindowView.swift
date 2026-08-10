@@ -1,5 +1,6 @@
 import EditModel
 import Recorder
+import RenderEngine
 import SwiftUI
 
 /// Editor window content: layered preview, transport bar, and segment/zoom timeline on
@@ -9,12 +10,16 @@ import SwiftUI
 public struct EditorWindowView: View {
     @ObservedObject var viewModel: EditorViewModel
     @ObservedObject var player: PlayerController
+    /// Owned here (not `EffectsPanelView`) so it survives the effects panel's own
+    /// re-renders, and so `EditorWindowView` can also drive `ExportSheetView` from it.
+    @StateObject private var exportViewModel: ExportViewModel
 
     private static let autosaveInterval: Duration = .seconds(2)
 
     public init(viewModel: EditorViewModel, player: PlayerController) {
         self.viewModel = viewModel
         self.player = player
+        _exportViewModel = StateObject(wrappedValue: ExportViewModel(editor: viewModel, exporter: Exporter()))
     }
 
     public var body: some View {
@@ -42,7 +47,7 @@ public struct EditorWindowView: View {
             }
             .background(Theme.editorBackground)
 
-            EffectsPanelView(viewModel: viewModel)
+            EffectsPanelView(viewModel: viewModel, exportViewModel: exportViewModel)
                 .frame(width: 300)
         }
         .frame(minWidth: 900, minHeight: 600)
@@ -57,6 +62,16 @@ public struct EditorWindowView: View {
         .onDisappear {
             try? viewModel.saveIfNeeded()
         }
+        .sheet(isPresented: exportSheetIsPresented) {
+            ExportSheetView(viewModel: exportViewModel)
+        }
+    }
+
+    private var exportSheetIsPresented: Binding<Bool> {
+        Binding(
+            get: { exportViewModel.phase != .idle },
+            set: { presented in if !presented { exportViewModel.dismiss() } }
+        )
     }
 
     /// Floating pill transport control anchored under the preview: circular accent

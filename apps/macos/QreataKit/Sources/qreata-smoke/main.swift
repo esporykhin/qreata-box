@@ -1,8 +1,10 @@
 import AppKit
 import ApplicationServices
+import AVFoundation
 import Foundation
 import EditModel
 import Recorder
+import RenderEngine
 
 // MARK: - Errors
 
@@ -233,6 +235,56 @@ func runValidate(_ args: [String]) throws {
     }
 }
 
+// MARK: - export
+
+func runExport(_ args: [String]) async throws {
+    guard args.count >= 2 else {
+        throw SmokeError.usage("export requires <project.qreataproj> <out.mp4>")
+    }
+    let projectURL = URL(fileURLWithPath: args[0])
+    let outputURL = URL(fileURLWithPath: args[1])
+
+    let store = ProjectStore()
+    let manifest = try store.loadManifest(from: projectURL)
+    let state = try store.loadEditState(from: projectURL)
+
+    print("Exporting \(projectURL.path) -> \(outputURL.path)")
+    print("Manifest: \(manifest.width)x\(manifest.height) @ \(manifest.fps)fps, duration \(manifest.durationSeconds)s")
+
+    let request = ExportRequest(projectURL: projectURL, state: state, manifest: manifest, outputURL: outputURL)
+    let exporter = Exporter()
+
+    var lastReportedDecile = -1
+    do {
+        try await exporter.export(request) { fraction in
+            let decile = Int(fraction * 10)
+            if decile != lastReportedDecile {
+                lastReportedDecile = decile
+                let percent = min(100, max(0, Int((fraction * 100).rounded())))
+                print("Progress: \(percent)%")
+            }
+        }
+    } catch {
+        FileHandle.standardError.write("Export failed: \(describe(error))\n".data(using: .utf8)!)
+        exit(1)
+    }
+
+    let size = fileSize(at: outputURL)
+    let asset = AVURLAsset(url: outputURL)
+    let duration = try await asset.load(.duration).seconds
+    let videoTracks = try await asset.loadTracks(withMediaType: .video)
+    var dimensionsText = "unknown"
+    if let track = videoTracks.first {
+        let naturalSize = try await track.load(.naturalSize)
+        let transform = try await track.load(.preferredTransform)
+        let size = naturalSize.applying(transform)
+        dimensionsText = "\(abs(Int(size.width)))x\(abs(Int(size.height)))"
+    }
+    let isPlayable = try await asset.load(.isPlayable)
+
+    print("Export complete: \(formatBytes(size)), duration \(duration)s, dimensions \(dimensionsText), playable \(isPlayable)")
+}
+
 // MARK: - entry point
 
 func printUsage() {
@@ -240,6 +292,7 @@ func printUsage() {
     Usage:
       qreata-smoke record [seconds] [--camera] [--mic] [--preset 720|1080|4k|native]
       qreata-smoke validate <path.qreataproj>
+      qreata-smoke export <path.qreataproj> <out.mp4>
     """)
 }
 
@@ -263,6 +316,8 @@ do {
         try await runRecord(rest)
     case "validate":
         try runValidate(rest)
+    case "export":
+        try await runExport(rest)
     default:
         printUsage()
         exit(1)
