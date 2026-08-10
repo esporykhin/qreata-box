@@ -65,6 +65,13 @@ public struct RenderPlan: Equatable {
     /// `sourceTime` into each track's own file time — can apply the identical shift rather
     /// than recomputing it from the manifest itself.
     public let leadIns: TrackLeadIns
+    /// Each edited segment's true duration (`segment.end - segment.start`), in the same
+    /// order/indexing as `screenRanges`/`cameraRanges`/`micRanges`. This is the *edited*
+    /// timeline's per-segment length — unlike a track's read-range length, it never shrinks
+    /// under lead-in clamping, so it's what a consumer placing content on the output
+    /// timeline (`AudioMixPlanner`) must advance by, regardless of how much of any one
+    /// track's content survived the clamp for that segment.
+    public let segmentDurations: [Double]
 
     public init(state: EditState, manifest: ProjectManifest) {
         let width = Self.evenDown(manifest.width)
@@ -84,6 +91,8 @@ public struct RenderPlan: Equatable {
             let sourceTime = Timeline.sourceTime(forEdited: outputTime, in: segments)
             return FrameSpec(outputTime: outputTime, sourceTime: sourceTime)
         }
+
+        self.segmentDurations = segments.map { $0.end - $0.start }
 
         let leadIns = TrackLeadIns(manifest: manifest)
         self.leadIns = leadIns

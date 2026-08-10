@@ -62,6 +62,21 @@ final class RenderPlanTests: XCTestCase {
         XCTAssertEqual(plan.leadIns, TrackLeadIns(manifest: manifest))
     }
 
+    func test_segmentDurations_matchTrueEditedSegmentLengths() {
+        let segments = [
+            EditSegment(id: "s1", start: 1, end: 3),
+            EditSegment(id: "s2", start: 5, end: 6.5)
+        ]
+        let state = editState(segments: segments)
+        let manifest = ProjectManifest.standard(
+            duration: 3.5, width: 1920, height: 1080, fps: 30,
+            hasCamera: false, hasMic: false, hasCursor: false, now: "now")
+
+        let plan = RenderPlan(state: state, manifest: manifest)
+
+        XCTAssertEqual(plan.segmentDurations, [2, 1.5])
+    }
+
     // MARK: - Frame schedule
 
     func test_frames_countAndStepForDurationAndFps() {

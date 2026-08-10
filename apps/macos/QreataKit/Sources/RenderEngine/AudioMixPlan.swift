@@ -26,42 +26,57 @@ public struct AudioInsertion: Equatable {
 
 /// Derives the audio mix plan from a `RenderPlan`'s per-segment file read ranges. Walks
 /// `screenRanges` and `micRanges` in lockstep (both are indexed the same way `RenderPlan`
-/// indexes edited segments) and, for each segment, emits up to one insertion per track at
-/// the accumulated output position.
+/// indexes edited segments) and, for each segment, emits up to one insertion per track,
+/// each positioned independently against `plan.segmentDurations`.
 public enum AudioMixPlanner {
 
-    /// - Note: the output position (`at`) for segment *k* is the sum of the edited
-    ///   durations of segments `0..<k`. `RenderPlan` doesn't expose segment durations
-    ///   directly, so this is derived from the *screen* range's length (`fileEnd -
-    ///   fileStart`), which — because the screen track's lead-in only ever shifts the
-    ///   range, never shrinks it, except when clamping to `>= 0` eats it entirely — is a
-    ///   sound proxy for the segment's edited duration in the common case. When a
-    ///   negative screen lead-in *does* clamp the screen range to empty, the mic range's
-    ///   length (subject to the same clamp behavior, independently) is used instead; if
-    ///   both are empty, the segment contributes nothing to the mix and no time advances
-    ///   for it (there is nothing to derive a duration from — the same segment silently
-    ///   contributes 0 to the output timeline it would in any case have been placed at).
+    /// - Note: the output position (`at`) for segment *k* is always the sum of the true
+    ///   edited durations of segments `0..<k` (`plan.segmentDurations`), **plus** — for
+    ///   whichever track the insertion belongs to — that segment's own "missing head": the
+    ///   amount a negative lead-in clamped off the *start* of this track's read range for
+    ///   this segment (`plan.readRanges`' clamp can only ever eat from the head, never the
+    ///   tail — see its doc comment — so `missingHead = trueDuration - rangeLength` is
+    ///   exact whenever `rangeLength <= trueDuration`, covering both a partial head-clamp
+    ///   and a fully-eaten range). Content that survives the clamp genuinely starts later
+    ///   in the segment, so it must also start later in the output; but the *next*
+    ///   segment's position must not inherit that shift — every segment's contribution to
+    ///   the running total is always its full `trueDuration`, clamp or no clamp, which is
+    ///   why the accumulator below advances by `trueDuration` unconditionally rather than
+    ///   by whatever length actually got inserted. (A previous version derived the
+    ///   accumulator from range *length*, which silently absorbed any head-clamp into every
+    ///   later segment's position — a permanent, progressively-compounding desync.)
     public static func insertions(plan: RenderPlan) -> [AudioInsertion] {
         var result: [AudioInsertion] = []
-        var at: Double = 0
+        var accumulatedEdited: Double = 0
 
         for index in plan.screenRanges.indices {
             let screenRange = plan.screenRanges[index]
             let micRange = index < plan.micRanges.count ? plan.micRanges[index] : nil
+            // `segmentDurations` and `screenRanges` are both built from the same
+            // `segments` array in `RenderPlan.init` (one `.map`, the other via
+            // `readRanges`, itself a `.map` over the identical array), so their counts
+            // always match exactly — no bounds guard needed here.
+            let trueDuration = plan.segmentDurations[index]
 
             let screenLength = screenRange.fileEnd - screenRange.fileStart
-            let micLength = micRange.map { $0.fileEnd - $0.fileStart } ?? 0
-
             if screenLength > 0 {
+                let missingHead = max(0, trueDuration - screenLength)
                 result.append(AudioInsertion(track: .screenAudio, fileStart: screenRange.fileStart,
-                                              duration: screenLength, at: at))
-            }
-            if let micRange, micLength > 0 {
-                result.append(AudioInsertion(track: .mic, fileStart: micRange.fileStart,
-                                              duration: micLength, at: at))
+                                              duration: screenLength, at: accumulatedEdited + missingHead))
             }
 
-            at += screenLength > 0 ? screenLength : micLength
+            if let micRange {
+                let micLength = micRange.fileEnd - micRange.fileStart
+                if micLength > 0 {
+                    let missingHead = max(0, trueDuration - micLength)
+                    result.append(AudioInsertion(track: .mic, fileStart: micRange.fileStart,
+                                                  duration: micLength, at: accumulatedEdited + missingHead))
+                }
+            }
+
+            // Always the segment's true edited length — never the (possibly clamped)
+            // range length — so a head-clamp on one segment never shifts any later one.
+            accumulatedEdited += trueDuration
         }
 
         return result

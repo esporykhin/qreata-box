@@ -117,7 +117,16 @@ public final class Exporter {
 
         try? FileManager.default.removeItem(at: outputURL)
         progress(ProgressMap.stage(0, into: stageRange))
-        try await session.export(to: outputURL, as: .mp4)
+        do {
+            try await session.export(to: outputURL, as: .mp4)
+        } catch {
+            // The export session can leave a partial/truncated file at `outputURL` if it
+            // fails or is cancelled mid-write; a half-written final output is worse than no
+            // output at all (a subsequent retry would otherwise silently "succeed" over a
+            // corrupt file, or the caller might mistake its mere existence for success).
+            try? FileManager.default.removeItem(at: outputURL)
+            throw error
+        }
         progress(ProgressMap.stage(1, into: stageRange))
     }
 
