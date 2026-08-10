@@ -18,14 +18,17 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
     /// didFinishRecordingTo:...)` tell "we asked for this" apart from an unprompted early
     /// finalize (see `unexpectedFinishError`).
     private var stopWasRequested = false
-    /// Set when `didFinishRecordingTo` fires without either continuation set — i.e. the
-    /// movie output finalized on its own, unprompted. Root-caused: attaching a live
-    /// `AVCaptureVideoPreviewLayer(session:)` to an *already-recording* session
-    /// reconfigures the capture graph, which was silently finalizing `camera.mp4` at
-    /// ~0.3s. Fixed at the source (`previewAttachment` now runs before
-    /// `output.startRecording`, see `attachPreviewIfNeeded`), but kept as a defensive
-    /// backstop: `stop()` surfaces this as a `writerFailed` instead of silently handing
-    /// back a near-empty file.
+    /// Set when `didFinishRecordingTo` fires without either continuation set (i.e. the
+    /// movie output finalized on its own, unprompted) AND that finalize is NOT
+    /// AVFoundation's documented benign case (`isSuccessfulFinish` — an error with
+    /// `AVErrorRecordingSuccessfullyFinishedKey == true`, e.g. a graph reconfiguration
+    /// that still produced a complete file). Originally added after a live repro of a
+    /// genuine truncation bug (attaching the preview to an already-recording session cut
+    /// `camera.mp4` to ~0.3s — fixed at the source, see `attachPreviewIfNeeded`); a
+    /// *second* repro then showed this same unprompted-finalize path firing benignly
+    /// (full 16.5MB file, `-11806 "Recording Stopped"` with the success key true) and
+    /// being misclassified as a failure — hence routing through `isSuccessfulFinish`
+    /// before ever setting this. `stop()` surfaces a non-nil value here as `writerFailed`.
     private var unexpectedFinishError: Error?
 
     /// The live capture session, exposed so a caller (the camera preview bubble) can hang
@@ -261,13 +264,28 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
         }
 
         // Neither continuation was set: the movie output finalized entirely on its own,
-        // without `stop()` ever being called. This is the exact signature of the
-        // preview-attach-reconfigures-the-graph bug — captured here as a defensive
-        // backstop even though `attachPreviewIfNeeded` now fixes it at the source.
+        // without `stop()` ever being called. This alone is not proof anything went
+        // wrong — a live repro showed this firing with a full-length, fully-written
+        // `camera.mp4` (16.5MB) and `error` set to `AVFoundationErrorDomain -11806`
+        // ("Recording Stopped") with `AVErrorRecordingSuccessfullyFinishedKey == true` in
+        // its `userInfo`: AVFoundation's documented benign case (see
+        // `isSuccessfulFinish`'s doc comment) — a graph reconfiguration event (e.g. the
+        // preview bubble's panel being hidden) can legitimately finalize a *complete*
+        // file this way. Route through the SAME `isSuccessfulFinish` check the
+        // `stopContinuation` branch above already uses, so "benign, file is complete" and
+        // "actually truncated/failed" are classified identically regardless of which
+        // branch handles them. Only a finalize that ISN'T the documented benign case
+        // remains a stored error.
         if !stopWasRequested {
-            let unexpected = error ?? RecordingError.writerFailed("recording ended unexpectedly")
-            FileLog.log("CameraTrackRecorderLive.fileOutput: camera recording ended unexpectedly: \(String(describing: unexpected))")
-            unexpectedFinishError = unexpected
+            if let error, !isSuccessfulFinish(error) {
+                FileLog.log("CameraTrackRecorderLive.fileOutput: camera recording ended unexpectedly: \(String(describing: error))")
+                unexpectedFinishError = error
+            } else if error == nil {
+                FileLog.log("CameraTrackRecorderLive.fileOutput: camera recording ended unexpectedly with no error — treating as failure")
+                unexpectedFinishError = RecordingError.writerFailed("recording ended unexpectedly")
+            } else {
+                FileLog.log("CameraTrackRecorderLive.fileOutput: finalize benign (successfully finished), файл полный")
+            }
         }
     }
 

@@ -1,6 +1,5 @@
 import AppKit
 import AVFoundation
-import Recorder
 
 /// Floating circular camera bubble shown while recording with the camera enabled — mirrors
 /// the classic screen-recorder "talking head" overlay. Lives outside the menu-bar popover
@@ -50,24 +49,26 @@ final class CameraPreviewWindowController {
         panel.orderFrontRegardless()
     }
 
-    /// Hiding the panel isn't enough to fully let go of the capture session: an
-    /// `AVCaptureVideoPreviewLayer(session:)` also holds a live connection into that
-    /// session's graph, independent of its layer hierarchy membership. To neutralize a
-    /// hypothesis raised by a stop-hang repro (the preview layer sharing
-    /// `CameraTrackRecorderLive`'s `AVCaptureSession` might keep that session's graph busy
-    /// and make `AVCaptureMovieFileOutput.stopRecording()`'s delegate callback behave
-    /// differently), explicitly detach the layer from the session (`layer.session = nil`)
-    /// *before* removing it from its superlayer — and, critically, before
-    /// `RecorderViewModel.stopRecording()` goes on to await the session's own `stop()`
-    /// (this call already happens first there; see that call site's comment).
+    /// Just hides the panel — deliberately does NOT touch `previewLayer.session`.
+    ///
+    /// An earlier version eagerly cleared it here (`previewLayer.session = nil`, then
+    /// removed the layer from its superlayer) to neutralize a stop-hang hypothesis: the
+    /// preview layer sharing `CameraTrackRecorderLive`'s `AVCaptureSession` might keep
+    /// that session's graph busy and make `AVCaptureMovieFileOutput.stopRecording()`'s
+    /// delegate callback behave differently. That hypothesis is now proven not just
+    /// unnecessary but actively harmful: detaching the layer from a session that's still
+    /// recording is itself a capture-graph reconfiguration event, and a live repro caught
+    /// it triggering exactly the kind of early `AVCaptureMovieFileOutput` finalize this
+    /// whole recorder has been chasing (in that repro the finalize happened to be benign —
+    /// a complete file — but the underlying mechanism is exactly the "reconfiguring an
+    /// active session's graph can finalize the movie output" class of bug that motivated
+    /// `CameraTrackRecorderLive.attachPreviewIfNeeded`'s reordering in the first place, so
+    /// there is no reason to court it here too). The layer is simply replaced wholesale
+    /// the next time `show(session:)` runs (which already clears old sublayers first) —
+    /// or, if the camera track itself is being torn down, dies along with the session/app
+    /// state naturally. No explicit detach needed.
     private func hide() {
         panel?.orderOut(nil)
-        if let previewLayer {
-            FileLog.log("CameraPreviewWindowController.hide: detaching preview layer from capture session")
-            previewLayer.session = nil
-            previewLayer.removeFromSuperlayer()
-        }
-        previewLayer = nil
     }
 
     private func makePanel() -> NSPanel {
