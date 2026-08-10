@@ -1,3 +1,4 @@
+import AppKit
 import EditModel
 import SwiftUI
 
@@ -20,14 +21,30 @@ public struct TimelineView: View {
     @State private var wasPlayingBeforeScrub = false
     @State private var isScrubbingPlayhead = false
 
+    /// The dragged zoom region's values as of the moment its drag began — every
+    /// `onChanged` recomputes the new start/end from THIS frozen snapshot plus the total
+    /// drag delta (`value.location` vs `value.startLocation`, both from the same
+    /// `DragGesture`), rather than compounding incremental deltas onto the live value.
+    /// Mirrors `PreviewPlayerView`'s `cameraDragStartPercent` pattern. `nil` when no zoom
+    /// drag (move or resize) is in flight.
+    @State private var zoomDragStartRegion: ZoomRegion?
+    @State private var isHoveringLeadingTrimHandle = false
+    @State private var isHoveringTrailingTrimHandle = false
+
     private static let badgeHeight: CGFloat = 16
     private static let trackHeight: CGFloat = 40
     private static let rowSpacing: CGFloat = 6
-    private static let handleWidth: CGFloat = 8
+    /// Segment trim handle hit-zone width — 6pt per the direct-manipulation spec (zoom
+    /// badges use a separate, slightly wider `zoomEdgeHitWidth`).
+    private static let handleWidth: CGFloat = 6
     /// Visual inset applied to each drawn segment/badge rect so adjoining blocks read as
     /// separated by a ~2pt gap, without touching `TimelineGeometry`'s pixel math.
     private static let segmentGapInset: CGFloat = 1
     private static let trackCoordinateSpace = "qreata.timelineTrack"
+    /// Zoom-badge edge resize hit zone width, and the minimum rendered badge width before
+    /// its duration label is shown (avoids cramming text into a sliver).
+    private static let zoomEdgeHitWidth: CGFloat = 8
+    private static let zoomDurationLabelMinWidth: CGFloat = 24
 
     public init(viewModel: EditorViewModel, player: PlayerController) {
         self.viewModel = viewModel
@@ -136,15 +153,133 @@ public struct TimelineView: View {
             rulerSeekLayer(geometry: geometry)
 
             ForEach(rects, id: \.id) { item in
-                Capsule(style: .continuous)
-                    .fill(viewModel.selectedZoomRegionID == item.id
-                          ? Theme.amber : Theme.amber.opacity(0.55))
-                    .frame(width: max(item.rect.width - Self.segmentGapInset * 2, 2), height: item.rect.height)
-                    .position(x: item.rect.midX, y: item.rect.midY)
-                    .onTapGesture { viewModel.selectedZoomRegionID = item.id }
+                if let region = viewModel.state.zoomRegions.first(where: { $0.id == item.id }) {
+                    zoomBadge(region: region, rect: item.rect, geometry: geometry)
+                }
             }
         }
         .frame(height: Self.badgeHeight)
+    }
+
+    /// A zoom region rendered as a draggable amber badge: the body moves the whole region
+    /// (preserving duration), the two edges resize it, and — when the resulting rect is
+    /// wide enough — its duration is shown as a small monospaced label. Selected badges
+    /// get a brighter fill, a white border, and visible edge-grip handles (both edges are
+    /// always hit-testable for resize; the visible grip lines only render when selected,
+    /// matching the segment trim handles' hover/selection-revealed style below).
+    private func zoomBadge(region: ZoomRegion, rect: CGRect, geometry: TimelineGeometry) -> some View {
+        let isSelected = viewModel.selectedZoomRegionID == region.id
+        let width = max(rect.width - Self.segmentGapInset * 2, 2)
+        let duration = region.endTime - region.startTime
+
+        return ZStack {
+            Capsule(style: .continuous)
+                .fill(isSelected ? Theme.amber : Theme.amber.opacity(0.55))
+                .overlay(
+                    Capsule(style: .continuous)
+                        .stroke(Color.white.opacity(isSelected ? 0.9 : 0), lineWidth: 1.5)
+                )
+                .contentShape(Capsule())
+                .onTapGesture { viewModel.selectedZoomRegionID = region.id }
+                .gesture(zoomBodyDragGesture(region: region, geometry: geometry))
+
+            if width >= Self.zoomDurationLabelMinWidth {
+                Text(formatZoomDuration(duration))
+                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.black.opacity(0.75))
+                    .lineLimit(1)
+                    .allowsHitTesting(false)
+            }
+
+            HStack {
+                zoomEdgeHandle(edge: .leading, region: region, geometry: geometry, visible: isSelected)
+                Spacer(minLength: 0)
+                zoomEdgeHandle(edge: .trailing, region: region, geometry: geometry, visible: isSelected)
+            }
+        }
+        .frame(width: width, height: rect.height)
+        .position(x: rect.midX, y: rect.midY)
+    }
+
+    /// Moves the whole region: drag delta (px → edited seconds, via `geometry`) is
+    /// converted to a source-time shift by `ZoomDragMath.move`, applied to the frozen
+    /// `zoomDragStartRegion` snapshot — never compounded onto the live value, which would
+    /// drift/overshoot as `updateZoomRegion` re-renders mid-drag.
+    private func zoomBodyDragGesture(region: ZoomRegion, geometry: TimelineGeometry) -> some Gesture {
+        DragGesture(minimumDistance: 2, coordinateSpace: .named(Self.trackCoordinateSpace))
+            .onChanged { value in
+                let start = beginZoomDragIfNeeded(region: region)
+                let deltaEdited = geometry.editedTime(forX: value.location.x) - geometry.editedTime(forX: value.startLocation.x)
+                let (newStart, newEnd) = ZoomDragMath.move(startTime: start.startTime, endTime: start.endTime,
+                                                           deltaEditedSeconds: deltaEdited,
+                                                           segments: viewModel.state.segments)
+                viewModel.updateZoomRegion(id: region.id) { $0.startTime = newStart; $0.endTime = newEnd }
+            }
+            .onEnded { _ in zoomDragStartRegion = nil }
+    }
+
+    private enum ZoomEdge { case leading, trailing }
+
+    /// An 8pt-wide resize hit zone at one edge of a zoom badge; renders a thin visible
+    /// grip line only while `visible` (selected), same rationale as the segment trim
+    /// handles. Always hit-testable regardless of `visible` so a resize can start the
+    /// instant the badge becomes selected (drag begin selects it — see
+    /// `beginZoomDragIfNeeded`).
+    private func zoomEdgeHandle(edge: ZoomEdge, region: ZoomRegion, geometry: TimelineGeometry,
+                                visible: Bool) -> some View {
+        ZStack {
+            Color.clear
+            if visible {
+                Rectangle().fill(Color.white.opacity(0.9)).frame(width: 2)
+            }
+        }
+        .frame(width: Self.zoomEdgeHitWidth)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            if hovering { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.trackCoordinateSpace))
+                .onChanged { value in
+                    let start = beginZoomDragIfNeeded(region: region)
+                    let deltaEdited = geometry.editedTime(forX: value.location.x) - geometry.editedTime(forX: value.startLocation.x)
+                    let resized: (startTime: Double, endTime: Double)
+                    switch edge {
+                    case .leading:
+                        resized = ZoomDragMath.resizeStart(startTime: start.startTime, endTime: start.endTime,
+                                                           deltaEditedSeconds: deltaEdited,
+                                                           segments: viewModel.state.segments)
+                    case .trailing:
+                        resized = ZoomDragMath.resizeEnd(startTime: start.startTime, endTime: start.endTime,
+                                                         deltaEditedSeconds: deltaEdited,
+                                                         segments: viewModel.state.segments)
+                    }
+                    viewModel.updateZoomRegion(id: region.id) {
+                        $0.startTime = resized.startTime
+                        $0.endTime = resized.endTime
+                    }
+                }
+                .onEnded { _ in zoomDragStartRegion = nil }
+        )
+    }
+
+    /// Freezes `zoomDragStartRegion` on the first `onChanged` of a zoom-badge drag
+    /// (move or resize) and selects the region — dragging an unselected badge selects it
+    /// immediately, matching direct-manipulation tools like Screen Studio. Returns the
+    /// frozen snapshot (capturing it here, rather than at the call site, keeps
+    /// `zoomBodyDragGesture`/`zoomEdgeHandle` from needing to duplicate the "is this the
+    /// first change event" check).
+    private func beginZoomDragIfNeeded(region: ZoomRegion) -> ZoomRegion {
+        if let existing = zoomDragStartRegion, existing.id == region.id {
+            return existing
+        }
+        zoomDragStartRegion = region
+        viewModel.selectedZoomRegionID = region.id
+        return region
+    }
+
+    private func formatZoomDuration(_ seconds: Double) -> String {
+        String(format: "%.1fс", seconds)
     }
 
     /// Tap-or-drag-to-seek layer spanning this row's full width, doubling as both "empty
@@ -199,10 +334,12 @@ public struct TimelineView: View {
                     .onTapGesture { selectedSegmentID = item.id }
             }
             if let first = rects.first {
-                trimHandle(edge: .leading, x: first.rect.minX, height: first.rect.height, geometry: geometry)
+                trimHandle(edge: .leading, x: first.rect.minX, height: first.rect.height,
+                          geometry: geometry, isSegmentSelected: selectedSegmentID == first.id)
             }
             if let last = rects.last {
-                trimHandle(edge: .trailing, x: last.rect.maxX, height: last.rect.height, geometry: geometry)
+                trimHandle(edge: .trailing, x: last.rect.maxX, height: last.rect.height,
+                          geometry: geometry, isSegmentSelected: selectedSegmentID == last.id)
             }
         }
         .frame(height: Self.trackHeight)
@@ -220,16 +357,43 @@ public struct TimelineView: View {
     /// Draggable handle at the outer edge of the very first/last segment. Only the
     /// overall clip start/end are trimmable this way — trimming an interior segment
     /// boundary would require also moving its neighbor, which is out of scope here.
+    ///
+    /// The hit zone (`Self.handleWidth`, 8pt — kept wide enough to grab comfortably) is
+    /// always active; the visible grip — two short vertical lines, like a standard resize
+    /// grabber — only renders while hovering or while the handle's own segment is
+    /// selected, so the timeline doesn't default to two permanent solid white bars at
+    /// every edge. `.onHover` also pushes/pops `NSCursor.resizeLeftRight` for direct
+    /// feedback that the edge is draggable.
     private func trimHandle(edge: HorizontalEdge, x: CGFloat, height: CGFloat,
-                            geometry: TimelineGeometry) -> some View {
-        Rectangle()
-            .fill(Color.white.opacity(0.9))
-            .frame(width: Self.handleWidth, height: height)
-            .position(x: x, y: height / 2)
-            .gesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.trackCoordinateSpace))
-                    .onChanged { value in applyTrim(edge: edge, dragX: value.location.x, geometry: geometry) }
-            )
+                            geometry: TimelineGeometry, isSegmentSelected: Bool) -> some View {
+        let isHovering = edge == .leading ? isHoveringLeadingTrimHandle : isHoveringTrailingTrimHandle
+        let showGrip = isHovering || isSegmentSelected
+
+        return ZStack {
+            Color.clear
+            if showGrip {
+                HStack(spacing: 2) {
+                    Rectangle().fill(Color.white.opacity(0.9)).frame(width: 1.5)
+                    Rectangle().fill(Color.white.opacity(0.9)).frame(width: 1.5)
+                }
+                .frame(height: min(height, 20))
+            }
+        }
+        .frame(width: Self.handleWidth, height: height)
+        .contentShape(Rectangle())
+        .position(x: x, y: height / 2)
+        .onHover { hovering in
+            if edge == .leading {
+                isHoveringLeadingTrimHandle = hovering
+            } else {
+                isHoveringTrailingTrimHandle = hovering
+            }
+            if hovering { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.trackCoordinateSpace))
+                .onChanged { value in applyTrim(edge: edge, dragX: value.location.x, geometry: geometry) }
+        )
     }
 
     /// Converts a drag's pixel x (in track coordinates) into a new source-time
