@@ -109,9 +109,13 @@ struct EditorWindowLoaderView: View {
             let manifest = vm.manifest
             let screenURL = store.mediaURL(in: projectURL, file: manifest.screenFile)
             let cameraURL = manifest.cameraFile.map { store.mediaURL(in: projectURL, file: $0) }
+            let micURL = manifest.micFile.map { store.mediaURL(in: projectURL, file: $0) }
             let controller = PlayerController(viewModel: vm, screenURL: screenURL, cameraURL: cameraURL,
+                                              micURL: micURL,
                                               screenStartHostTime: manifest.screenStartHostTime,
-                                              cameraStartHostTime: manifest.cameraStartHostTime)
+                                              cameraStartHostTime: manifest.cameraStartHostTime,
+                                              micStartHostTime: manifest.micStartHostTime,
+                                              sessionStartHostTime: manifest.sessionStartHostTime)
             viewModel = vm
             player = controller
         } catch {

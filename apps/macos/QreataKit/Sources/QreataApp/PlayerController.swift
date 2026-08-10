@@ -2,21 +2,34 @@ import AVFoundation
 import EditModel
 import Foundation
 
-/// Drives the two `AVPlayer`s behind the editor preview: the screen recording (always
-/// present, carries the audio) and an optional camera recording (muted — audio comes
-/// from the screen track today, mic mixing lands later). Not unit-tested — this is thin
-/// AVFoundation plumbing exercised by the manual smoke test (Task 9); excluded from the
-/// coverage gate.
+/// Drives the `AVPlayer`s behind the editor preview: the screen recording (always
+/// present, carries the system-audio track), an optional camera recording (muted —
+/// its own audio isn't used), and an optional mic recording (audible, carries the
+/// voice track). Not unit-tested — this is thin AVFoundation plumbing exercised by the
+/// manual smoke test (Task 9); excluded from the coverage gate.
+///
+/// ## Timebase
+/// `EditState` (segments, zoom regions, the playhead) is expressed in **session time**
+/// — t=0 at `sessionStartHostTime`. Each recorded file's own t=0 is its own track's
+/// start host time instead, which is almost never the same instant: tracks can start
+/// capturing seconds apart (e.g. the screen track often starts before the camera/mic
+/// tracks, or before the session is considered "started"). So a session time `t` lands
+/// at file time `t + leadIn`, where `leadIn = max(0, sessionStartHostTime -
+/// trackStartHostTime)` is that track's head start. `leadIn` is 0 (no offset) whenever
+/// the manifest lacks the anchors needed to compute it, preserving old behavior for
+/// projects recorded before these anchors existed.
 @MainActor
 public final class PlayerController: ObservableObject {
     @Published public private(set) var isPlaying: Bool = false
 
     public let screenPlayer: AVPlayer
     public let cameraPlayer: AVPlayer?
+    public let micPlayer: AVPlayer?
 
     private let viewModel: EditorViewModel
-    private let screenStartHostTime: Double?
-    private let cameraStartHostTime: Double?
+    private let screenLeadIn: Double
+    private let cameraLeadIn: Double
+    private let micLeadIn: Double
     private var timeObserverToken: Any?
 
     /// How far (in seconds) the observed source time may drift from the edited timeline's
@@ -26,11 +39,13 @@ public final class PlayerController: ObservableObject {
     /// How close to the end of the edited timeline counts as "reached the end" (pause).
     private static let endOfTimelineTolerance: Double = 0.05
 
-    public init(viewModel: EditorViewModel, screenURL: URL, cameraURL: URL?,
-                screenStartHostTime: Double?, cameraStartHostTime: Double?) {
+    public init(viewModel: EditorViewModel, screenURL: URL, cameraURL: URL?, micURL: URL? = nil,
+                screenStartHostTime: Double?, cameraStartHostTime: Double?,
+                micStartHostTime: Double? = nil, sessionStartHostTime: Double? = nil) {
         self.viewModel = viewModel
-        self.screenStartHostTime = screenStartHostTime
-        self.cameraStartHostTime = cameraStartHostTime
+        self.screenLeadIn = Self.leadIn(sessionStart: sessionStartHostTime, trackStart: screenStartHostTime)
+        self.cameraLeadIn = Self.leadIn(sessionStart: sessionStartHostTime, trackStart: cameraStartHostTime)
+        self.micLeadIn = Self.leadIn(sessionStart: sessionStartHostTime, trackStart: micStartHostTime)
         self.screenPlayer = AVPlayer(url: screenURL)
 
         if let cameraURL {
@@ -41,10 +56,18 @@ public final class PlayerController: ObservableObject {
             self.cameraPlayer = nil
         }
 
+        if let micURL {
+            let mic = AVPlayer(url: micURL)
+            mic.volume = 1.0
+            self.micPlayer = mic
+        } else {
+            self.micPlayer = nil
+        }
+
         let interval = CMTime(seconds: 1.0 / 30.0, preferredTimescale: 600)
         timeObserverToken = screenPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             MainActor.assumeIsolated {
-                self?.handleTick(sourceTime: time.seconds)
+                self?.handleTick(fileTime: time.seconds)
             }
         }
     }
@@ -55,32 +78,47 @@ public final class PlayerController: ObservableObject {
         }
     }
 
+    /// A track's head start relative to session zero: how much of its file plays out
+    /// before the session (and thus the edited timeline) begins. Zero whenever either
+    /// anchor is missing (older manifests) or the track actually starts at or after
+    /// session zero.
+    private static func leadIn(sessionStart: Double?, trackStart: Double?) -> Double {
+        guard let sessionStart, let trackStart else { return 0 }
+        return max(0, sessionStart - trackStart)
+    }
+
     // MARK: - Transport
 
     public func play() {
-        syncCamera(toScreenSource: screenPlayer.currentTime().seconds)
+        let sessionSource = screenPlayer.currentTime().seconds - screenLeadIn
+        syncCamera(toSessionSource: sessionSource)
+        syncMic(toSessionSource: sessionSource)
         screenPlayer.play()
         cameraPlayer?.play()
+        micPlayer?.play()
         isPlaying = true
     }
 
     public func pause() {
         screenPlayer.pause()
         cameraPlayer?.pause()
+        micPlayer?.pause()
         isPlaying = false
     }
 
     public func seek(toEdited edited: Double) {
         let sourceTime = Timeline.sourceTime(forEdited: edited, in: viewModel.state.segments)
-        seekScreen(toSource: sourceTime)
-        syncCamera(toScreenSource: sourceTime)
+        seekScreen(toSessionSource: sourceTime)
+        syncCamera(toSessionSource: sourceTime)
+        syncMic(toSessionSource: sourceTime)
         viewModel.playheadEdited = edited
     }
 
     // MARK: - Tick handling
 
-    private func handleTick(sourceTime: Double) {
-        guard sourceTime.isFinite else { return }
+    private func handleTick(fileTime: Double) {
+        guard fileTime.isFinite else { return }
+        let sourceTime = fileTime - screenLeadIn
         let segments = viewModel.state.segments
         let editedTime = Timeline.editedTime(forSource: sourceTime, in: segments)
         viewModel.playheadEdited = editedTime
@@ -90,8 +128,9 @@ public final class PlayerController: ObservableObject {
         // source time the edited position actually maps to.
         let expectedSource = Timeline.sourceTime(forEdited: editedTime, in: segments)
         if abs(sourceTime - expectedSource) > Self.segmentSkipTolerance {
-            seekScreen(toSource: expectedSource)
-            syncCamera(toScreenSource: expectedSource)
+            seekScreen(toSessionSource: expectedSource)
+            syncCamera(toSessionSource: expectedSource)
+            syncMic(toSessionSource: expectedSource)
         }
 
         if isPlaying, editedTime >= viewModel.editedDuration - Self.endOfTimelineTolerance {
@@ -101,26 +140,24 @@ public final class PlayerController: ObservableObject {
 
     // MARK: - Seeking helpers
 
-    private func seekScreen(toSource sourceTime: Double) {
-        let target = CMTime(seconds: sourceTime, preferredTimescale: 600)
+    private func seekScreen(toSessionSource sessionSource: Double) {
+        let target = CMTime(seconds: sessionSource + screenLeadIn, preferredTimescale: 600)
         screenPlayer.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
-    /// Positions the camera player so it stays in sync with the screen player, using the
-    /// recording-time host-clock anchors from the manifest when both are present.
-    ///
-    /// A wall-clock instant seen at screen source time `ts` happened at host time
-    /// `screenAnchor + ts`. The camera frame for that same instant is at camera source
-    /// time `(screenAnchor + ts) - cameraAnchor`, i.e. `ts - (cameraAnchor - screenAnchor)`.
-    private func syncCamera(toScreenSource screenSource: Double) {
+    /// Positions the camera player so it stays in sync with the screen player, at the
+    /// same session-time instant.
+    private func syncCamera(toSessionSource sessionSource: Double) {
         guard let cameraPlayer else { return }
-        let cameraTime: Double
-        if let screenAnchor = screenStartHostTime, let cameraAnchor = cameraStartHostTime {
-            cameraTime = max(0, screenSource - (cameraAnchor - screenAnchor))
-        } else {
-            cameraTime = screenSource
-        }
-        let target = CMTime(seconds: cameraTime, preferredTimescale: 600)
+        let target = CMTime(seconds: max(0, sessionSource) + cameraLeadIn, preferredTimescale: 600)
         cameraPlayer.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    /// Positions the mic player so it stays in sync with the screen player, at the same
+    /// session-time instant.
+    private func syncMic(toSessionSource sessionSource: Double) {
+        guard let micPlayer else { return }
+        let target = CMTime(seconds: max(0, sessionSource) + micLeadIn, preferredTimescale: 600)
+        micPlayer.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
     }
 }
