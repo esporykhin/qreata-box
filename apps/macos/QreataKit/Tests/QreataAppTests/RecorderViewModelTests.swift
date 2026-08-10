@@ -70,7 +70,7 @@ final class RecorderViewModelTests: XCTestCase {
         try? FileManager.default.removeItem(at: tempDir)
     }
 
-    func test_startRecording_whenSessionFailsToStart_movesToErrorPhaseWithRussianMessage() async {
+    func test_startRecording_whenScreenPermissionDenied_movesToErrorPhaseWithPermissionKindAndSettingsMessage() async {
         let tempDir = makeTempDirectory()
         let fake = FakeSessionHandle()
         fake.startError = RecordingError.permissionDenied("screen")
@@ -81,8 +81,48 @@ final class RecorderViewModelTests: XCTestCase {
         guard case .error(let message) = sut.phase else {
             return XCTFail("expected .error, got \(sut.phase)")
         }
-        XCTAssertFalse(message.isEmpty)
+        XCTAssertEqual(message,
+            "Нет разрешения на запись экрана. Включите Qreata в Настройках → Конфиденциальность → Запись экрана и перезапустите приложение.")
+        XCTAssertEqual(sut.lastErrorKind, .permission)
         XCTAssertNil(sut.lastProjectURL)
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    /// Camera/mic permission denials still land in `.error`, but must NOT classify as
+    /// `.permission` — that kind exists specifically to gate the "Открыть настройки →
+    /// Запись экрана" shortcut, which would be the wrong settings pane for these.
+    func test_startRecording_whenCameraPermissionDenied_movesToErrorPhaseWithOtherKind() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        fake.startError = RecordingError.permissionDenied("camera")
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+
+        await sut.startRecording()
+
+        guard case .error(let message) = sut.phase else {
+            return XCTFail("expected .error, got \(sut.phase)")
+        }
+        XCTAssertFalse(message.isEmpty)
+        XCTAssertEqual(sut.lastErrorKind, .other)
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_stopRecording_whenScreenPermissionDenied_movesToErrorPhaseWithPermissionKind() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        await sut.startRecording()
+        fake.stopError = RecordingError.permissionDenied("screen")
+
+        let result = await sut.stopRecording()
+
+        XCTAssertNil(result)
+        guard case .error = sut.phase else {
+            return XCTFail("expected .error, got \(sut.phase)")
+        }
+        XCTAssertEqual(sut.lastErrorKind, .permission)
 
         try? FileManager.default.removeItem(at: tempDir)
     }

@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import AVFoundation
+import CoreGraphics
 import Foundation
 @preconcurrency import Recorder
 
@@ -41,6 +42,7 @@ public final class SessionHandleLive: SessionHandle {
     /// here. The parameter exists purely to satisfy `SessionHandle`'s shape for fakes in
     /// tests.
     public func start(projectURL: URL, dimensions: Dimensions) async throws {
+        try ensureScreenCaptureAccess()
         let display = try await resolveDisplay()
         let resolvedDimensions = configuration.dimensions(nativeWidth: display.width,
                                                            nativeHeight: display.height,
@@ -56,6 +58,20 @@ public final class SessionHandleLive: SessionHandle {
 
         try await session.start(projectURL: projectURL, dimensions: resolvedDimensions)
         startCursorTracking(for: session)
+    }
+
+    /// Checked (and, if needed, requested) *before* anything here touches
+    /// `SCShareableContent`. On this OS a denied/not-yet-granted screen-recording TCC state
+    /// doesn't reliably surface from `SCShareableContent.current` as
+    /// `SCStreamError.userDeclined` — it can land as a generic failure that used to get
+    /// misclassified as `.deviceUnavailable` ("Устройство записи недоступно") instead of a
+    /// permission error. Checking `CGPreflightScreenCaptureAccess()` up front sidesteps
+    /// that mapping ambiguity entirely and guarantees the system permission prompt actually
+    /// fires (via `CGRequestScreenCaptureAccess()`) instead of silently failing later.
+    private func ensureScreenCaptureAccess() throws {
+        guard !CGPreflightScreenCaptureAccess() else { return }
+        _ = CGRequestScreenCaptureAccess()
+        throw RecordingError.permissionDenied("screen")
     }
 
     /// Resolves the user-selected display (falling back to the main display if the

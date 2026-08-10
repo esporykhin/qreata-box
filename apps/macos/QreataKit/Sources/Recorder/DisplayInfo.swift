@@ -88,16 +88,32 @@ public struct DisplayInfo: Equatable, Sendable {
     }
 }
 
-/// Mirrors `ScreenTrackRecorderLive`'s `mapStartError` precision: only a declined/TCC-denied
-/// SCK error maps to `.permissionDenied`; every other `SCShareableContent` failure (e.g. no
+/// Shared by `DisplayInfo`'s `mapShareableContentError` and `ScreenTrackRecorderLive`'s
+/// `mapStartError` (kept in sync — see that type's doc comment): only a declined/TCC-denied
+/// `SCShareableContent`/SCK failure maps to `.permissionDenied`; every other failure (no
 /// displays connected, SCK internal error) maps to `.deviceUnavailable` with the underlying
 /// description instead of being lumped into permission-denied.
-private func mapShareableContentError(_ error: Error) -> RecordingError {
+///
+/// `SCStreamError.Code.userDeclined` is the documented signal, but in the field a denied/
+/// not-yet-granted screen-recording TCC state hasn't reliably come back that way — it can
+/// surface as a different `SCStreamError` code, or a generic `SCShareableContent` failure
+/// whose `localizedDescription` mentions the TCC denial. Treating both forms as a
+/// permission error (instead of only the exact `.userDeclined` code) avoids misclassifying
+/// a real permission problem as "device unavailable".
+func isScreenPermissionError(_ error: Error) -> Bool {
     let nsError = error as NSError
     if nsError.domain == SCStreamError.errorDomain,
        let code = SCStreamError.Code(rawValue: nsError.code),
        code == .userDeclined {
-        return .permissionDenied("screen")
+        return true
     }
-    return .deviceUnavailable(nsError.localizedDescription)
+    let description = nsError.localizedDescription.lowercased()
+    return description.contains("tcc") || description.contains("declined")
+}
+
+private func mapShareableContentError(_ error: Error) -> RecordingError {
+    guard isScreenPermissionError(error) else {
+        return .deviceUnavailable((error as NSError).localizedDescription)
+    }
+    return .permissionDenied("screen")
 }

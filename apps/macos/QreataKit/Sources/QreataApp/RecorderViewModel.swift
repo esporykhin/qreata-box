@@ -11,6 +11,14 @@ public enum RecorderPhase: Equatable {
     case error(String)
 }
 
+/// Coarse classification of an `.error` phase, so the UI can offer a targeted recovery
+/// action (an "Открыть настройки" button) only when the failure is actually a screen-
+/// recording permission problem, without the view re-parsing the Russian message string.
+public enum RecordingErrorKind: Equatable {
+    case permission
+    case other
+}
+
 /// Seam between `RecorderViewModel` and the actual recording machinery. The live
 /// implementation (`SessionHandleLive`) wraps `DisplayInfo` + `RecordingSession` + live
 /// track recorders + cursor polling; tests substitute a fake so the view model can be
@@ -41,6 +49,8 @@ public final class RecorderViewModel: ObservableObject {
     /// `nil` means the main display.
     @Published public var selectedDisplayID: CGDirectDisplayID?
     @Published public private(set) var lastProjectURL: URL?
+    /// Set alongside `phase = .error(...)`; `nil` whenever `phase` isn't `.error`.
+    @Published public private(set) var lastErrorKind: RecordingErrorKind?
 
     /// Shows/hides the floating camera preview bubble. Called with the live capture
     /// session on record start (when `cameraEnabled`) and with `nil` on stop/cancel.
@@ -87,13 +97,14 @@ public final class RecorderViewModel: ObservableObject {
             // testable); this placeholder only exists to satisfy the protocol shape.
             try await handle.start(projectURL: projectURL, dimensions: Dimensions(width: 0, height: 0))
             session = handle
+            lastErrorKind = nil
             phase = .recording(started: now())
             if cameraEnabled {
                 cameraPreviewPresenter?(handle.cameraPreviewSession)
             }
         } catch {
             session = nil
-            phase = .error(errorMessage(for: error))
+            fail(with: error)
         }
     }
 
@@ -106,10 +117,11 @@ public final class RecorderViewModel: ObservableObject {
         do {
             let url = try await session.stop()
             lastProjectURL = url
+            lastErrorKind = nil
             phase = .idle
             return url
         } catch {
-            phase = .error(errorMessage(for: error))
+            fail(with: error)
             return nil
         }
     }
@@ -123,6 +135,7 @@ public final class RecorderViewModel: ObservableObject {
         self.session = nil
         cameraPreviewPresenter?(nil)
         await session.cancel()
+        lastErrorKind = nil
         phase = .idle
     }
 
@@ -133,11 +146,31 @@ public final class RecorderViewModel: ObservableObject {
         return "\(formatter.string(from: now())).qreataproj"
     }
 
+    /// Sets `lastErrorKind` and `phase` together so they can never disagree about whether
+    /// the current `.error` is a screen-recording permission problem.
+    private func fail(with error: Error) {
+        lastErrorKind = errorKind(for: error)
+        phase = .error(errorMessage(for: error))
+    }
+
+    /// Only the screen-permission case is classified as `.permission` — a denied camera/mic
+    /// permission still lands in `.error`, but doesn't offer the "Открыть настройки →
+    /// Запись экрана" shortcut, which would be misleading for those.
+    private func errorKind(for error: Error) -> RecordingErrorKind {
+        guard let recordingError = error as? RecordingError,
+              case .permissionDenied("screen") = recordingError else {
+            return .other
+        }
+        return .permission
+    }
+
     private func errorMessage(for error: Error) -> String {
         guard let recordingError = error as? RecordingError else {
             return "Не удалось начать запись: \(error.localizedDescription)"
         }
         switch recordingError {
+        case .permissionDenied("screen"):
+            return "Нет разрешения на запись экрана. Включите Qreata в Настройках → Конфиденциальность → Запись экрана и перезапустите приложение."
         case .permissionDenied:
             return "Нет разрешения на запись. Проверьте настройки конфиденциальности."
         case .deviceUnavailable:

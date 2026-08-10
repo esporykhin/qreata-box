@@ -395,14 +395,13 @@ private func isCompleteVideoFrame(_ sampleBuffer: CMSampleBuffer) -> Bool {
     return status == .complete
 }
 
+/// Delegates to `isScreenPermissionError` (`DisplayInfo.swift`) so the two independent
+/// SCK-error call sites in this module stay in sync on what counts as a permission failure.
 private func mapStartError(_ error: Error) -> RecordingError {
-    let nsError = error as NSError
-    if nsError.domain == SCStreamError.errorDomain,
-       let code = SCStreamError.Code(rawValue: nsError.code),
-       code == .userDeclined {
-        return .permissionDenied("screen")
+    guard isScreenPermissionError(error) else {
+        return .deviceUnavailable((error as NSError).localizedDescription)
     }
-    return .deviceUnavailable(nsError.localizedDescription)
+    return .permissionDenied("screen")
 }
 
 private extension ScreenTrackRecorderLive {

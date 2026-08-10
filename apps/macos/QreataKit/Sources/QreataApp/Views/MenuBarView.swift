@@ -107,6 +107,13 @@ public struct MenuBarView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.danger)
 
+            if viewModel.lastErrorKind == .permission {
+                Button("Открыть настройки") {
+                    PermissionsServiceLive().openSettings(for: .screen)
+                }
+                .buttonStyle(.qreataSecondary)
+            }
+
             Button("Начать запись") { showingSetup = true }
                 .buttonStyle(.qreataPrimary)
 
