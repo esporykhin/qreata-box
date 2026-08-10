@@ -1,6 +1,7 @@
 import AVFoundation
 import EditModel
 import Foundation
+import Recorder
 
 /// Drives the `AVPlayer`s behind the editor preview: the screen recording (always
 /// present, carries the system-audio track), an optional camera recording (muted —
@@ -42,6 +43,10 @@ public final class PlayerController: ObservableObject {
     private let cameraLeadIn: Double
     private let micLeadIn: Double
     private var timeObserverToken: Any?
+    /// Fires once a second while `isPlaying`, logging screen/camera rate + camera
+    /// position — diagnostics for the camera-bubble-stays-static bug (see `play()`'s doc
+    /// comment). Started in `play()`, stopped in `pause()`/`deinit`.
+    private var diagnosticsTimer: Timer?
 
     /// How far (in seconds) the observed source time may drift from the edited timeline's
     /// expected source time before we treat it as "inside a cut" and seek past it.
@@ -62,6 +67,13 @@ public final class PlayerController: ObservableObject {
         if let cameraURL {
             let camera = AVPlayer(url: cameraURL)
             camera.isMuted = true
+            // A known `AVPlayer` gotcha: with this left at its default (`true`), the
+            // player can sit in `.waitingToPlayAtSpecifiedRate` (rate 0) indefinitely after
+            // `.play()`/`.seek()` if it judges playback likely to stall — e.g. a shorter or
+            // differently-encoded file than the one driving the UI's sense of "playing".
+            // Diagnostics (`logCameraPlaybackState`) log `reasonForWaitingToPlay` to catch
+            // this class of issue directly if it recurs.
+            camera.automaticallyWaitsToMinimizeStalling = false
             self.cameraPlayer = camera
         } else {
             self.cameraPlayer = nil
@@ -70,9 +82,20 @@ public final class PlayerController: ObservableObject {
         if let micURL {
             let mic = AVPlayer(url: micURL)
             mic.volume = 1.0
+            mic.automaticallyWaitsToMinimizeStalling = false
             self.micPlayer = mic
         } else {
             self.micPlayer = nil
+        }
+
+        if let cameraURL {
+            // Fire-and-forget: logs whether AVFoundation itself considers the recorded
+            // camera file playable at all, without blocking this (synchronous) init.
+            Task.detached(priority: .utility) {
+                let asset = AVURLAsset(url: cameraURL)
+                let playable = (try? await asset.load(.isPlayable)) ?? false
+                FileLog.log("PlayerController.init: camera asset isPlayable=\(playable) url=\(cameraURL.lastPathComponent)")
+            }
         }
 
         let interval = CMTime(seconds: 1.0 / 30.0, preferredTimescale: 600)
@@ -87,6 +110,7 @@ public final class PlayerController: ObservableObject {
         if let timeObserverToken {
             screenPlayer.removeTimeObserver(timeObserverToken)
         }
+        diagnosticsTimer?.invalidate()
     }
 
     /// A track's head start relative to session zero: how much of its file plays out
@@ -102,38 +126,51 @@ public final class PlayerController: ObservableObject {
 
     // MARK: - Transport
 
-    /// Diagnosed bug: the camera bubble rendered a static frame while the screen kept
-    /// playing. Root cause was a classic `AVPlayer` race — `syncCamera`/`syncMic` issue an
-    /// exact (`toleranceBefore/After: .zero`) `seek(to:)`, which is asynchronous and, for
-    /// an exact seek, can take a while to actually land; calling `.play()` immediately
-    /// afterward (as this method used to, right after `syncCamera`/`syncMic`) can race
-    /// AVFoundation's internal "resume after seek" bookkeeping and leave the player parked
-    /// at rate 0 even though `.play()` was called — this was especially likely to bite the
-    /// negative-`leadIn` clamp-to-0 path (playhead near session start, camera/mic clamped
-    /// to file time 0), but isn't limited to it. Screen never hit this because `play()`
-    /// never seeks it (only `.play()`s it directly). Fix: for camera/mic specifically,
-    /// `.play()` only after their seek's completion handler fires, guaranteeing the seek
-    /// has actually landed first.
+    /// Diagnosed (ongoing) bug: the camera bubble renders a static frame while the screen
+    /// keeps playing. A first pass fixed a known `AVPlayer` race — `syncCamera`/`syncMic`
+    /// issue an exact (`toleranceBefore/After: .zero`) `seek(to:)`, asynchronous and slow
+    /// to land, and calling `.play()` immediately afterward can race AVFoundation's
+    /// internal "resume after seek" bookkeeping — by only calling play *after* the seek's
+    /// completion handler fires (`seekThenPlay`). That alone did not resolve a live repro,
+    /// so this pass adds: (1) `playImmediately(atRate:)` instead of `.play()` in that same
+    /// completion handler — bypasses `automaticallyWaitsToMinimizeStalling`'s "wait until
+    /// enough is buffered" logic entirely, which is the standard remedy for an `AVPlayer`
+    /// stuck at `.timeControlStatus == .waitingToPlayAtSpecifiedRate` with `rate == 0`
+    /// despite `.play()` having been called; (2) `automaticallyWaitsToMinimizeStalling =
+    /// false` set on both `cameraPlayer`/`micPlayer` at construction (belt-and-suspenders
+    /// with (1)); (3) verified (unchanged) that `handleTick`'s periodic sync only
+    /// re-seeks camera/mic on an actual segment-skip, never on every regular tick during
+    /// normal playback — confirmed not a contributing cause; (4) `FileLog` diagnostics
+    /// (camera `rate`/`timeControlStatus`/`reasonForWaitingToPlay`/item status+error) at
+    /// `play()` and once a second while playing, to pin down the exact stuck state on the
+    /// next repro if this pass still doesn't fully resolve it.
     public func play() {
+        logCameraPlaybackState(context: "play() begin")
         let sessionSource = screenPlayer.currentTime().seconds - screenLeadIn
-        seekThenPlay(cameraPlayer, toSessionSource: sessionSource, leadIn: cameraLeadIn)
-        seekThenPlay(micPlayer, toSessionSource: sessionSource, leadIn: micLeadIn)
+        seekThenPlay(cameraPlayer, toSessionSource: sessionSource, leadIn: cameraLeadIn, label: "camera")
+        seekThenPlay(micPlayer, toSessionSource: sessionSource, leadIn: micLeadIn, label: "mic")
         screenPlayer.play()
         isPlaying = true
+        startDiagnosticsTimer()
     }
 
     /// Seeks `player` to `sessionSource + leadIn` (clamped to `≥ 0`, same formula as
-    /// `syncCamera`/`syncMic`) and calls `.play()` only once that seek's completion
-    /// handler fires — see `play()`'s doc comment for why this matters. The completion
-    /// handler isn't guaranteed to run on the main actor, so it hops back explicitly
-    /// before touching `player` again.
-    private func seekThenPlay(_ player: AVPlayer?, toSessionSource sessionSource: Double, leadIn: Double) {
+    /// `syncCamera`/`syncMic`) and, once that seek's completion handler fires, calls
+    /// `playImmediately(atRate: 1.0)` rather than `.play()` — see `play()`'s doc comment.
+    /// The completion handler isn't guaranteed to run on the main actor, so it hops back
+    /// explicitly before touching `player` again.
+    private func seekThenPlay(_ player: AVPlayer?, toSessionSource sessionSource: Double,
+                              leadIn: Double, label: String) {
         guard let player else { return }
         let fileTime = max(0, sessionSource + leadIn)
         let target = CMTime(seconds: fileTime, preferredTimescale: 600)
-        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak player] _ in
+        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak player] finished in
             Task { @MainActor in
-                player?.play()
+                player?.playImmediately(atRate: 1.0)
+                FileLog.log("PlayerController.seekThenPlay: \(label) seek completion finished=\(finished), called playImmediately")
+                if label == "camera" {
+                    self?.logCameraPlaybackState(context: "seekThenPlay completion")
+                }
             }
         }
     }
@@ -143,6 +180,51 @@ public final class PlayerController: ObservableObject {
         cameraPlayer?.pause()
         micPlayer?.pause()
         isPlaying = false
+        stopDiagnosticsTimer()
+    }
+
+    // MARK: - Diagnostics
+
+    /// One-shot snapshot of the camera player's playback state — `rate`,
+    /// `timeControlStatus`, `reasonForWaitingToPlay`, and the current item's `status`/
+    /// `error`. `reasonForWaitingToPlay == .toMinimizeStalls` alongside `rate == 0` is the
+    /// textbook signature of the exact stuck-after-play bug this file works around.
+    private func logCameraPlaybackState(context: String) {
+        guard let cameraPlayer else { return }
+        let rate = cameraPlayer.rate
+        let status = cameraPlayer.timeControlStatus
+        let reason = cameraPlayer.reasonForWaitingToPlay?.rawValue ?? "nil"
+        let itemStatus = cameraPlayer.currentItem?.status
+        let itemError = cameraPlayer.currentItem?.error
+        FileLog.log("""
+            PlayerController.\(context): camera rate=\(rate) timeControlStatus=\(status.rawValue) \
+            reasonForWaitingToPlay=\(reason) itemStatus=\(String(describing: itemStatus)) \
+            itemError=\(String(describing: itemError))
+            """)
+    }
+
+    private func startDiagnosticsTimer() {
+        stopDiagnosticsTimer()
+        diagnosticsTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.logPeriodicDiagnostics()
+            }
+        }
+    }
+
+    private func stopDiagnosticsTimer() {
+        diagnosticsTimer?.invalidate()
+        diagnosticsTimer = nil
+    }
+
+    private func logPeriodicDiagnostics() {
+        let screenRate = screenPlayer.rate
+        let cameraRateText = cameraPlayer.map { String($0.rate) } ?? "nil"
+        let cameraCurrentTimeText = cameraPlayer.map { String($0.currentTime().seconds) } ?? "nil"
+        FileLog.log("""
+            PlayerController.diagnostics: screenRate=\(screenRate) \
+            cameraRate=\(cameraRateText) cameraCurrentTime=\(cameraCurrentTimeText)
+            """)
     }
 
     public func seek(toEdited edited: Double) {
@@ -164,7 +246,14 @@ public final class PlayerController: ObservableObject {
 
         // Segment skip: if the current source time has drifted from what the edited
         // timeline expects (e.g. playback is inside a cut segment), jump forward to the
-        // source time the edited position actually maps to.
+        // source time the edited position actually maps to. This `if` is the ONLY place
+        // `handleTick` (called ~30/s during playback) touches `syncCamera`/`syncMic` —
+        // confirmed by inspection (not just intent) while diagnosing the
+        // camera-stays-static bug: during ordinary playback with no drift, camera/mic are
+        // left running on their own internal clock via `.play()`/`playImmediately(atRate:)`
+        // in `play()`, never re-seeked here. Re-seeking every tick would itself be a
+        // plausible cause of a camera that never visibly advances (endless seek-thrash),
+        // so this was worth verifying explicitly rather than assuming.
         let expectedSource = Timeline.sourceTime(forEdited: editedTime, in: segments)
         if abs(sourceTime - expectedSource) > Self.segmentSkipTolerance {
             seekScreen(toSessionSource: expectedSource)

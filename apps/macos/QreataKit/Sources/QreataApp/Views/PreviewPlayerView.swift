@@ -28,9 +28,24 @@ public struct PreviewPlayerView: View {
                 videoLayer(in: proxy.size)
                     .padding(viewModel.state.videoPadding / 4)
 
+                // `camera.enabled` (a deliberate, infrequent user toggle) is the only
+                // structural condition — it's what actually adds/removes this branch from
+                // the view tree, tearing down and rebuilding `cameraBubble`'s underlying
+                // `AVPlayerLayer`-backed `NSView` (`PlayerLayerView`/`PlayerLayerHostView`)
+                // each time. `cameraVisible(atSource:)` depends on `playheadSource`, which
+                // changes ~30×/s during playback (`PlayerController`'s periodic time
+                // observer) — an `if` gated on it directly would tear down and rebuild that
+                // same `NSView` on every hidden-range boundary crossing, which was a
+                // suspected (if unconfirmed) contributor to the camera bubble staying on a
+                // static frame. Using `.opacity`/`.allowsHitTesting` instead keeps the
+                // player layer's identity — and thus its live `AVPlayer` attachment —
+                // continuous across visibility changes.
                 if let camera = viewModel.state.cameraLayer, let cameraPlayer = player.cameraPlayer,
-                   camera.enabled, viewModel.cameraVisible(atSource: viewModel.playheadSource) {
+                   camera.enabled {
+                    let visible = viewModel.cameraVisible(atSource: viewModel.playheadSource)
                     cameraBubble(camera, cameraPlayer: cameraPlayer, in: proxy.size)
+                        .opacity(visible ? 1 : 0)
+                        .allowsHitTesting(visible)
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
