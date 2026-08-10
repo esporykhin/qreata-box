@@ -51,6 +51,14 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-codesign --force --deep -s - "$APP_DIR"
+# Prefer the stable local "Qreata Dev" identity: TCC permissions are keyed to the
+# code signature, so ad-hoc signing (new random identity every build) makes macOS
+# re-ask for Screen Recording/Camera/Mic after every rebuild. Fallback: ad-hoc.
+if security find-identity -v -p codesigning 2>/dev/null | grep -q '"Qreata Dev"'; then
+    codesign --force --deep -s "Qreata Dev" "$APP_DIR"
+else
+    echo "warning: 'Qreata Dev' identity not found — ad-hoc signing (TCC prompts will repeat)" >&2
+    codesign --force --deep -s - "$APP_DIR"
+fi
 
 echo "$(cd "$APP_DIR" && pwd)"
