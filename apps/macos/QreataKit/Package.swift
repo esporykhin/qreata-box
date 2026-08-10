@@ -7,13 +7,16 @@ let package = Package(
     products: [
         .library(name: "EditModel", targets: ["EditModel"]),
         .library(name: "Recorder", targets: ["Recorder"]),
-        .executable(name: "qreata-smoke", targets: ["qreata-smoke"])
+        .executable(name: "qreata-smoke", targets: ["qreata-smoke"]),
+        .executable(name: "QreataApp", targets: ["QreataApp"])
     ],
     targets: [
         .target(name: "EditModel"),
         .target(name: "Recorder", dependencies: ["EditModel"]),
         .executableTarget(name: "qreata-smoke", dependencies: ["Recorder", "EditModel"]),
+        .executableTarget(name: "QreataApp", dependencies: ["EditModel", "Recorder"]),
         .testTarget(name: "EditModelTests", dependencies: ["EditModel"]),
-        .testTarget(name: "RecorderTests", dependencies: ["Recorder", "EditModel"])
+        .testTarget(name: "RecorderTests", dependencies: ["Recorder", "EditModel"]),
+        .testTarget(name: "QreataAppTests", dependencies: ["QreataApp"])
     ]
 )

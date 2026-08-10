@@ -1,0 +1,429 @@
+import AVFoundation
+import XCTest
+import Recorder
+@testable import QreataApp
+
+@MainActor
+private final class FakeSessionHandle: SessionHandle {
+    var startedProjectURL: URL?
+    var startedDimensions: Dimensions?
+    var startError: Error?
+    var stopURL = URL(fileURLWithPath: "/tmp/does-not-matter.qreataproj")
+    var stopError: Error?
+    var cancelCalled = false
+    var elapsedValue: Double = 0
+    /// Called at the very start of `stop()`/`cancel()`, before either does anything else —
+    /// lets tests observe ordering relative to `cameraPreviewPresenter` calls.
+    var onStopBegin: (() -> Void)?
+    var onCancelBegin: (() -> Void)?
+
+    func start(projectURL: URL, dimensions: Dimensions) async throws {
+        if let startError { throw startError }
+        startedProjectURL = projectURL
+        startedDimensions = dimensions
+    }
+
+    func stop() async throws -> URL {
+        onStopBegin?()
+        if let stopError { throw stopError }
+        return stopURL
+    }
+
+    func cancel() async {
+        onCancelBegin?()
+        cancelCalled = true
+    }
+
+    func elapsed() -> Double { elapsedValue }
+    func feedCursorMove(t: Double, x: Double, y: Double) {}
+    func feedCursorClick(t: Double, x: Double, y: Double, down: Bool) {}
+    var cameraPreviewSession: AVCaptureSession?
+}
+
+@MainActor
+final class RecorderViewModelTests: XCTestCase {
+    private func makeTempDirectory() -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("RecorderViewModelTests-\(UUID().uuidString)")
+    }
+
+    func test_startThenStop_happyPath_transitionsPhasesAndReturnsURLUnderInjectedDirectory() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        let fixedDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let sut = RecorderViewModel(sessionFactory: { _ in fake },
+                                    projectDirectory: tempDir,
+                                    now: { fixedDate })
+
+        XCTAssertEqual(sut.phase, .idle)
+
+        await sut.startRecording()
+
+        guard case .recording(let started) = sut.phase else {
+            return XCTFail("expected .recording, got \(sut.phase)")
+        }
+        XCTAssertEqual(started, fixedDate)
+        XCTAssertEqual(fake.startedProjectURL?.deletingLastPathComponent().path, tempDir.path)
+        XCTAssertEqual(fake.startedProjectURL?.pathExtension, "qreataproj")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tempDir.path))
+
+        let resultURL = await sut.stopRecording()
+
+        XCTAssertEqual(sut.phase, .idle)
+        XCTAssertEqual(resultURL, fake.stopURL)
+        XCTAssertEqual(sut.lastProjectURL, fake.stopURL)
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_startRecording_whenScreenPermissionDenied_movesToErrorPhaseWithPermissionKindAndSettingsMessage() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        fake.startError = RecordingError.permissionDenied("screen")
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+
+        await sut.startRecording()
+
+        guard case .error(let message) = sut.phase else {
+            return XCTFail("expected .error, got \(sut.phase)")
+        }
+        XCTAssertEqual(message,
+            "Нет разрешения на запись экрана. Включите Qreata в Настройках → Конфиденциальность → Запись экрана и перезапустите приложение.")
+        XCTAssertEqual(sut.lastErrorKind, .permission)
+        XCTAssertNil(sut.lastProjectURL)
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    /// Camera/mic permission denials still land in `.error`, but must NOT classify as
+    /// `.permission` — that kind exists specifically to gate the "Открыть настройки →
+    /// Запись экрана" shortcut, which would be the wrong settings pane for these.
+    func test_startRecording_whenCameraPermissionDenied_movesToErrorPhaseWithOtherKind() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        fake.startError = RecordingError.permissionDenied("camera")
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+
+        await sut.startRecording()
+
+        guard case .error(let message) = sut.phase else {
+            return XCTFail("expected .error, got \(sut.phase)")
+        }
+        XCTAssertFalse(message.isEmpty)
+        XCTAssertEqual(sut.lastErrorKind, .other)
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_stopRecording_whenScreenPermissionDenied_movesToErrorPhaseWithPermissionKind() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        await sut.startRecording()
+        fake.stopError = RecordingError.permissionDenied("screen")
+
+        let result = await sut.stopRecording()
+
+        XCTAssertNil(result)
+        guard case .error = sut.phase else {
+            return XCTFail("expected .error, got \(sut.phase)")
+        }
+        XCTAssertEqual(sut.lastErrorKind, .permission)
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_startRecording_whenSessionFactoryThrows_movesToErrorPhase() async {
+        let tempDir = makeTempDirectory()
+        struct FactoryError: Error {}
+        let sut = RecorderViewModel(sessionFactory: { _ in throw FactoryError() },
+                                    projectDirectory: tempDir)
+
+        await sut.startRecording()
+
+        guard case .error = sut.phase else {
+            return XCTFail("expected .error, got \(sut.phase)")
+        }
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_cancelRecording_returnsToIdleWithoutSettingLastProjectURL() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        await sut.startRecording()
+
+        await sut.cancelRecording()
+
+        XCTAssertEqual(sut.phase, .idle)
+        XCTAssertNil(sut.lastProjectURL)
+        XCTAssertTrue(fake.cancelCalled)
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_cancelRecording_whenNothingRecording_staysIdle() async {
+        let tempDir = makeTempDirectory()
+        let sut = RecorderViewModel(sessionFactory: { _ in FakeSessionHandle() },
+                                    projectDirectory: tempDir)
+
+        await sut.cancelRecording()
+
+        XCTAssertEqual(sut.phase, .idle)
+    }
+
+    func test_stopRecording_whenNothingRecording_returnsNil() async {
+        let tempDir = makeTempDirectory()
+        let sut = RecorderViewModel(sessionFactory: { _ in FakeSessionHandle() },
+                                    projectDirectory: tempDir)
+
+        let result = await sut.stopRecording()
+
+        XCTAssertNil(result)
+        XCTAssertEqual(sut.phase, .idle)
+    }
+
+    func test_stopRecording_whenSessionStopFails_movesToErrorPhaseAndReturnsNil() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        await sut.startRecording()
+        fake.stopError = RecordingError.writerFailed("disk full")
+
+        let result = await sut.stopRecording()
+
+        XCTAssertNil(result)
+        guard case .error(let message) = sut.phase else {
+            return XCTFail("expected .error, got \(sut.phase)")
+        }
+        XCTAssertEqual(message, "Ошибка записи: disk full.")
+        XCTAssertNil(sut.lastProjectURL)
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    /// `deviceUnavailable`'s Russian message must include the underlying payload — the
+    /// generic "Устройство записи недоступно" (with no detail) was the exact symptom of
+    /// the original bug report (a misclassified permission error looked identical to an
+    /// unrelated device failure); the message now always carries whatever detail the
+    /// recorder attached.
+    func test_startRecording_whenDeviceUnavailable_movesToErrorPhaseWithPayloadInMessage() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        fake.startError = RecordingError.deviceUnavailable("камера: устройство не найдено")
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+
+        await sut.startRecording()
+
+        guard case .error(let message) = sut.phase else {
+            return XCTFail("expected .error, got \(sut.phase)")
+        }
+        XCTAssertEqual(message, "Устройство недоступно: камера: устройство не найдено.")
+        XCTAssertEqual(sut.lastErrorKind, .other)
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_startRecording_whenWriterFailed_movesToErrorPhaseWithPayloadInMessage() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        fake.startError = RecordingError.writerFailed("disk full")
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+
+        await sut.startRecording()
+
+        guard case .error(let message) = sut.phase else {
+            return XCTFail("expected .error, got \(sut.phase)")
+        }
+        XCTAssertEqual(message, "Ошибка записи: disk full.")
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    /// Reentrancy guard: `startRecording()` only proceeds from `.idle`/`.error`. A second
+    /// call while already `.recording` (e.g. a double-tap, or a second `Task {
+    /// await viewModel.startRecording() }` firing before the first one's `await` chain
+    /// resolves) must not race a second `sessionFactory`/`handle.start(...)` against the
+    /// first — asserted here via the factory call count, which the guard's early `return`
+    /// prevents from incrementing a second time.
+    func test_startRecording_whenAlreadyRecording_isANoOp() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        var factoryCallCount = 0
+        let sut = RecorderViewModel(sessionFactory: { _ in
+            factoryCallCount += 1
+            return fake
+        }, projectDirectory: tempDir)
+
+        await sut.startRecording()
+        XCTAssertEqual(factoryCallCount, 1)
+        guard case .recording = sut.phase else {
+            return XCTFail("expected .recording after the first start, got \(sut.phase)")
+        }
+
+        await sut.startRecording()
+
+        XCTAssertEqual(factoryCallCount, 1,
+            "a second startRecording() while already .recording must be a no-op")
+        guard case .recording = sut.phase else {
+            return XCTFail("expected to remain .recording, got \(sut.phase)")
+        }
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_defaultProjectDirectory_isMoviesQreataUnderHomeDirectory() {
+        let expected = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Movies")
+            .appendingPathComponent("Qreata")
+
+        XCTAssertEqual(RecorderViewModel.defaultProjectDirectory, expected)
+    }
+
+    func test_selectedDisplayID_defaultsToNil_meaningMainDisplay() {
+        let tempDir = makeTempDirectory()
+        let sut = RecorderViewModel(sessionFactory: { _ in FakeSessionHandle() },
+                                    projectDirectory: tempDir)
+
+        XCTAssertNil(sut.selectedDisplayID)
+    }
+
+    /// Root-cause fix: showing the camera preview bubble via a `.recording`-phase-change
+    /// trigger (fired here, in `startRecording()`, right after `handle.start(...)`
+    /// returned) meant the preview layer attached to the camera's live `AVCaptureSession`
+    /// *while it was already recording* — reconfiguring the capture graph and silently
+    /// finalizing `camera.mp4` at ~0.3s every time. Presenting now happens from inside
+    /// `SessionHandleLive`'s own `start()` (via `CameraTrackRecorderLive.previewAttachment`,
+    /// invoked before movie recording begins), wired through the SAME `cameraPreviewPresenter`
+    /// closure `QreataApp` hands to `SessionHandleLive`'s initializer — so the view model
+    /// itself must never call it on a successful start, or the bubble would show (and the
+    /// session graph would reconfigure) a second time, right after real recording is
+    /// already underway.
+    func test_startRecording_whenCameraEnabled_doesNotCallCameraPreviewPresenterItself() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        fake.cameraPreviewSession = AVCaptureSession()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        sut.cameraEnabled = true
+        var presentedCount = 0
+        sut.cameraPreviewPresenter = { _ in presentedCount += 1 }
+
+        await sut.startRecording()
+
+        XCTAssertEqual(presentedCount, 0,
+            "the view model must not present the preview itself — that's SessionHandleLive's job now")
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_startRecording_whenCameraDisabled_doesNotCallCameraPreviewPresenter() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        fake.cameraPreviewSession = AVCaptureSession()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        sut.cameraEnabled = false
+        var presentedCount = 0
+        sut.cameraPreviewPresenter = { _ in presentedCount += 1 }
+
+        await sut.startRecording()
+
+        XCTAssertEqual(presentedCount, 0)
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_stopRecording_callsCameraPreviewPresenterWithNil() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        fake.cameraPreviewSession = AVCaptureSession()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        sut.cameraEnabled = true
+        var presented: [AVCaptureSession?] = []
+        sut.cameraPreviewPresenter = { session in presented.append(session) }
+        await sut.startRecording()
+
+        _ = await sut.stopRecording()
+
+        // Only the hide-on-stop call — `startRecording()` no longer presents the bubble
+        // itself (that moved to `SessionHandleLive`, see `cameraPreviewPresenter`'s doc
+        // comment), so this fake (which doesn't simulate that) only ever sees the `nil`.
+        XCTAssertEqual(presented.count, 1)
+        guard let lastCall = presented.last else {
+            return XCTFail("expected a presenter call")
+        }
+        XCTAssertNil(lastCall)
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    /// Guards against a stop-hang hypothesis: the camera preview layer shares the camera's
+    /// `AVCaptureSession`, so hiding the preview (which detaches the layer from that
+    /// session) must run BEFORE `session.stop()` is awaited, not after — otherwise the
+    /// preview layer could still be attached while the camera track tries to stop.
+    func test_stopRecording_callsCameraPreviewPresenterWithNilBeforeAwaitingSessionStop() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        fake.cameraPreviewSession = AVCaptureSession()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        sut.cameraEnabled = true
+        var events: [String] = []
+        sut.cameraPreviewPresenter = { session in
+            if session == nil { events.append("presenter:nil") }
+        }
+        fake.onStopBegin = { events.append("session:stop") }
+        await sut.startRecording()
+        events.removeAll()
+
+        _ = await sut.stopRecording()
+
+        XCTAssertEqual(events, ["presenter:nil", "session:stop"])
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_cancelRecording_callsCameraPreviewPresenterWithNil() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        fake.cameraPreviewSession = AVCaptureSession()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        sut.cameraEnabled = true
+        var presented: [AVCaptureSession?] = []
+        sut.cameraPreviewPresenter = { session in presented.append(session) }
+        await sut.startRecording()
+
+        await sut.cancelRecording()
+
+        // Only the hide-on-cancel call — see the matching comment in
+        // `test_stopRecording_callsCameraPreviewPresenterWithNil`.
+        XCTAssertEqual(presented.count, 1)
+        guard let lastCall = presented.last else {
+            return XCTFail("expected a presenter call")
+        }
+        XCTAssertNil(lastCall)
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    /// Same ordering guard as `stopRecording`'s, for `cancelRecording`.
+    func test_cancelRecording_callsCameraPreviewPresenterWithNilBeforeAwaitingSessionCancel() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        fake.cameraPreviewSession = AVCaptureSession()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        sut.cameraEnabled = true
+        var events: [String] = []
+        sut.cameraPreviewPresenter = { session in
+            if session == nil { events.append("presenter:nil") }
+        }
+        fake.onCancelBegin = { events.append("session:cancel") }
+        await sut.startRecording()
+        events.removeAll()
+
+        await sut.cancelRecording()
+
+        XCTAssertEqual(events, ["presenter:nil", "session:cancel"])
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+}

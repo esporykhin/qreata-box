@@ -1,0 +1,320 @@
+import XCTest
+import EditModel
+import Recorder
+@testable import QreataApp
+
+@MainActor
+final class EditorViewModelTests: XCTestCase {
+    var dir: URL!
+    let store = ProjectStore()
+
+    override func setUpWithError() throws {
+        dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qreata-editor-test-\(UUID().uuidString)/Rec.qreataproj")
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: dir.deletingLastPathComponent())
+    }
+
+    func makeManifest(duration: Double = 10) -> ProjectManifest {
+        ProjectManifest.standard(duration: duration, width: 1920, height: 1080, fps: 30,
+                                 hasCamera: true, hasMic: true, hasCursor: true,
+                                 now: "2026-08-09T10:00:00.000Z")
+    }
+
+    func makeVM(duration: Double = 10, ids: [String] = ["s2", "s3", "s4"],
+                nowValue: String = "2026-08-10T12:00:00.000Z") throws -> EditorViewModel {
+        try store.create(at: dir, manifest: makeManifest(duration: duration))
+        var idIter = ids.makeIterator()
+        return try EditorViewModel(projectURL: dir, store: store,
+                                    idGenerator: { idIter.next() ?? "fallback" },
+                                    now: { nowValue })
+    }
+
+    // MARK: - Load
+
+    func testInitLoadsManifestAndState() throws {
+        let vm = try makeVM()
+        XCTAssertEqual(vm.manifest.durationSeconds, 10)
+        XCTAssertEqual(vm.state.segments.count, 1)
+        XCTAssertEqual(vm.editedDuration, 10)
+        XCTAssertFalse(vm.isDirty)
+        XCTAssertFalse(vm.canUndo)
+        XCTAssertFalse(vm.canRedo)
+    }
+
+    func testInitThrowsWhenProjectMissing() throws {
+        XCTAssertThrowsError(try EditorViewModel(projectURL: dir, store: store))
+    }
+
+    // MARK: - Split
+
+    func testSplitAtPlayheadMutatesStateAndDirty() throws {
+        let vm = try makeVM()
+        vm.playheadEdited = 4
+        vm.splitAtPlayhead()
+        XCTAssertEqual(vm.state.segments.count, 2)
+        XCTAssertEqual(vm.state.segments[0].end, 4)
+        XCTAssertEqual(vm.state.segments[1].id, "s2")
+        XCTAssertTrue(vm.isDirty)
+        XCTAssertTrue(vm.canUndo)
+    }
+
+    func testInvalidSplitIsNoOp() throws {
+        let vm = try makeVM()
+        vm.playheadEdited = 0 // split at the very start: not strictly inside the segment
+        vm.splitAtPlayhead()
+        XCTAssertEqual(vm.state.segments.count, 1)
+        XCTAssertFalse(vm.isDirty)
+        XCTAssertFalse(vm.canUndo)
+    }
+
+    // MARK: - Delete
+
+    func testDeleteSegmentMutatesStateAndDirty() throws {
+        let vm = try makeVM()
+        vm.playheadEdited = 4
+        vm.splitAtPlayhead()
+        let firstId = vm.state.segments[0].id
+        vm.deleteSegment(id: firstId)
+        XCTAssertEqual(vm.state.segments.count, 1)
+        XCTAssertTrue(vm.isDirty)
+    }
+
+    func testInvalidDeleteIsNoOp() throws {
+        let vm = try makeVM()
+        vm.deleteSegment(id: "does-not-exist")
+        XCTAssertEqual(vm.state.segments.count, 1)
+        XCTAssertFalse(vm.isDirty)
+        XCTAssertFalse(vm.canUndo)
+    }
+
+    // MARK: - Trim
+
+    func testTrimSegmentMutatesState() throws {
+        let vm = try makeVM()
+        let id = vm.state.segments[0].id
+        vm.trimSegment(id: id, newStart: 1, newEnd: 9)
+        XCTAssertEqual(vm.state.segments[0].start, 1)
+        XCTAssertEqual(vm.state.segments[0].end, 9)
+        XCTAssertTrue(vm.isDirty)
+    }
+
+    func testInvalidTrimIsNoOp() throws {
+        let vm = try makeVM()
+        let id = vm.state.segments[0].id
+        vm.trimSegment(id: id, newStart: -1, newEnd: 9)
+        XCTAssertEqual(vm.state.segments[0].start, 0)
+        XCTAssertFalse(vm.isDirty)
+    }
+
+    // MARK: - Undo/Redo
+
+    func testUndoRedoRoundTrip() throws {
+        let vm = try makeVM()
+        vm.playheadEdited = 4
+        vm.splitAtPlayhead()
+        XCTAssertEqual(vm.state.segments.count, 2)
+
+        vm.undo()
+        XCTAssertEqual(vm.state.segments.count, 1)
+        XCTAssertTrue(vm.isDirty) // undoing a saved state makes it dirty again
+        XCTAssertFalse(vm.canUndo)
+        XCTAssertTrue(vm.canRedo)
+
+        vm.redo()
+        XCTAssertEqual(vm.state.segments.count, 2)
+        XCTAssertTrue(vm.isDirty)
+        XCTAssertTrue(vm.canUndo)
+        XCTAssertFalse(vm.canRedo)
+    }
+
+    func testUndoWithNothingToUndoIsNoOp() throws {
+        let vm = try makeVM()
+        vm.undo()
+        XCTAssertEqual(vm.state.segments.count, 1)
+        XCTAssertFalse(vm.isDirty)
+    }
+
+    func testRedoWithNothingToRedoIsNoOp() throws {
+        let vm = try makeVM()
+        vm.redo()
+        XCTAssertEqual(vm.state.segments.count, 1)
+        XCTAssertFalse(vm.isDirty)
+    }
+
+    // MARK: - Zoom regions
+
+    func testAddZoomRegionClampsAtManifestEnd() throws {
+        let vm = try makeVM(duration: 10)
+        vm.addZoomRegion(atSource: 9, x: 50, y: 50)
+        XCTAssertEqual(vm.state.zoomRegions.count, 1)
+        XCTAssertEqual(vm.state.zoomRegions[0].startTime, 9)
+        XCTAssertEqual(vm.state.zoomRegions[0].endTime, 10) // clamped, not 11
+        XCTAssertTrue(vm.isDirty)
+    }
+
+    func testAddZoomRegionTooShortAfterClampIsNoOp() throws {
+        let vm = try makeVM(duration: 10)
+        // Only 0.2s remains before the manifest end — below minSegmentLength (0.5s).
+        vm.addZoomRegion(atSource: 9.8, x: 50, y: 50)
+        XCTAssertEqual(vm.state.zoomRegions.count, 0)
+        XCTAssertFalse(vm.isDirty)
+    }
+
+    func testAddZoomRegionOverlapIsNoOp() throws {
+        let vm = try makeVM(duration: 10)
+        vm.addZoomRegion(atSource: 0, x: 50, y: 50)
+        XCTAssertEqual(vm.state.zoomRegions.count, 1)
+        vm.addZoomRegion(atSource: 1, x: 10, y: 10) // overlaps the first region
+        XCTAssertEqual(vm.state.zoomRegions.count, 1)
+    }
+
+    func testUpdateZoomRegionMutatesState() throws {
+        let vm = try makeVM(duration: 10)
+        vm.addZoomRegion(atSource: 0, x: 50, y: 50)
+        let id = vm.state.zoomRegions[0].id
+        vm.updateZoomRegion(id: id) { $0.zoom = 3 }
+        XCTAssertEqual(vm.state.zoomRegions[0].zoom, 3)
+    }
+
+    func testUpdateZoomRegionInvalidIdIsNoOp() throws {
+        let vm = try makeVM(duration: 10)
+        vm.addZoomRegion(atSource: 0, x: 50, y: 50)
+        let dirtyBefore = vm.isDirty
+        vm.updateZoomRegion(id: "missing") { $0.zoom = 3 }
+        XCTAssertEqual(vm.isDirty, dirtyBefore)
+    }
+
+    func testRemoveZoomRegion() throws {
+        let vm = try makeVM(duration: 10)
+        vm.addZoomRegion(atSource: 0, x: 50, y: 50)
+        let id = vm.state.zoomRegions[0].id
+        vm.removeZoomRegion(id: id)
+        XCTAssertEqual(vm.state.zoomRegions.count, 0)
+    }
+
+    func testRemoveZoomRegionUnknownIdIsNoOp() throws {
+        let vm = try makeVM(duration: 10)
+        vm.removeZoomRegion(id: "missing")
+        XCTAssertFalse(vm.isDirty)
+    }
+
+    // MARK: - Zoom creation mode
+
+    func testHandleZoomCreationTapIgnoredWhenNotArmed() throws {
+        let vm = try makeVM(duration: 10)
+        vm.handleZoomCreationTap(x: 50, y: 50)
+        XCTAssertEqual(vm.state.zoomRegions.count, 0)
+        XCTAssertFalse(vm.isDirty)
+    }
+
+    func testHandleZoomCreationTapAddsRegionAndDisarms() throws {
+        let vm = try makeVM(duration: 10)
+        vm.isCreatingZoom = true
+        vm.playheadEdited = 0
+        vm.handleZoomCreationTap(x: 30, y: 70)
+        XCTAssertEqual(vm.state.zoomRegions.count, 1)
+        XCTAssertEqual(vm.state.zoomRegions[0].x, 30)
+        XCTAssertEqual(vm.state.zoomRegions[0].y, 70)
+        XCTAssertFalse(vm.isCreatingZoom)
+    }
+
+    func testHandleZoomCreationTapDisarmsEvenWhenAddRejected() throws {
+        let vm = try makeVM(duration: 10)
+        vm.addZoomRegion(atSource: 0, x: 50, y: 50)
+        vm.isCreatingZoom = true
+        vm.handleZoomCreationTap(x: 10, y: 10) // overlaps the existing region
+        XCTAssertEqual(vm.state.zoomRegions.count, 1)
+        XCTAssertFalse(vm.isCreatingZoom)
+    }
+
+    // MARK: - Background / padding / radius / camera
+
+    func testSetBackground() throws {
+        let vm = try makeVM()
+        vm.setBackground(BackgroundState(type: .solid, color: "#ffffff"))
+        XCTAssertEqual(vm.state.background.color, "#ffffff")
+        XCTAssertTrue(vm.isDirty)
+    }
+
+    func testSetPaddingAndRadius() throws {
+        let vm = try makeVM()
+        vm.setPadding(12)
+        vm.setRadius(8)
+        XCTAssertEqual(vm.state.videoPadding, 12)
+        XCTAssertEqual(vm.state.videoBorderRadius, 8)
+        XCTAssertTrue(vm.isDirty)
+    }
+
+    func testSetCameraLayer() throws {
+        let vm = try makeVM()
+        let layer = CameraLayer(enabled: true, shape: .circle, x: 50, y: 50, size: 20, hiddenRanges: [])
+        vm.setCameraLayer(layer)
+        XCTAssertEqual(vm.state.cameraLayer, layer)
+        XCTAssertTrue(vm.isDirty)
+    }
+
+    // MARK: - Playhead / preview helpers
+
+    func testPlayheadSourceAndEditedDuration() throws {
+        let vm = try makeVM()
+        vm.playheadEdited = 3
+        vm.splitAtPlayhead() // segments: [0,3] [3,10]
+        vm.deleteSegment(id: vm.state.segments[0].id) // remaining: [3,10]
+        vm.playheadEdited = 2
+        XCTAssertEqual(vm.playheadSource, 5) // source = 3 + 2
+        XCTAssertEqual(vm.editedDuration, 7)
+    }
+
+    func testZoomTransformAndCameraVisiblePassthrough() throws {
+        let vm = try makeVM(duration: 10)
+        vm.addZoomRegion(atSource: 0, x: 60, y: 40)
+        let idle = vm.zoomTransform(atSource: 5)
+        XCTAssertEqual(idle.scale, 1) // outside the region, default 2s window ends at ~2
+
+        let inside = vm.zoomTransform(atSource: 1)
+        XCTAssertGreaterThan(inside.scale, 1)
+
+        vm.setCameraLayer(CameraLayer(enabled: true, shape: .circle, x: 50, y: 50, size: 20,
+                                       hiddenRanges: [TimeRange(start: 0, end: 5)]))
+        XCTAssertFalse(vm.cameraVisible(atSource: 2))
+        XCTAssertTrue(vm.cameraVisible(atSource: 6))
+    }
+
+    // MARK: - Zoom region selection
+
+    func testSelectedZoomRegionIDDefaultsToNilAndIsSettable() throws {
+        let vm = try makeVM(duration: 10)
+        XCTAssertNil(vm.selectedZoomRegionID)
+        vm.addZoomRegion(atSource: 0, x: 50, y: 50)
+        let id = vm.state.zoomRegions[0].id
+        vm.selectedZoomRegionID = id
+        XCTAssertEqual(vm.selectedZoomRegionID, id)
+    }
+
+    // MARK: - Save
+
+    func testSaveIfNeededPersistsAndResetsDirty() throws {
+        let vm = try makeVM(nowValue: "2026-08-10T12:00:00.000Z")
+        vm.setPadding(15)
+        XCTAssertTrue(vm.isDirty)
+        try vm.saveIfNeeded()
+        XCTAssertFalse(vm.isDirty)
+
+        let reloaded = try store.loadEditState(from: dir)
+        XCTAssertEqual(reloaded.videoPadding, 15)
+        XCTAssertEqual(reloaded.updatedAt, "2026-08-10T12:00:00.000Z")
+    }
+
+    func testSaveWhenNotDirtyWritesNothing() throws {
+        let vm = try makeVM()
+        let editFile = dir.appendingPathComponent("edit.json")
+        let before = try Data(contentsOf: editFile)
+        XCTAssertFalse(vm.isDirty)
+        try vm.saveIfNeeded()
+        let after = try Data(contentsOf: editFile)
+        XCTAssertEqual(before, after)
+    }
+}

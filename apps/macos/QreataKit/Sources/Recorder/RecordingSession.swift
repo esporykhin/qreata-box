@@ -1,6 +1,7 @@
 import Foundation
 import QuartzCore
 import EditModel
+import os
 
 public struct RecordingTracks {
     public let screen: TrackRecorder
@@ -16,6 +17,16 @@ public struct RecordingTracks {
 /// output file, tracks elapsed time via an injected clock, and assembles the
 /// `.qreataproj` package on stop.
 public final class RecordingSession {
+    private static let logger = Logger(subsystem: "ru.qreata.studio", category: "recorder")
+
+    /// Ceiling for each track's `stop()` in `stopAllTracksCollectingFirstError`. A live
+    /// repro found `RecordingSession.stop()` hanging with `"SessionHandleLive.stop: begin"`
+    /// as the last log line — the hang was inside a track's own `stop()` (camera, in that
+    /// repro) with nothing here bounding it; `ScreenTrackRecorderLive`'s own internal
+    /// per-stage timeouts don't help if the hang is in a *different* track, or anywhere
+    /// `RecordingSession` calls `stop()` without itself timing out.
+    private static let trackStopTimeout: Double = 6
+
     private let store: ProjectStore
     private let tracks: RecordingTracks
     private let configuration: RecordingConfiguration
@@ -61,10 +72,19 @@ public final class RecordingSession {
         startTime = clock()
     }
 
+    /// Stops every active track — continuing through the rest even if one throws (or hangs
+    /// and times out at the track level; see `ScreenTrackRecorderLive`'s own stop timeouts)
+    /// — then *always* persists the manifest + cursor timeline for whatever files exist
+    /// before surfacing any failure. A stuck/failing screen track must not orphan the whole
+    /// project (no manifest at all) the way it did before this fix: mic/camera would
+    /// finalize fine but `stop()` would still be hung on the screen track, and the manifest
+    /// write it never reached.
     public func stop() async throws -> URL {
         guard let projectURL else { throw RecordingError.writerFailed("not started") }
         let duration = elapsed()
-        for (recorder, _) in activeTracks().reversed() { try await recorder.stop() }
+        let firstError = await stopAllTracksCollectingFirstError()
+        logFinalizedFileSizes(projectURL: projectURL)
+        FileLog.log("RecordingSession.stop: writing manifest")
         let manifest = ProjectManifest.standard(
             duration: duration, width: dimensions.width, height: dimensions.height,
             fps: configuration.fps, hasCamera: tracks.camera != nil,
@@ -75,7 +95,72 @@ public final class RecordingSession {
             sessionStartHostTime: startTime)
         try store.create(at: projectURL, manifest: manifest)
         try store.saveCursorTimeline(cursor.timeline, to: projectURL)
+        if let firstError {
+            throw firstError
+        }
         return projectURL
+    }
+
+    /// Aborts an in-progress recording: stops the tracks (best-effort — errors are swallowed
+    /// since there's nothing useful to surface once the caller has decided to discard the
+    /// recording) and removes the partial project directory instead of assembling a manifest.
+    public func cancel() async {
+        _ = await stopAllTracksCollectingFirstError()
+        if let projectURL {
+            try? FileManager.default.removeItem(at: projectURL)
+        }
+        projectURL = nil
+        startTime = nil
+    }
+
+    /// Stops every active track in turn, always attempting every remaining one even after a
+    /// failure, and returns the first error encountered (if any) so the caller can decide
+    /// whether/how to surface it. Each track's `stop()` is itself bounded by
+    /// `trackStopTimeout` (`withStopStageTimeout`, shared with `ScreenTrackRecorderLive`) —
+    /// a wedged track must not hang this whole loop, and thus `RecordingSession.stop()`
+    /// itself, indefinitely. Logged per-track (both `os.Logger` and `FileLog`) so a hung
+    /// stop can be pinpointed to a specific track.
+    private func stopAllTracksCollectingFirstError() async -> Error? {
+        var firstError: Error?
+        for (recorder, name) in activeTracks().reversed() {
+            Self.logger.info("stop track \(name, privacy: .public) begin")
+            FileLog.log("RecordingSession.stop: \(name) begin")
+            let boxedRecorder = UncheckedSendableBox(recorder)
+            do {
+                try await withStopStageTimeout(seconds: Self.trackStopTimeout) {
+                    try await boxedRecorder.value.stop()
+                }
+                Self.logger.info("stop track \(name, privacy: .public) end")
+                FileLog.log("RecordingSession.stop: \(name) end OK")
+            } catch is StopStageTimeoutError {
+                Self.logger.error(
+                    "stop track \(name, privacy: .public) TIMEOUT after \(Self.trackStopTimeout, privacy: .public)s")
+                FileLog.log("RecordingSession.stop: \(name) TIMEOUT после \(Int(Self.trackStopTimeout))с")
+                if firstError == nil {
+                    firstError = RecordingError.writerFailed("\(name): stop timeout")
+                }
+            } catch {
+                Self.logger.error(
+                    "stop track \(name, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+                FileLog.log("RecordingSession.stop: \(name) failed: \(String(describing: error))")
+                if firstError == nil {
+                    firstError = error
+                }
+            }
+        }
+        return firstError
+    }
+
+    /// Logs each finalized track file's byte size right after all tracks have been
+    /// stopped — a near-empty file (the "camera.mp4 is always ~0.3s" bug's signature) is
+    /// far easier to spot in a plain byte count than by eyeballing timestamps in a log.
+    private func logFinalizedFileSizes(projectURL: URL) {
+        for (_, name) in activeTracks() {
+            let path = projectURL.appendingPathComponent(name).path
+            let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+            let size = attributes?[.size] as? Int
+            FileLog.log("RecordingSession.stop: \(name) size=\(size.map(String.init) ?? "nil (missing?)") bytes")
+        }
     }
 
     private func activeTracks() -> [(TrackRecorder, String)] {
