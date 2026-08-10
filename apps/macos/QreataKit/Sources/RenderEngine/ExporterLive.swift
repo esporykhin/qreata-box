@@ -1,0 +1,140 @@
+import AVFoundation
+import EditModel
+import Foundation
+
+/// Everything one export needs: the project to read from, the edit to apply, the
+/// manifest describing its source files/geometry, and where to write the final `.mp4`.
+public struct ExportRequest {
+    public let projectURL: URL
+    public let state: EditState
+    public let manifest: ProjectManifest
+    public let outputURL: URL
+
+    public init(projectURL: URL, state: EditState, manifest: ProjectManifest, outputURL: URL) {
+        self.projectURL = projectURL
+        self.state = state
+        self.manifest = manifest
+        self.outputURL = outputURL
+    }
+}
+
+/// Facade over the whole export pipeline: render video (`RenderLoopLive`) → mix audio
+/// (`AudioMixPlanner`/`AudioMixBuilderLive`) → mux the two together, reporting staged
+/// overall progress via `ExportStages`/`ProgressMap`. Thin orchestration by design — the
+/// stage boundaries and skip logic are pure and tested in `ExportStages.swift`; this file
+/// (named with the `Live` suffix) is excluded from the coverage gate. `Exporter` is the
+/// public name later tasks are expected to use.
+public final class Exporter {
+    public init() {}
+
+    public func export(_ request: ExportRequest, progress: @escaping (Double) -> Void) async throws {
+        let renderPlan = RenderPlan(state: request.state, manifest: request.manifest)
+        let backgroundSpec = BackgroundSpec.parse(request.state.background, projectURL: request.projectURL)
+        let screenURL = request.projectURL.appendingPathComponent(request.manifest.screenFile)
+        let cameraURL = request.manifest.cameraFile.map { request.projectURL.appendingPathComponent($0) }
+        let micURL = request.manifest.micFile.map { request.projectURL.appendingPathComponent($0) }
+
+        let insertions = AudioMixPlanner.insertions(plan: renderPlan)
+        let stages = ExportStages.plan(hasAudioInsertions: !insertions.isEmpty)
+
+        let tempDirectory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: tempDirectory) }
+
+        do {
+            let videoURL = tempDirectory.appendingPathComponent("video.mp4")
+            try await renderVideo(plan: renderPlan, state: request.state, background: backgroundSpec,
+                                   screenURL: screenURL, cameraURL: cameraURL, outputURL: videoURL,
+                                   stageRange: stages.videoRange, progress: progress)
+
+            guard let audioRange = stages.audioRange, let muxRange = stages.muxRange else {
+                try Task.checkCancellation()
+                try moveIntoPlace(from: videoURL, to: request.outputURL)
+                progress(1)
+                return
+            }
+
+            try Task.checkCancellation()
+            let audioURL = tempDirectory.appendingPathComponent("audio.m4a")
+            try await mixAudio(insertions: insertions, screenURL: screenURL, micURL: micURL,
+                                outputURL: audioURL, stageRange: audioRange, progress: progress)
+
+            try Task.checkCancellation()
+            try await mux(videoURL: videoURL, audioURL: audioURL, outputURL: request.outputURL,
+                           stageRange: muxRange, progress: progress)
+        } catch {
+            throw error
+        }
+    }
+
+    // MARK: - Stages
+
+    private func renderVideo(plan: RenderPlan, state: EditState, background: BackgroundSpec,
+                              screenURL: URL, cameraURL: URL?, outputURL: URL,
+                              stageRange: ClosedRange<Double>, progress: @escaping (Double) -> Void) async throws {
+        try await RenderLoopLive.render(plan: plan, state: state, background: background,
+                                         screenURL: screenURL, cameraURL: cameraURL, outputURL: outputURL,
+                                         progress: { fraction in
+            progress(ProgressMap.stage(fraction, into: stageRange))
+        }, isCancelled: {
+            Task.isCancelled
+        })
+    }
+
+    private func mixAudio(insertions: [AudioInsertion], screenURL: URL, micURL: URL?, outputURL: URL,
+                           stageRange: ClosedRange<Double>, progress: @escaping (Double) -> Void) async throws {
+        let composition = try await AudioMixBuilderLive.buildComposition(insertions: insertions, screenURL: screenURL, micURL: micURL)
+
+        guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetAppleM4A) else {
+            throw RenderError.writerFailed("could not create audio export session")
+        }
+
+        progress(ProgressMap.stage(0, into: stageRange))
+        try await session.export(to: outputURL, as: .m4a)
+        progress(ProgressMap.stage(1, into: stageRange))
+    }
+
+    private func mux(videoURL: URL, audioURL: URL, outputURL: URL,
+                      stageRange: ClosedRange<Double>, progress: @escaping (Double) -> Void) async throws {
+        let composition = AVMutableComposition()
+        let videoAsset = AVURLAsset(url: videoURL)
+        let audioAsset = AVURLAsset(url: audioURL)
+
+        guard let sourceVideoTrack = try await videoAsset.loadTracks(withMediaType: .video).first else {
+            throw RenderError.writerFailed("rendered video has no video track")
+        }
+        let videoDuration = try await videoAsset.load(.duration)
+        let compositionVideoTrack = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
+        try compositionVideoTrack?.insertTimeRange(CMTimeRange(start: .zero, duration: videoDuration),
+                                                     of: sourceVideoTrack, at: .zero)
+
+        if let sourceAudioTrack = try await audioAsset.loadTracks(withMediaType: .audio).first {
+            let audioDuration = try await audioAsset.load(.duration)
+            let compositionAudioTrack = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+            try compositionAudioTrack?.insertTimeRange(CMTimeRange(start: .zero, duration: audioDuration),
+                                                        of: sourceAudioTrack, at: .zero)
+        }
+
+        guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else {
+            throw RenderError.writerFailed("could not create mux export session")
+        }
+        session.shouldOptimizeForNetworkUse = true
+
+        try? FileManager.default.removeItem(at: outputURL)
+        progress(ProgressMap.stage(0, into: stageRange))
+        try await session.export(to: outputURL, as: .mp4)
+        progress(ProgressMap.stage(1, into: stageRange))
+    }
+
+    // MARK: - Helpers
+
+    private func makeTempDirectory() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("qreata-export-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    private func moveIntoPlace(from source: URL, to destination: URL) throws {
+        try? FileManager.default.removeItem(at: destination)
+        try FileManager.default.moveItem(at: source, to: destination)
+    }
+}
