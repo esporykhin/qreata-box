@@ -18,14 +18,32 @@ struct QreataApp: App {
     }
 
     var body: some Scene {
-        MenuBarExtra("Qreata") {
+        // A compact icon rather than a text label: on a crowded/notched menu bar, wide
+        // text labels can silently overflow off-screen (macOS just drops the item),
+        // whereas a single SF Symbol always fits. Filled while recording so there's a
+        // visible cue without needing to open the popover.
+        MenuBarExtra {
             MenuBarView(viewModel: recorderViewModel)
+        } label: {
+            Image(systemName: menuBarIconName)
         }
 
         WindowGroup("Редактор", for: URL.self) { $projectURL in
             if let projectURL {
                 EditorWindowLoaderView(projectURL: projectURL)
+            } else {
+                // Guards against a blank restored window (e.g. macOS re-opening the
+                // group with no URL) reading as a launch bug rather than "nothing to show".
+                Text("Откройте проект через меню-бар")
+                    .frame(width: 320, height: 180)
             }
         }
+    }
+
+    private var menuBarIconName: String {
+        if case .recording = recorderViewModel.phase {
+            return "record.circle.fill"
+        }
+        return "record.circle"
     }
 }
