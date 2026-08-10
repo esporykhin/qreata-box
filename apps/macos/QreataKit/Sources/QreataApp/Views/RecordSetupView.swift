@@ -19,41 +19,59 @@ public struct RecordSetupView: View {
     }
 
     public var body: some View {
-        Form {
-            Picker("Дисплей", selection: .constant(0)) {
-                Text(mainDisplayName).tag(0)
-            }
-            .disabled(true)
+        VStack(alignment: .leading, spacing: Theme.Spacing.md) {
+            Text("Настройка записи")
+                .font(.system(size: 12, weight: .bold))
+                .tracking(1.2)
 
-            Toggle("Камера", isOn: $viewModel.cameraEnabled)
-            if viewModel.cameraEnabled {
-                devicePicker(title: "Устройство камеры", devices: cameras,
-                            selection: $viewModel.selectedCameraID)
-            }
+            VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+                row("Дисплей") {
+                    Picker("", selection: .constant(0)) {
+                        Text(mainDisplayName).tag(0)
+                    }
+                    .labelsHidden()
+                    .disabled(true)
+                }
 
-            Toggle("Микрофон", isOn: $viewModel.micEnabled)
-            if viewModel.micEnabled {
-                devicePicker(title: "Устройство микрофона", devices: microphones,
-                            selection: $viewModel.selectedMicID)
-            }
+                row("Камера") {
+                    Toggle("", isOn: $viewModel.cameraEnabled).labelsHidden()
+                }
+                if viewModel.cameraEnabled {
+                    devicePicker(title: "Устройство камеры", devices: cameras,
+                                selection: $viewModel.selectedCameraID)
+                }
 
-            Picker("Качество", selection: $viewModel.preset) {
-                ForEach(QualityPreset.allCases, id: \.self) { preset in
-                    Text(presetLabel(preset)).tag(preset)
+                row("Микрофон") {
+                    Toggle("", isOn: $viewModel.micEnabled).labelsHidden()
+                }
+                if viewModel.micEnabled {
+                    devicePicker(title: "Устройство микрофона", devices: microphones,
+                                selection: $viewModel.selectedMicID)
+                }
+
+                row("Качество") {
+                    Picker("", selection: $viewModel.preset) {
+                        ForEach(QualityPreset.allCases, id: \.self) { preset in
+                            Text(presetLabel(preset)).tag(preset)
+                        }
+                    }
+                    .labelsHidden()
                 }
             }
 
-            HStack {
-                Spacer()
+            HStack(spacing: Theme.Spacing.sm) {
                 Button("Назад") { isPresented = false }
+                    .buttonStyle(.qreataSecondary)
+
                 Button("Записать") {
                     isPresented = false
                     Task { await viewModel.startRecording() }
                 }
+                .buttonStyle(.qreataPrimary)
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .padding()
+        .padding(Theme.Spacing.md)
         .frame(width: 320)
         .onAppear {
             cameras = DeviceCatalog.cameras()
@@ -61,14 +79,29 @@ public struct RecordSetupView: View {
         }
     }
 
+    /// Labeled row: label left, control right — used for every picker/toggle in this
+    /// screen so they read as one consistent settings list.
+    private func row(_ label: String, @ViewBuilder control: () -> some View) -> some View {
+        HStack {
+            Text(label)
+                .font(.system(size: 13))
+            Spacer()
+            control()
+        }
+    }
+
     private func devicePicker(title: String, devices: [CaptureDevice],
                               selection: Binding<String?>) -> some View {
-        Picker(title, selection: selection) {
-            Text("По умолчанию").tag(String?.none)
-            ForEach(devices) { device in
-                Text(device.name).tag(String?.some(device.id))
+        row(title) {
+            Picker("", selection: selection) {
+                Text("По умолчанию").tag(String?.none)
+                ForEach(devices) { device in
+                    Text(device.name).tag(String?.some(device.id))
+                }
             }
+            .labelsHidden()
         }
+        .padding(.leading, Theme.Spacing.md)
     }
 
     private var mainDisplayName: String {

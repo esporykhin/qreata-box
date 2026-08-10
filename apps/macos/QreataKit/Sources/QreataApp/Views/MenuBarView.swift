@@ -27,55 +27,104 @@ public struct MenuBarView: View {
             if showingSetup {
                 RecordSetupView(viewModel: viewModel, isPresented: $showingSetup)
             } else {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: Theme.Spacing.md) {
+                    titleRow
+
                     switch viewModel.phase {
                     case .idle:
                         idleControls
                     case .preparing:
                         Text("Подготовка…")
+                            .foregroundStyle(.secondary)
                     case .recording(let started):
                         recordingControls(started: started)
                     case .error(let message):
                         errorControls(message: message)
                     }
                 }
-                .padding(8)
+                .padding(Theme.Spacing.md)
                 .frame(width: Self.popoverWidth, alignment: .leading)
             }
         }
     }
 
+    private var titleRow: some View {
+        HStack {
+            Text("QREATA")
+                .font(.system(size: 12, weight: .bold))
+                .tracking(1.2)
+            Spacer()
+            Text("0.1.0")
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
+        }
+    }
+
     @ViewBuilder
     private var idleControls: some View {
-        Button("Начать запись") { showingSetup = true }
-        Divider()
-        Button("Открыть проект…", action: openExistingProject)
-        Divider()
-        Button("Выход") { NSApplication.shared.terminate(nil) }
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            Button("Начать запись") { showingSetup = true }
+                .buttonStyle(.qreataPrimary)
+
+            VStack(alignment: .leading, spacing: 2) {
+                menuRow("Открыть проект…", action: openExistingProject)
+                menuRow("Выход") { NSApplication.shared.terminate(nil) }
+            }
+        }
     }
 
     @ViewBuilder
     private func recordingControls(started: Date) -> some View {
-        RecordingTimerView(started: started)
-        Button("Стоп") {
-            Task {
-                if let url = await viewModel.stopRecording() {
-                    openWindow(value: url)
-                }
+        VStack(alignment: .leading, spacing: Theme.Spacing.md) {
+            HStack(spacing: 8) {
+                PulsingDot()
+                RecordingTimerView(started: started)
+                    .font(.system(size: 20, weight: .semibold))
             }
-        }
-        Button("Отменить") {
-            Task { await viewModel.cancelRecording() }
+
+            HStack(spacing: Theme.Spacing.sm) {
+                Button("Стоп") {
+                    Task {
+                        if let url = await viewModel.stopRecording() {
+                            openWindow(value: url)
+                        }
+                    }
+                }
+                .buttonStyle(.qreataPrimary(tint: Theme.danger))
+
+                Button("Отменить") {
+                    Task { await viewModel.cancelRecording() }
+                }
+                .buttonStyle(.qreataSecondary)
+            }
         }
     }
 
     @ViewBuilder
     private func errorControls(message: String) -> some View {
-        Text(message)
-            .foregroundStyle(.red)
-        Button("Начать запись") { showingSetup = true }
-        Divider()
-        Button("Выход") { NSApplication.shared.terminate(nil) }
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            Text(message)
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.danger)
+
+            Button("Начать запись") { showingSetup = true }
+                .buttonStyle(.qreataPrimary)
+
+            menuRow("Выход") { NSApplication.shared.terminate(nil) }
+        }
+    }
+
+    /// Plain-text secondary row (used for "Открыть проект…" / "Выход") — full-width tap
+    /// target, no button chrome, matching the idle popover's minimal secondary list.
+    private func menuRow(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 4)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
     }
 
     private func openExistingProject() {
@@ -113,5 +162,19 @@ private struct RecordingTimerView: View {
     private var formatted: String {
         let total = max(0, Int(now.timeIntervalSince(started)))
         return String(format: "%02d:%02d", total / 60, total % 60)
+    }
+}
+
+/// Small pulsing red dot next to the recording timer.
+private struct PulsingDot: View {
+    @State private var isPulsing = false
+
+    var body: some View {
+        Circle()
+            .fill(Theme.danger)
+            .frame(width: 8, height: 8)
+            .opacity(isPulsing ? 0.35 : 1)
+            .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: isPulsing)
+            .onAppear { isPulsing = true }
     }
 }

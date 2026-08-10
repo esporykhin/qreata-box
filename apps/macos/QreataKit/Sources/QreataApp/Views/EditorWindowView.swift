@@ -20,20 +20,34 @@ public struct EditorWindowView: View {
     public var body: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
-                PreviewPlayerView(viewModel: viewModel, player: player)
-                    .frame(minWidth: 480, minHeight: 270)
+                ZStack {
+                    Theme.editorBackground
 
-                transportBar
+                    PreviewPlayerView(viewModel: viewModel, player: player)
+                        .frame(minWidth: 480, minHeight: 270)
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                                .stroke(Theme.hairline, lineWidth: 1)
+                        )
+                        .padding(28)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .bottom) {
+                    transportBar
+                        .padding(.bottom, Theme.Spacing.lg)
+                }
 
                 TimelineView(viewModel: viewModel, player: player)
             }
-
-            Divider()
+            .background(Theme.editorBackground)
 
             EffectsPanelView(viewModel: viewModel)
-                .frame(width: 280)
+                .frame(width: 300)
         }
-        .frame(minWidth: 640, minHeight: 480)
+        .frame(minWidth: 900, minHeight: 600)
+        .background(Theme.editorBackground)
+        .preferredColorScheme(.dark)
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: Self.autosaveInterval)
@@ -45,8 +59,10 @@ public struct EditorWindowView: View {
         }
     }
 
+    /// Floating pill transport control anchored under the preview: circular accent
+    /// play/pause button plus a monospaced elapsed/total time readout.
     private var transportBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             Button {
                 if player.isPlaying {
                     player.pause()
@@ -56,16 +72,21 @@ public struct EditorWindowView: View {
             } label: {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
             }
+            .buttonStyle(.qreataCircularAccent)
             .keyboardShortcut(.space, modifiers: [])
 
             Text("\(formatTime(viewModel.playheadEdited)) / \(formatTime(viewModel.editedDuration))")
+                .font(.system(size: 12, weight: .medium))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
-
-            Spacer()
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 16)
         .padding(.vertical, 8)
+        .background(
+            Capsule(style: .continuous)
+                .fill(Theme.elevatedSurface)
+                .overlay(Capsule(style: .continuous).stroke(Theme.hairline, lineWidth: 1))
+        )
     }
 
     private func formatTime(_ seconds: Double) -> String {
@@ -92,12 +113,18 @@ struct EditorWindowLoaderView: View {
                 EditorWindowView(viewModel: viewModel, player: player)
             } else if let loadErrorMessage {
                 Text(loadErrorMessage)
+                    .foregroundStyle(.white)
                     .padding()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Theme.editorBackground)
             } else {
                 ProgressView()
                     .padding()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Theme.editorBackground)
             }
         }
+        .preferredColorScheme(.dark)
         .onAppear(perform: load)
     }
 

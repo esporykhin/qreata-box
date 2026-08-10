@@ -39,22 +39,29 @@ public struct EffectsPanelView: View {
 
     public var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.lg) {
                 backgroundSection
-                Divider()
+                sectionDivider
                 videoSection
-                Divider()
+                sectionDivider
                 zoomSection
                 if viewModel.manifest.cameraFile != nil {
-                    Divider()
+                    sectionDivider
                     cameraSection
                 }
-                Divider()
+                sectionDivider
                 exportSection
             }
-            .padding(12)
+            .padding(Theme.Spacing.md)
         }
         .frame(minWidth: 240)
+        .background(Theme.sidebarBackground)
+    }
+
+    private var sectionDivider: some View {
+        Rectangle()
+            .fill(Theme.hairline)
+            .frame(height: 1)
     }
 
     // MARK: - Фон
@@ -159,12 +166,12 @@ public struct EffectsPanelView: View {
 
     private func colorSwatch(_ hex: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            RoundedRectangle(cornerRadius: 4)
+            RoundedRectangle(cornerRadius: Theme.Radius.swatch, style: .continuous)
                 .fill(Color(hex: hex))
-                .frame(height: 22)
+                .frame(width: 24, height: 24)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 4)
-                        .stroke(selected ? Color.accentColor : .clear, lineWidth: 2)
+                    RoundedRectangle(cornerRadius: Theme.Radius.swatch, style: .continuous)
+                        .stroke(selected ? Theme.accent : .clear, lineWidth: 2)
                 )
         }
         .buttonStyle(.plain)
@@ -179,13 +186,13 @@ public struct EffectsPanelView: View {
                 $0.gradientTo = preset.to
             }
         } label: {
-            RoundedRectangle(cornerRadius: 4)
+            RoundedRectangle(cornerRadius: Theme.Radius.swatch, style: .continuous)
                 .fill(LinearGradient(colors: [Color(hex: preset.from), Color(hex: preset.to)],
                                       startPoint: .topLeading, endPoint: .bottomTrailing))
-                .frame(height: 30)
+                .frame(width: 24, height: 24)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 4)
-                        .stroke(selected ? Color.accentColor : .clear, lineWidth: 2)
+                    RoundedRectangle(cornerRadius: Theme.Radius.swatch, style: .continuous)
+                        .stroke(selected ? Theme.accent : .clear, lineWidth: 2)
                 )
         }
         .buttonStyle(.plain)
@@ -243,6 +250,7 @@ public struct EffectsPanelView: View {
                     .foregroundStyle(.secondary)
             } else {
                 Button("Добавить zoom") { viewModel.isCreatingZoom = true }
+                    .buttonStyle(.qreataSecondary)
             }
         }
     }
@@ -329,6 +337,7 @@ public struct EffectsPanelView: View {
                     .foregroundStyle(.secondary)
 
                 Button("Скрыть на этом участке", action: hideCameraOnCurrentSegment)
+                    .buttonStyle(.qreataSecondary)
                     .disabled(currentSegmentRange == nil)
             }
         }
@@ -383,6 +392,7 @@ public struct EffectsPanelView: View {
     private var exportSection: some View {
         section("Экспорт") {
             Button("Экспорт") {}
+                .buttonStyle(.qreataSecondary)
                 .disabled(true)
             Text("Появится в следующем обновлении")
                 .font(.caption)
@@ -393,9 +403,8 @@ public struct EffectsPanelView: View {
     // MARK: - Section helper
 
     private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.headline)
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            Theme.sectionHeader(title)
             content()
         }
     }

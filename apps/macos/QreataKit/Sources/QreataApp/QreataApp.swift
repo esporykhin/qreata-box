@@ -42,6 +42,7 @@ struct QreataApp: App {
                     .frame(width: 320, height: 180)
             }
         }
+        .defaultSize(width: 1100, height: 720)
     }
 
     private var menuBarIconName: String {

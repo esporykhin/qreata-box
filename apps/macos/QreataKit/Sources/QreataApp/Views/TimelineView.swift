@@ -20,10 +20,13 @@ public struct TimelineView: View {
     @State private var wasPlayingBeforeScrub = false
     @State private var isScrubbingPlayhead = false
 
-    private static let badgeHeight: CGFloat = 18
-    private static let trackHeight: CGFloat = 44
-    private static let rowSpacing: CGFloat = 4
+    private static let badgeHeight: CGFloat = 16
+    private static let trackHeight: CGFloat = 40
+    private static let rowSpacing: CGFloat = 6
     private static let handleWidth: CGFloat = 8
+    /// Visual inset applied to each drawn segment/badge rect so adjoining blocks read as
+    /// separated by a ~2pt gap, without touching `TimelineGeometry`'s pixel math.
+    private static let segmentGapInset: CGFloat = 1
     private static let trackCoordinateSpace = "qreata.timelineTrack"
 
     public init(viewModel: EditorViewModel, player: PlayerController) {
@@ -32,31 +35,37 @@ public struct TimelineView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
             toolbar
             tracks
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, Theme.Spacing.md)
+        .padding(.vertical, Theme.Spacing.sm)
+        .frame(minHeight: 88)
         .background(hiddenShortcuts)
+        .background(Theme.sidebarBackground)
+        .overlay(alignment: .top) {
+            Rectangle().fill(Theme.hairline).frame(height: 1)
+        }
     }
 
     // MARK: - Toolbar
 
     private var toolbar: some View {
-        HStack(spacing: 8) {
-            Button("Разделить", action: viewModel.splitAtPlayhead)
+        HStack(spacing: Theme.Spacing.sm) {
+            toolbarTextButton("Разделить", action: viewModel.splitAtPlayhead)
 
-            Button("Удалить", action: deleteSelectedSegment)
+            toolbarTextButton("Удалить", action: deleteSelectedSegment)
                 .disabled(!canDeleteSelectedSegment)
 
-            Divider().frame(height: 16)
+            Rectangle().fill(Theme.hairline).frame(width: 1, height: 14)
 
             Button {
                 viewModel.undo()
             } label: {
                 Image(systemName: "arrow.uturn.backward")
             }
+            .buttonStyle(CircularSecondaryButtonStyle(diameter: 22))
             .disabled(!viewModel.canUndo)
             .help("Отменить")
 
@@ -65,11 +74,26 @@ public struct TimelineView: View {
             } label: {
                 Image(systemName: "arrow.uturn.forward")
             }
+            .buttonStyle(CircularSecondaryButtonStyle(diameter: 22))
             .disabled(!viewModel.canRedo)
             .help("Повторить")
 
             Spacer()
         }
+    }
+
+    /// Compact toolbar action — smaller footprint than `SecondaryButtonStyle`, which is
+    /// sized for full-width menu-bar/record-setup buttons rather than an inline toolbar.
+    private func toolbarTextButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+        }
+        .buttonStyle(.plain)
+        .background(.quaternary)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
     }
 
     private var canDeleteSelectedSegment: Bool {
@@ -100,15 +124,16 @@ public struct TimelineView: View {
         .frame(height: Self.badgeHeight + Self.rowSpacing + Self.trackHeight)
     }
 
+    /// Zoom regions as small amber pills sitting above the segment track.
     private func zoomBadgeRow(geometry: TimelineGeometry) -> some View {
         let rects = geometry.zoomBadgeRects(regions: viewModel.state.zoomRegions,
                                             segments: viewModel.state.segments, height: Self.badgeHeight)
         return ZStack(alignment: .topLeading) {
             ForEach(rects, id: \.id) { item in
-                RoundedRectangle(cornerRadius: 4)
+                Capsule(style: .continuous)
                     .fill(viewModel.selectedZoomRegionID == item.id
-                          ? Color.accentColor : Color.accentColor.opacity(0.5))
-                    .frame(width: max(item.rect.width, 2), height: item.rect.height)
+                          ? Theme.amber : Theme.amber.opacity(0.55))
+                    .frame(width: max(item.rect.width - Self.segmentGapInset * 2, 2), height: item.rect.height)
                     .position(x: item.rect.midX, y: item.rect.midY)
                     .onTapGesture { viewModel.selectedZoomRegionID = item.id }
             }
@@ -116,13 +141,21 @@ public struct TimelineView: View {
         .frame(height: Self.badgeHeight)
     }
 
+    /// Segments as rounded blocks with a subtle vertical accent gradient; the selected
+    /// segment renders brighter with a white border. A 1pt inset on each rect (drawn,
+    /// not geometric) reads as a ~2pt gap between adjoining blocks.
     private func segmentTrack(geometry: TimelineGeometry) -> some View {
         let rects = geometry.segmentRects(segments: viewModel.state.segments, height: Self.trackHeight)
         return ZStack(alignment: .topLeading) {
             ForEach(rects, id: \.id) { item in
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(selectedSegmentID == item.id ? Color.accentColor : Color.gray.opacity(0.5))
-                    .frame(width: max(item.rect.width, 1), height: item.rect.height)
+                let isSelected = selectedSegmentID == item.id
+                RoundedRectangle(cornerRadius: Theme.Radius.segment, style: .continuous)
+                    .fill(segmentGradient(selected: isSelected))
+                    .frame(width: max(item.rect.width - Self.segmentGapInset * 2, 1), height: item.rect.height)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.Radius.segment, style: .continuous)
+                            .stroke(Color.white.opacity(isSelected ? 0.9 : 0), lineWidth: 1.5)
+                    )
                     .position(x: item.rect.midX, y: item.rect.midY)
                     .onTapGesture { selectedSegmentID = item.id }
             }
@@ -134,6 +167,14 @@ public struct TimelineView: View {
             }
         }
         .frame(height: Self.trackHeight)
+    }
+
+    private func segmentGradient(selected: Bool) -> LinearGradient {
+        let base = Theme.accent
+        let colors = selected
+            ? [base.opacity(1), base.opacity(0.85)]
+            : [base.opacity(0.55), base.opacity(0.4)]
+        return LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
     }
 
     /// Draggable handle at the outer edge of the very first/last segment. Only the
@@ -185,11 +226,18 @@ public struct TimelineView: View {
     /// on release only if it was playing before.
     private func playheadLine(geometry: TimelineGeometry, totalHeight: CGFloat) -> some View {
         let x = geometry.x(forEdited: viewModel.playheadEdited)
-        return Rectangle()
-            .fill(Color.red)
-            .frame(width: 2, height: totalHeight)
-            .position(x: x, y: totalHeight / 2)
-            .gesture(
+        return VStack(spacing: 0) {
+            PlayheadTriangle()
+                .fill(Color.white)
+                .frame(width: 10, height: 6)
+            Rectangle()
+                .fill(Color.white)
+                .frame(width: 2, height: max(totalHeight - 6, 0))
+        }
+        .frame(width: 10, height: totalHeight, alignment: .top)
+        .position(x: x, y: totalHeight / 2)
+        .contentShape(Rectangle())
+        .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.trackCoordinateSpace))
                     .onChanged { value in
                         if !isScrubbingPlayhead {
@@ -228,5 +276,17 @@ public struct TimelineView: View {
         }
         .frame(width: 0, height: 0)
         .opacity(0)
+    }
+}
+
+/// Small downward-pointing triangle for the playhead's top handle.
+private struct PlayheadTriangle: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+        path.closeSubpath()
+        return path
     }
 }
