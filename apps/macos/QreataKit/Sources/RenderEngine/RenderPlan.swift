@@ -59,6 +59,12 @@ public struct RenderPlan: Equatable {
     public let screenRanges: [SegmentReadRange]
     public let cameraRanges: [SegmentReadRange]
     public let micRanges: [SegmentReadRange]
+    /// Per-track lead-ins used to derive `screenRanges`/`cameraRanges`/`micRanges` from
+    /// `manifest`. Exposed so a consumer sampling a *source* time (as opposed to the
+    /// already-shifted-and-clamped ranges above) — e.g. `RenderLoopLive` turning a frame's
+    /// `sourceTime` into each track's own file time — can apply the identical shift rather
+    /// than recomputing it from the manifest itself.
+    public let leadIns: TrackLeadIns
 
     public init(state: EditState, manifest: ProjectManifest) {
         let width = Self.evenDown(manifest.width)
@@ -80,6 +86,7 @@ public struct RenderPlan: Equatable {
         }
 
         let leadIns = TrackLeadIns(manifest: manifest)
+        self.leadIns = leadIns
         self.screenRanges = Self.readRanges(segments: segments, leadIn: leadIns.screen)
         self.cameraRanges = manifest.cameraFile != nil
             ? Self.readRanges(segments: segments, leadIn: leadIns.camera)

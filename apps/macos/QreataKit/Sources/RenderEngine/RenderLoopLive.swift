@@ -6,8 +6,12 @@ import Foundation
 /// Errors thrown by the offline render loop. `RenderEngine` has no dependency on
 /// `Recorder` (where `FileLog`/`RecordingError` live — see `AudioMixBuilderLive`'s
 /// doc comment for why), so these are the module's own error type.
+///
+/// - Note: there is no `.readerFailed` case — a broken/missing `AVAssetReader` for a
+///   segment is, per spec, "no content" for that segment (screen freezes on its last
+///   frame, camera draws no bubble) rather than a fatal render error, so nothing in this
+///   file ever needs to surface a reader failure as a thrown error.
 public enum RenderError: Error, Equatable {
-    case readerFailed(String)
     case writerFailed(String)
 }
 
@@ -53,8 +57,17 @@ public enum RenderLoopLive {
                     throw CancellationError()
                 }
 
-                let screenPixelBuffer = await screenCursor.frame(atFileTime: frame.sourceTime)
-                let cameraPixelBuffer = await cameraCursor?.frame(atFileTime: frame.sourceTime)
+                // `frame.sourceTime` is a SESSION-time position; `screenRanges`/`cameraRanges`
+                // (and therefore each `SegmentReader`'s PTS) are in that track's own FILE-time
+                // space, shifted by `plan.leadIns` and clamped to `>= 0` (mirrors the clamp
+                // `RenderPlan.readRanges` applies when building those ranges — see its doc
+                // comment). Sampling with the raw session time here would read the wrong
+                // frame (or run off the end of the reader) whenever a track's lead-in is
+                // non-zero.
+                let screenFileTime = max(0, frame.sourceTime + plan.leadIns.screen)
+                let cameraFileTime = max(0, frame.sourceTime + plan.leadIns.camera)
+                let screenPixelBuffer = await screenCursor.frame(atFileTime: screenFileTime)
+                let cameraPixelBuffer = await cameraCursor?.frame(atFileTime: cameraFileTime)
 
                 let layout = LayoutMath.frameLayout(atSource: frame.sourceTime, state: state,
                                                      outputWidth: plan.width, outputHeight: plan.height)
@@ -149,6 +162,10 @@ public enum RenderLoopLive {
         }
         ciContext.render(image, to: pixelBuffer)
 
+        // Synchronous pump: `expectsMediaDataInRealTime = false` means there's no
+        // `requestMediaDataWhenReady` callback driving this, so we just poll — a 2ms sleep
+        // is short enough not to bottleneck a multi-hundred-frame export but long enough to
+        // not spin the CPU waiting on the writer's internal encode queue to drain.
         while !context.input.isReadyForMoreMediaData {
             usleep(2_000)
         }
@@ -363,6 +380,11 @@ private enum MaskFactory {
 }
 
 private enum FrameCompositor {
+    /// `LayoutMath` produces top-left-origin, y-down geometry (SwiftUI's convention — kept
+    /// that way deliberately since `LayoutMathTests` and the live preview depend on it).
+    /// Core Image is y-up with the origin at the bottom-left, so every rect coming out of
+    /// `layout` is converted at this boundary via `CoordinateFlip.ciRect`, and the y
+    /// component of `zoomOffset` (also computed in y-down space) is negated to match.
     static func compose(background: CIImage,
                          screenPixelBuffer: CVPixelBuffer?,
                          cameraPixelBuffer: CVPixelBuffer?,
@@ -373,35 +395,43 @@ private enum FrameCompositor {
         let extent = CGRect(x: 0, y: 0, width: outputWidth, height: outputHeight)
         var composed = background.cropped(to: extent)
 
+        let ciVideoRect = CoordinateFlip.ciRect(layout.videoRect, inHeight: CGFloat(outputHeight))
+        let ciZoomOffset = CGPoint(x: layout.zoomOffset.x, y: -layout.zoomOffset.y)
+
         if let screenPixelBuffer {
-            let screenImage = screenLayer(from: screenPixelBuffer, layout: layout, maskCache: &maskCache)
+            let screenImage = screenLayer(from: screenPixelBuffer, layout: layout,
+                                           ciVideoRect: ciVideoRect, ciZoomOffset: ciZoomOffset,
+                                           maskCache: &maskCache)
             composed = screenImage.composited(over: composed)
         }
 
         if let cameraPixelBuffer, let bubbleRect = layout.bubbleRect, let bubbleShape = layout.bubbleShape {
-            let bubbleImage = bubbleLayer(from: cameraPixelBuffer, rect: bubbleRect, shape: bubbleShape, maskCache: &maskCache)
+            let ciBubbleRect = CoordinateFlip.ciRect(bubbleRect, inHeight: CGFloat(outputHeight))
+            let bubbleImage = bubbleLayer(from: cameraPixelBuffer, rect: ciBubbleRect, shape: bubbleShape, maskCache: &maskCache)
             composed = bubbleImage.composited(over: composed)
         }
 
         return composed.cropped(to: extent)
     }
 
-    /// Aspect-fits the screen frame into `layout.videoRect`, applies the active
-    /// zoom scale/offset (around the rect's center), crops back to `videoRect` so a
-    /// zoomed-in frame never spills past the padding, then rounds the corners.
-    private static func screenLayer(from pixelBuffer: CVPixelBuffer, layout: FrameLayout, maskCache: inout MaskCache) -> CIImage {
+    /// Aspect-fits the screen frame into `ciVideoRect` (already flipped to CI's y-up
+    /// space), applies the active zoom scale/offset (around the rect's center), crops back
+    /// to `ciVideoRect` so a zoomed-in frame never spills past the padding, then rounds the
+    /// corners.
+    private static func screenLayer(from pixelBuffer: CVPixelBuffer, layout: FrameLayout,
+                                     ciVideoRect: CGRect, ciZoomOffset: CGPoint, maskCache: inout MaskCache) -> CIImage {
         let source = CIImage(cvPixelBuffer: pixelBuffer)
-        let fitted = aspectFit(source, into: layout.videoRect)
+        let fitted = aspectFit(source, into: ciVideoRect)
 
-        let center = CGPoint(x: layout.videoRect.midX, y: layout.videoRect.midY)
+        let center = CGPoint(x: ciVideoRect.midX, y: ciVideoRect.midY)
         var transform = CGAffineTransform(translationX: center.x, y: center.y)
         transform = transform.scaledBy(x: layout.zoomScale, y: layout.zoomScale)
         transform = transform.translatedBy(x: -center.x, y: -center.y)
-        transform = transform.concatenating(CGAffineTransform(translationX: layout.zoomOffset.x, y: layout.zoomOffset.y))
-        let zoomed = fitted.transformed(by: transform).cropped(to: layout.videoRect)
+        transform = transform.concatenating(CGAffineTransform(translationX: ciZoomOffset.x, y: ciZoomOffset.y))
+        let zoomed = fitted.transformed(by: transform).cropped(to: ciVideoRect)
 
         guard layout.cornerRadius > 0 else { return zoomed }
-        let mask = maskCache.cornerMask(forRect: layout.videoRect, radius: layout.cornerRadius)
+        let mask = maskCache.cornerMask(forRect: ciVideoRect, radius: layout.cornerRadius)
         return zoomed.applyingFilter("CIBlendWithMask", parameters: [
             kCIInputMaskImageKey: mask
         ])

@@ -46,6 +46,22 @@ final class RenderPlanTests: XCTestCase {
         XCTAssertEqual(leadIns.screen, -2.145, accuracy: 0.0005)
     }
 
+    func test_plan_exposesLeadInsMatchingTrackLeadIns() {
+        let segments = [EditSegment(id: "s1", start: 0, end: 1)]
+        let state = editState(segments: segments)
+        let manifest = ProjectManifest.standard(
+            duration: 10, width: 1920, height: 1080, fps: 30,
+            hasCamera: true, hasMic: false, hasCursor: false, now: "now",
+            screenStartHostTime: 87869.66,
+            cameraStartHostTime: 87874.97,
+            micStartHostTime: nil,
+            sessionStartHostTime: 87877.855)
+
+        let plan = RenderPlan(state: state, manifest: manifest)
+
+        XCTAssertEqual(plan.leadIns, TrackLeadIns(manifest: manifest))
+    }
+
     // MARK: - Frame schedule
 
     func test_frames_countAndStepForDurationAndFps() {

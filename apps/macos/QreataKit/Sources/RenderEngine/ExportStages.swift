@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// Maps a stage-local progress fraction (`0...1`, as reported by whatever is doing the
@@ -46,5 +47,23 @@ public enum ExportStages {
         ExportStagePlan(videoRange: videoRange,
                          audioRange: hasAudioInsertions ? audioRange : nil,
                          muxRange: hasAudioInsertions ? muxRange : nil)
+    }
+}
+
+/// Converts a top-left-origin, y-down rect (`LayoutMath`'s convention — matching SwiftUI,
+/// which its tests and the live-preview reuse depend on, so `LayoutMath` itself keeps
+/// producing y-down geometry) into Core Image's coordinate space, which is y-up with the
+/// origin at the bottom-left. Pure geometry, no CI/CG types beyond `CGRect`/`CGFloat`, so
+/// it's unit-testable independent of the compositor (`RenderLoopLive`) that applies it at
+/// the CI consumption boundary.
+///
+/// `y' = inHeight - rect.maxY`: the rect's top edge in y-down space (`rect.minY`, i.e.
+/// closest to the frame's visual top) becomes the *higher* y-up coordinate
+/// (`y' + rect.height`), and its bottom edge (`rect.maxY`) becomes the lower one (`y'`) —
+/// so the rect keeps its visual position when the origin flips. Width/height are
+/// unchanged; only the vertical position moves.
+public enum CoordinateFlip {
+    public static func ciRect(_ rect: CGRect, inHeight: CGFloat) -> CGRect {
+        CGRect(x: rect.minX, y: inHeight - rect.maxY, width: rect.width, height: rect.height)
     }
 }

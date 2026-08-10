@@ -40,30 +40,26 @@ public final class Exporter {
         let tempDirectory = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: tempDirectory) }
 
-        do {
-            let videoURL = tempDirectory.appendingPathComponent("video.mp4")
-            try await renderVideo(plan: renderPlan, state: request.state, background: backgroundSpec,
-                                   screenURL: screenURL, cameraURL: cameraURL, outputURL: videoURL,
-                                   stageRange: stages.videoRange, progress: progress)
+        let videoURL = tempDirectory.appendingPathComponent("video.mp4")
+        try await renderVideo(plan: renderPlan, state: request.state, background: backgroundSpec,
+                               screenURL: screenURL, cameraURL: cameraURL, outputURL: videoURL,
+                               stageRange: stages.videoRange, progress: progress)
 
-            guard let audioRange = stages.audioRange, let muxRange = stages.muxRange else {
-                try Task.checkCancellation()
-                try moveIntoPlace(from: videoURL, to: request.outputURL)
-                progress(1)
-                return
-            }
-
+        guard let audioRange = stages.audioRange, let muxRange = stages.muxRange else {
             try Task.checkCancellation()
-            let audioURL = tempDirectory.appendingPathComponent("audio.m4a")
-            try await mixAudio(insertions: insertions, screenURL: screenURL, micURL: micURL,
-                                outputURL: audioURL, stageRange: audioRange, progress: progress)
-
-            try Task.checkCancellation()
-            try await mux(videoURL: videoURL, audioURL: audioURL, outputURL: request.outputURL,
-                           stageRange: muxRange, progress: progress)
-        } catch {
-            throw error
+            try moveIntoPlace(from: videoURL, to: request.outputURL)
+            progress(1)
+            return
         }
+
+        try Task.checkCancellation()
+        let audioURL = tempDirectory.appendingPathComponent("audio.m4a")
+        try await mixAudio(insertions: insertions, screenURL: screenURL, micURL: micURL,
+                            outputURL: audioURL, stageRange: audioRange, progress: progress)
+
+        try Task.checkCancellation()
+        try await mux(videoURL: videoURL, audioURL: audioURL, outputURL: request.outputURL,
+                       stageRange: muxRange, progress: progress)
     }
 
     // MARK: - Stages

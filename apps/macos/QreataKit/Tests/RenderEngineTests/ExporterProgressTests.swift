@@ -83,4 +83,26 @@ final class ExporterProgressTests: XCTestCase {
 
         XCTAssertFalse(plan.hasAudio)
     }
+
+    // MARK: - CoordinateFlip
+
+    func test_ciRect_flipsTopDownRectToBottomUp() {
+        // A rect anchored at the top (y:0) in a 1080-tall, top-left-origin frame should
+        // land at the bottom-most CI y (H - maxY = 1080 - 200 = 880).
+        let rect = CGRect(x: 100, y: 0, width: 200, height: 200)
+
+        let flipped = CoordinateFlip.ciRect(rect, inHeight: 1080)
+
+        XCTAssertEqual(flipped, CGRect(x: 100, y: 880, width: 200, height: 200))
+    }
+
+    func test_ciRect_symmetricPaddingRectMapsToItself() {
+        // A rect centered in a symmetric-padding layout (equal gap above and below) is
+        // its own mirror image under the flip.
+        let rect = CGRect(x: 40, y: 40, width: 1000, height: 1000)
+
+        let flipped = CoordinateFlip.ciRect(rect, inHeight: 1080)
+
+        XCTAssertEqual(flipped, rect)
+    }
 }
