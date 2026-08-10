@@ -14,10 +14,21 @@ import Foundation
 /// start host time instead, which is almost never the same instant: tracks can start
 /// capturing seconds apart (e.g. the screen track often starts before the camera/mic
 /// tracks, or before the session is considered "started"). So a session time `t` lands
-/// at file time `t + leadIn`, where `leadIn = max(0, sessionStartHostTime -
-/// trackStartHostTime)` is that track's head start. `leadIn` is 0 (no offset) whenever
-/// the manifest lacks the anchors needed to compute it, preserving old behavior for
-/// projects recorded before these anchors existed.
+/// at file time `t + leadIn`, where `leadIn = sessionStartHostTime - trackStartHostTime`
+/// is that track's head start. `leadIn` is 0 (no offset) whenever the manifest lacks the
+/// anchors needed to compute it, preserving old behavior for projects recorded before
+/// these anchors existed.
+///
+/// `leadIn` can be **negative**: the screen track's first-frame wait is best-effort (SCK
+/// only delivers frames when screen content changes, and the cursor is excluded from
+/// capture, so a static screen can legitimately produce no frames for the first several
+/// seconds) — so `screenStartHostTime` is not guaranteed to land at or before
+/// `sessionStartHostTime`. A negative `leadIn` correctly means "this track's content
+/// begins after session zero" (there's real, played-back file content for `t < 0` in file
+/// time that no session-time position maps to — everything from file t=0 up to `-leadIn`
+/// is simply unreachable from the edited timeline, which is fine). Only the final
+/// **file time** computed from a `leadIn` is clamped to `≥ 0` before seeking/observing —
+/// never `leadIn` itself.
 @MainActor
 public final class PlayerController: ObservableObject {
     @Published public private(set) var isPlaying: Bool = false
@@ -80,11 +91,13 @@ public final class PlayerController: ObservableObject {
 
     /// A track's head start relative to session zero: how much of its file plays out
     /// before the session (and thus the edited timeline) begins. Zero whenever either
-    /// anchor is missing (older manifests) or the track actually starts at or after
-    /// session zero.
+    /// anchor is missing (older manifests). Can be **negative** when the track actually
+    /// started capturing *after* session zero (see this type's doc comment) — do not clamp
+    /// here; only the final file time derived from `leadIn` gets clamped, at the seek/sync
+    /// call sites below.
     private static func leadIn(sessionStart: Double?, trackStart: Double?) -> Double {
         guard let sessionStart, let trackStart else { return 0 }
-        return max(0, sessionStart - trackStart)
+        return sessionStart - trackStart
     }
 
     // MARK: - Transport
@@ -141,23 +154,28 @@ public final class PlayerController: ObservableObject {
     // MARK: - Seeking helpers
 
     private func seekScreen(toSessionSource sessionSource: Double) {
-        let target = CMTime(seconds: sessionSource + screenLeadIn, preferredTimescale: 600)
+        let fileTime = max(0, sessionSource + screenLeadIn)
+        let target = CMTime(seconds: fileTime, preferredTimescale: 600)
         screenPlayer.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
     /// Positions the camera player so it stays in sync with the screen player, at the
-    /// same session-time instant.
+    /// same session-time instant. Clamps the final file time (not `sessionSource` or
+    /// `cameraLeadIn` individually) to `≥ 0` — `cameraLeadIn` may legitimately be negative.
     private func syncCamera(toSessionSource sessionSource: Double) {
         guard let cameraPlayer else { return }
-        let target = CMTime(seconds: max(0, sessionSource) + cameraLeadIn, preferredTimescale: 600)
+        let fileTime = max(0, sessionSource + cameraLeadIn)
+        let target = CMTime(seconds: fileTime, preferredTimescale: 600)
         cameraPlayer.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
     /// Positions the mic player so it stays in sync with the screen player, at the same
-    /// session-time instant.
+    /// session-time instant. Clamps the final file time (not `sessionSource` or
+    /// `micLeadIn` individually) to `≥ 0` — `micLeadIn` may legitimately be negative.
     private func syncMic(toSessionSource sessionSource: Double) {
         guard let micPlayer else { return }
-        let target = CMTime(seconds: max(0, sessionSource) + micLeadIn, preferredTimescale: 600)
+        let fileTime = max(0, sessionSource + micLeadIn)
+        let target = CMTime(seconds: fileTime, preferredTimescale: 600)
         micPlayer.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
     }
 }

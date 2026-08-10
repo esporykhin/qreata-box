@@ -62,9 +62,14 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         self.dimensions = dimensions
     }
 
-    /// Ceiling for `awaitFirstFrame()` — if SCK never delivers a complete frame (permission
-    /// revoked mid-flow, display asleep, etc.), `start()` must fail rather than hang.
-    private static let firstFrameTimeout: Double = 10
+    /// Grace period for `awaitFirstFrame()` — **not** a hard gate: SCK only delivers video
+    /// frames when screen *content* changes, and this recorder excludes the cursor from
+    /// capture, so a genuinely static screen can legitimately produce zero frames for many
+    /// seconds. A live repro hit exactly this (a static screen at record start threw
+    /// `deviceUnavailable` after a 10s hard timeout). So `awaitFirstFrame()` now only waits
+    /// this long as a best-effort head start for `startedAtHostTime`/the writer session;
+    /// timing out is not an error — see its doc comment.
+    private static let firstFrameTimeout: Double = 1.5
 
     public func start(outputURL: URL) async throws {
         // The session owns the target path; a stale file from a prior failed/aborted
@@ -81,24 +86,38 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         }
     }
 
-    /// Doesn't return until capture has actually produced a complete frame (and
-    /// `startedAtHostTime` is set) — mirrors camera/mic, which already await their own
-    /// started signal before returning from `start()`. Without this, `screenStartHostTime`
-    /// could resolve arbitrarily later than `RecordingSession`'s `sessionStartHostTime`
-    /// (measured right after every track's `start()` returns), breaking the anchor
-    /// invariant the render/edit pipeline relies on.
+    /// Best-effort: waits up to `firstFrameTimeout` for capture to produce a complete frame
+    /// (so `startedAtHostTime` is already set by the time `start()` returns in the common
+    /// case, mirroring camera/mic). On a static screen, SCK may legitimately not deliver a
+    /// frame within that window — that is NOT a failure: capture is live regardless, and
+    /// the writer session starts whenever the first sample actually arrives (in
+    /// `handleVideo`), same as before this method existed. Only genuine stream death
+    /// (`stream(_:didStopWithError:)` firing) is treated as a real failure, and resumes
+    /// immediately rather than waiting out the timer.
+    ///
+    /// Consequence: `screenStartHostTime` can now land *after* `RecordingSession`'s
+    /// `sessionStartHostTime` (measured right after every track's `start()` returns) — the
+    /// old "screen starts no later than session start" invariant no longer holds on a
+    /// static screen. `PlayerController` accounts for this (negative lead-in is legitimate
+    /// there now).
     private func awaitFirstFrame() async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            stateLock.lock()
-            _firstFrameContinuation = continuation
-            stateLock.unlock()
+        do {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                stateLock.lock()
+                _firstFrameContinuation = continuation
+                stateLock.unlock()
 
-            outputQueue.asyncAfter(deadline: .now() + Self.firstFrameTimeout) { [weak self] in
-                self?.resumeFirstFrameContinuation(
-                    with: .failure(RecordingError.deviceUnavailable(
-                        "экран: нет кадров в течение \(Int(Self.firstFrameTimeout)) с")))
+                outputQueue.asyncAfter(deadline: .now() + Self.firstFrameTimeout) { [weak self] in
+                    self?.resumeFirstFrameContinuation(with: .failure(FirstFrameGracePeriodElapsed()))
+                }
             }
+        } catch is FirstFrameGracePeriodElapsed {
+            Self.logger.info(
+                "screen start: no frame within \(Self.firstFrameTimeout, privacy: .public)s (static screen?) — proceeding")
+            FileLog.log("ScreenTrackRecorderLive.awaitFirstFrame: первый кадр ещё не пришёл — экран статичен, продолжаем")
         }
+        // Any other error (stream death via `stream(_:didStopWithError:)`) propagates as a
+        // genuine start failure.
     }
 
     /// Resumes `_firstFrameContinuation` exactly once, whichever of "first complete frame
@@ -247,6 +266,11 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         stateLock.lock()
         _streamError = error
         stateLock.unlock()
+        // Stream death while `awaitFirstFrame()` is still waiting must not wait out the
+        // grace-period timer — resume immediately so `start()` fails right away instead of
+        // up to `firstFrameTimeout` seconds later. No-op if nothing is waiting (continuation
+        // already nil, e.g. a frame already arrived or the timer already fired).
+        resumeFirstFrameContinuation(with: .failure(mapStartError(error)))
     }
 
     public func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
@@ -332,6 +356,11 @@ private struct UncheckedSendableBox<T>: @unchecked Sendable {
 
 /// Thrown by `withStopStageTimeout` when its ceiling elapses before `operation` finishes.
 private struct StopStageTimeoutError: Error {}
+
+/// Internal signal used by `awaitFirstFrame()` to distinguish "grace period elapsed, no
+/// frame yet" (not an error — caught and swallowed there) from a genuine stream failure
+/// (propagated as-is). Never crosses `awaitFirstFrame()`'s own `do`/`catch`.
+private struct FirstFrameGracePeriodElapsed: Error {}
 
 /// Races `operation` against a `seconds`-second timeout. If the timeout wins, cancels the
 /// task group (best-effort — cancellation doesn't force a wedged ScreenCaptureKit/
