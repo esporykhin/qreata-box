@@ -21,10 +21,12 @@ public final class EditorViewModel: ObservableObject {
     @Published public var isCreatingZoom: Bool = false
 
     public let manifest: ProjectManifest
+    /// The project's `.qreataproj` directory — exposed for `ExportViewModel`, which needs
+    /// it to build an `ExportRequest` (source media files are resolved relative to it).
+    public let projectURL: URL
 
     private var history: EditHistory
     private let store: ProjectStore
-    private let projectURL: URL
     private let idGenerator: () -> String
     private let now: () -> String
 
