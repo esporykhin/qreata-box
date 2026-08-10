@@ -52,10 +52,21 @@ public final class RecorderViewModel: ObservableObject {
     /// Set alongside `phase = .error(...)`; `nil` whenever `phase` isn't `.error`.
     @Published public private(set) var lastErrorKind: RecordingErrorKind?
 
-    /// Shows/hides the floating camera preview bubble. Called with the live capture
-    /// session on record start (when `cameraEnabled`) and with `nil` on stop/cancel.
-    /// Injected rather than called directly so the view model stays testable without
-    /// AppKit; `QreataApp` wires the real panel-presenting implementation.
+    /// Shows/hides the floating camera preview bubble. Injected rather than called
+    /// directly so the view model stays testable without AppKit; `QreataApp` wires the
+    /// real panel-presenting implementation, passing this SAME closure through to
+    /// `SessionHandleLive` (see its `cameraPreviewPresenter` init parameter) so that
+    /// showing the bubble happens from inside the camera track's own `start()` — before
+    /// movie recording begins, not after — instead of from here. This view model still
+    /// calls it directly with `nil` on `stopRecording()`/`cancelRecording()` to hide it.
+    ///
+    /// Root cause this ordering fixes: showing the bubble via a `.recording`-phase-change
+    /// trigger fired *after* `session.start()` returned meant the preview layer attached
+    /// to the camera's `AVCaptureSession` while it was already recording, which
+    /// reconfigures the capture graph and was silently finalizing `camera.mp4` at ~0.3s
+    /// every time. Presenting it earlier (still after the session itself is running, just
+    /// before the movie file starts) avoids disrupting an in-progress recording — because
+    /// there isn't one yet.
     public var cameraPreviewPresenter: ((AVCaptureSession?) -> Void)?
 
     private let sessionFactory: (RecordingConfiguration) throws -> SessionHandle
@@ -99,9 +110,12 @@ public final class RecorderViewModel: ObservableObject {
             session = handle
             lastErrorKind = nil
             phase = .recording(started: now())
-            if cameraEnabled {
-                cameraPreviewPresenter?(handle.cameraPreviewSession)
-            }
+            // Deliberately NOT calling `cameraPreviewPresenter?(handle.cameraPreviewSession)`
+            // here anymore — see `cameraPreviewPresenter`'s doc comment for why. Showing the
+            // bubble is now `SessionHandleLive`'s responsibility, from inside `start()`
+            // (before `handle.start(...)` above even returns), so it isn't shown twice
+            // (which would itself retrigger the graph-reconfiguration bug this fixes) or
+            // shown too late.
         } catch {
             session = nil
             fail(with: error)

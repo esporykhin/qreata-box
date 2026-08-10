@@ -14,11 +14,30 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
     private var startContinuation: CheckedContinuation<Void, Error>?
     private var stopContinuation: CheckedContinuation<Void, Error>?
     public private(set) var startedAtHostTime: Double?
+    /// Set right before `output.stopRecording()` is called — lets `fileOutput(_:
+    /// didFinishRecordingTo:...)` tell "we asked for this" apart from an unprompted early
+    /// finalize (see `unexpectedFinishError`).
+    private var stopWasRequested = false
+    /// Set when `didFinishRecordingTo` fires without either continuation set — i.e. the
+    /// movie output finalized on its own, unprompted. Root-caused: attaching a live
+    /// `AVCaptureVideoPreviewLayer(session:)` to an *already-recording* session
+    /// reconfigures the capture graph, which was silently finalizing `camera.mp4` at
+    /// ~0.3s. Fixed at the source (`previewAttachment` now runs before
+    /// `output.startRecording`, see `attachPreviewIfNeeded`), but kept as a defensive
+    /// backstop: `stop()` surfaces this as a `writerFailed` instead of silently handing
+    /// back a near-empty file.
+    private var unexpectedFinishError: Error?
 
     /// The live capture session, exposed so a caller (the camera preview bubble) can hang
     /// an `AVCaptureVideoPreviewLayer` off it. Only meaningfully non-nil once `start()` has
     /// configured and started `session`; nil-ish (running but no input) otherwise.
     public var captureSession: AVCaptureSession? { session.isRunning ? session : nil }
+
+    /// Called with the running `session` once it's started but BEFORE movie recording
+    /// begins — see `attachPreviewIfNeeded`'s doc comment for why the ordering matters.
+    /// Must be set before `start()` is called (`SessionHandleLive` sets it right after
+    /// constructing this recorder). Invoked on the main actor.
+    public var previewAttachment: ((AVCaptureSession) -> Void)?
 
     public init(deviceID: String? = nil) {
         self.deviceID = deviceID
@@ -54,6 +73,7 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
         // lines once it reached the camera track. Skip the continuation entirely in that
         // case; there is nothing to wait for.
         if output.isRecording {
+            stopWasRequested = true
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 stopContinuation = continuation
                 output.stopRecording()
@@ -62,6 +82,10 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
             FileLog.log("CameraTrackRecorderLive.stop: output not recording, skipping stopRecording() wait")
         }
         await stopSessionRunning()
+        if let unexpectedFinishError {
+            FileLog.log("CameraTrackRecorderLive.stop: surfacing earlier unexpected finalize as failure: \(String(describing: unexpectedFinishError))")
+            throw RecordingError.writerFailed("камера: запись завершилась раньше времени — \(unexpectedFinishError.localizedDescription)")
+        }
         FileLog.log("CameraTrackRecorderLive.stop: end OK")
     }
 
@@ -117,10 +141,38 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
 
     private func beginRecording(outputURL: URL) async throws {
         await startSessionRunning()
+        await attachPreviewIfNeeded()
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             startContinuation = continuation
+            FileLog.log("CameraTrackRecorderLive.beginRecording: output.startRecording called")
             output.startRecording(to: outputURL, recordingDelegate: self)
         }
+    }
+
+    /// Attaches the live camera preview (if `previewAttachment` is set) to `session`
+    /// **before** `output.startRecording` is ever called, then gives the capture graph a
+    /// brief moment to settle.
+    ///
+    /// Confirmed root cause of a live bug: `AVCaptureVideoPreviewLayer(session:)`
+    /// attaching to a session that's ALREADY recording reconfigures the capture graph —
+    /// this was silently finalizing `camera.mp4` at ~0.3s every time (screen/mic recorded
+    /// full length; only camera was cut short), because the preview bubble is shown right
+    /// after recording starts. An earlier fix (the `output.isRecording` guard in `stop()`)
+    /// only masked the symptom (a hang waiting on a delegate callback for an
+    /// already-finished item) without addressing why the item finished after 0.3s in the
+    /// first place. Attaching the preview here, before `output.startRecording`, means any
+    /// graph reconfiguration it triggers happens before there's a recording in progress to
+    /// disrupt.
+    private func attachPreviewIfNeeded() async {
+        guard let previewAttachment else { return }
+        FileLog.log("CameraTrackRecorderLive.attachPreviewIfNeeded: begin")
+        await MainActor.run {
+            previewAttachment(session)
+        }
+        // Let the session graph settle after the preview layer's connection is added,
+        // before starting the movie output.
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        FileLog.log("CameraTrackRecorderLive.attachPreviewIfNeeded: end")
     }
 
     /// `AVCaptureSession.startRunning()`/`stopRunning()` are synchronous and can block for
@@ -160,6 +212,8 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
         startContinuation = nil
         stopContinuation = nil
         startedAtHostTime = nil
+        stopWasRequested = false
+        unexpectedFinishError = nil
         try? FileManager.default.removeItem(at: outputURL)
     }
 
@@ -173,6 +227,18 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
 
     public func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo outputFileURL: URL,
                             from connections: [AVCaptureConnection], error: Error?) {
+        // Unconditional — even (especially) when neither continuation below is waiting —
+        // so a silent early finalize (the confirmed root cause of the "camera.mp4 is
+        // always ~0.3s" bug) can never hide again. Includes the file's byte size, which is
+        // a much clearer "something is wrong" signal than duration for a movie fragment
+        // that may not even have a fully-written moov atom yet.
+        let byteSize = (try? FileManager.default.attributesOfItem(atPath: outputFileURL.path)[.size] as? Int) ?? nil
+        FileLog.log("""
+            CameraTrackRecorderLive.fileOutput.didFinishRecordingTo: url=\(outputFileURL.lastPathComponent) \
+            bytes=\(byteSize.map(String.init) ?? "nil") error=\(String(describing: error)) \
+            stopWasRequested=\(stopWasRequested)
+            """)
+
         // If recording never actually started, AVFoundation only calls this delegate method
         // (with an error) — didStartRecordingTo never fires. Resume startContinuation first
         // so start() doesn't hang forever; stopContinuation is nil in that case anyway.
@@ -184,12 +250,24 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
             return
         }
 
-        guard let continuation = stopContinuation else { return }
-        stopContinuation = nil
-        if let error, !isSuccessfulFinish(error) {
-            continuation.resume(throwing: RecordingError.writerFailed(error.localizedDescription))
-        } else {
-            continuation.resume()
+        if let continuation = stopContinuation {
+            stopContinuation = nil
+            if let error, !isSuccessfulFinish(error) {
+                continuation.resume(throwing: RecordingError.writerFailed(error.localizedDescription))
+            } else {
+                continuation.resume()
+            }
+            return
+        }
+
+        // Neither continuation was set: the movie output finalized entirely on its own,
+        // without `stop()` ever being called. This is the exact signature of the
+        // preview-attach-reconfigures-the-graph bug — captured here as a defensive
+        // backstop even though `attachPreviewIfNeeded` now fixes it at the source.
+        if !stopWasRequested {
+            let unexpected = error ?? RecordingError.writerFailed("recording ended unexpectedly")
+            FileLog.log("CameraTrackRecorderLive.fileOutput: camera recording ended unexpectedly: \(String(describing: unexpected))")
+            unexpectedFinishError = unexpected
         }
     }
 

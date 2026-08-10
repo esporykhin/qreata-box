@@ -26,6 +26,14 @@ public final class SessionHandleLive: SessionHandle {
     private let cameraID: String?
     private let micID: String?
     private let displayID: CGDirectDisplayID?
+    /// Shows/hides the floating camera preview bubble — the SAME closure instance
+    /// `RecorderViewModel` owns as `cameraPreviewPresenter` (wired through by
+    /// `QreataApp`'s `sessionFactory`). Presenting now happens from inside `start()`
+    /// (via `CameraTrackRecorderLive.previewAttachment`, called before movie recording
+    /// begins — see that property's doc comment for why), NOT from the view model after
+    /// `start()` returns; `RecorderViewModel` still calls it directly with `nil` on
+    /// stop/cancel to hide.
+    private let cameraPreviewPresenter: ((AVCaptureSession?) -> Void)?
     private let store = ProjectStore()
 
     private var session: RecordingSession?
@@ -37,11 +45,13 @@ public final class SessionHandleLive: SessionHandle {
     public var cameraPreviewSession: AVCaptureSession? { camera?.captureSession }
 
     public init(configuration: RecordingConfiguration, cameraID: String? = nil, micID: String? = nil,
-                displayID: CGDirectDisplayID? = nil) {
+                displayID: CGDirectDisplayID? = nil,
+                cameraPreviewPresenter: ((AVCaptureSession?) -> Void)? = nil) {
         self.configuration = configuration
         self.cameraID = cameraID
         self.micID = micID
         self.displayID = displayID
+        self.cameraPreviewPresenter = cameraPreviewPresenter
     }
 
     /// Ignores the passed-in `dimensions` — the real capture size depends on the live
@@ -81,6 +91,15 @@ public final class SessionHandleLive: SessionHandle {
         let camera = configuration.captureCamera ? CameraTrackRecorderLive(deviceID: cameraID) : nil
         self.camera = camera
         FileLog.log("SessionHandleLive.start: camera track \(camera == nil ? "skipped" : "initialized") deviceID=\(cameraID ?? "default")")
+        // Wired here (before `session.start()`, i.e. before the camera track's own
+        // `start()`/`beginRecording()` runs) so `CameraTrackRecorderLive` can call it BEFORE
+        // `output.startRecording` — see `previewAttachment`'s doc comment for why that
+        // ordering fixes the confirmed "camera.mp4 always ~0.3s" bug.
+        if let camera, let cameraPreviewPresenter {
+            camera.previewAttachment = { session in
+                cameraPreviewPresenter(session)
+            }
+        }
 
         let mic = configuration.captureMic ? MicTrackRecorderLive(deviceID: micID) : nil
         FileLog.log("SessionHandleLive.start: mic track \(mic == nil ? "skipped" : "initialized") deviceID=\(micID ?? "default")")

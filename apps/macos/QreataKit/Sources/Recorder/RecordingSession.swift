@@ -83,6 +83,7 @@ public final class RecordingSession {
         guard let projectURL else { throw RecordingError.writerFailed("not started") }
         let duration = elapsed()
         let firstError = await stopAllTracksCollectingFirstError()
+        logFinalizedFileSizes(projectURL: projectURL)
         FileLog.log("RecordingSession.stop: writing manifest")
         let manifest = ProjectManifest.standard(
             duration: duration, width: dimensions.width, height: dimensions.height,
@@ -148,6 +149,18 @@ public final class RecordingSession {
             }
         }
         return firstError
+    }
+
+    /// Logs each finalized track file's byte size right after all tracks have been
+    /// stopped — a near-empty file (the "camera.mp4 is always ~0.3s" bug's signature) is
+    /// far easier to spot in a plain byte count than by eyeballing timestamps in a log.
+    private func logFinalizedFileSizes(projectURL: URL) {
+        for (_, name) in activeTracks() {
+            let path = projectURL.appendingPathComponent(name).path
+            let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+            let size = attributes?[.size] as? Int
+            FileLog.log("RecordingSession.stop: \(name) size=\(size.map(String.init) ?? "nil (missing?)") bytes")
+        }
     }
 
     private func activeTracks() -> [(TrackRecorder, String)] {

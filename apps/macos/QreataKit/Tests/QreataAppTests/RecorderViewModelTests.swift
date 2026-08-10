@@ -257,26 +257,30 @@ final class RecorderViewModelTests: XCTestCase {
         XCTAssertNil(sut.selectedDisplayID)
     }
 
-    func test_startRecording_whenCameraEnabled_callsCameraPreviewPresenterWithNonNilSession() async {
+    /// Root-cause fix: showing the camera preview bubble via a `.recording`-phase-change
+    /// trigger (fired here, in `startRecording()`, right after `handle.start(...)`
+    /// returned) meant the preview layer attached to the camera's live `AVCaptureSession`
+    /// *while it was already recording* — reconfiguring the capture graph and silently
+    /// finalizing `camera.mp4` at ~0.3s every time. Presenting now happens from inside
+    /// `SessionHandleLive`'s own `start()` (via `CameraTrackRecorderLive.previewAttachment`,
+    /// invoked before movie recording begins), wired through the SAME `cameraPreviewPresenter`
+    /// closure `QreataApp` hands to `SessionHandleLive`'s initializer — so the view model
+    /// itself must never call it on a successful start, or the bubble would show (and the
+    /// session graph would reconfigure) a second time, right after real recording is
+    /// already underway.
+    func test_startRecording_whenCameraEnabled_doesNotCallCameraPreviewPresenterItself() async {
         let tempDir = makeTempDirectory()
         let fake = FakeSessionHandle()
         fake.cameraPreviewSession = AVCaptureSession()
         let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
         sut.cameraEnabled = true
-        var presented: [AVCaptureSession?] = []
         var presentedCount = 0
-        sut.cameraPreviewPresenter = { session in
-            presented.append(session)
-            presentedCount += 1
-        }
+        sut.cameraPreviewPresenter = { _ in presentedCount += 1 }
 
         await sut.startRecording()
 
-        XCTAssertEqual(presentedCount, 1)
-        guard let firstCall = presented.first, let session = firstCall else {
-            return XCTFail("expected a non-nil session on the first presenter call")
-        }
-        XCTAssertTrue(session === fake.cameraPreviewSession)
+        XCTAssertEqual(presentedCount, 0,
+            "the view model must not present the preview itself — that's SessionHandleLive's job now")
 
         try? FileManager.default.removeItem(at: tempDir)
     }
@@ -309,9 +313,12 @@ final class RecorderViewModelTests: XCTestCase {
 
         _ = await sut.stopRecording()
 
-        XCTAssertEqual(presented.count, 2)
+        // Only the hide-on-stop call — `startRecording()` no longer presents the bubble
+        // itself (that moved to `SessionHandleLive`, see `cameraPreviewPresenter`'s doc
+        // comment), so this fake (which doesn't simulate that) only ever sees the `nil`.
+        XCTAssertEqual(presented.count, 1)
         guard let lastCall = presented.last else {
-            return XCTFail("expected a second presenter call")
+            return XCTFail("expected a presenter call")
         }
         XCTAssertNil(lastCall)
 
@@ -355,9 +362,11 @@ final class RecorderViewModelTests: XCTestCase {
 
         await sut.cancelRecording()
 
-        XCTAssertEqual(presented.count, 2)
+        // Only the hide-on-cancel call — see the matching comment in
+        // `test_stopRecording_callsCameraPreviewPresenterWithNil`.
+        XCTAssertEqual(presented.count, 1)
         guard let lastCall = presented.last else {
-            return XCTFail("expected a second presenter call")
+            return XCTFail("expected a presenter call")
         }
         XCTAssertNil(lastCall)
 

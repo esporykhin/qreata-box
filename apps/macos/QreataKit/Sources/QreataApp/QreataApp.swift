@@ -19,7 +19,8 @@ struct QreataApp: App {
             SessionHandleLive(configuration: configuration,
                               cameraID: vm.selectedCameraID,
                               micID: vm.selectedMicID,
-                              displayID: vm.selectedDisplayID)
+                              displayID: vm.selectedDisplayID,
+                              cameraPreviewPresenter: vm.cameraPreviewPresenter)
         })
         vm.cameraPreviewPresenter = { session in
             previewController.present(session: session)
