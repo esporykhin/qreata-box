@@ -28,7 +28,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key>
-    <string>ru.qreata.desktop</string>
+    <string>ru.qreata.studio</string>
     <key>CFBundleName</key>
     <string>Qreata</string>
     <key>CFBundleExecutable</key>
