@@ -15,7 +15,7 @@ let package = Package(
         .target(name: "EditModel"),
         .target(name: "Recorder", dependencies: ["EditModel"]),
         .target(name: "RenderEngine", dependencies: ["EditModel"]),
-        .executableTarget(name: "qreata-smoke", dependencies: ["Recorder", "EditModel"]),
+        .executableTarget(name: "qreata-smoke", dependencies: ["Recorder", "EditModel", "RenderEngine"]),
         .executableTarget(name: "QreataApp", dependencies: ["EditModel", "Recorder"]),
         .testTarget(name: "EditModelTests", dependencies: ["EditModel"]),
         .testTarget(name: "RecorderTests", dependencies: ["Recorder", "EditModel"]),
