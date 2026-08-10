@@ -28,7 +28,7 @@ public final class MicTrackRecorderLive: NSObject, TrackRecorder, @unchecked Sen
             try beginRecording(outputURL: outputURL)
         } catch {
             cleanUpAfterStartFailure(outputURL: outputURL)
-            throw error as? RecordingError ?? RecordingError.deviceUnavailable("mic")
+            throw error as? RecordingError ?? RecordingError.deviceUnavailable("микрофон: \(error)")
         }
     }
 

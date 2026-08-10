@@ -191,16 +191,21 @@ final class RecorderViewModelTests: XCTestCase {
         guard case .error(let message) = sut.phase else {
             return XCTFail("expected .error, got \(sut.phase)")
         }
-        XCTAssertFalse(message.isEmpty)
+        XCTAssertEqual(message, "Ошибка записи: disk full.")
         XCTAssertNil(sut.lastProjectURL)
 
         try? FileManager.default.removeItem(at: tempDir)
     }
 
-    func test_startRecording_whenDeviceUnavailable_movesToErrorPhaseWithRussianMessage() async {
+    /// `deviceUnavailable`'s Russian message must include the underlying payload — the
+    /// generic "Устройство записи недоступно" (with no detail) was the exact symptom of
+    /// the original bug report (a misclassified permission error looked identical to an
+    /// unrelated device failure); the message now always carries whatever detail the
+    /// recorder attached.
+    func test_startRecording_whenDeviceUnavailable_movesToErrorPhaseWithPayloadInMessage() async {
         let tempDir = makeTempDirectory()
         let fake = FakeSessionHandle()
-        fake.startError = RecordingError.deviceUnavailable("camera")
+        fake.startError = RecordingError.deviceUnavailable("камера: устройство не найдено")
         let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
 
         await sut.startRecording()
@@ -208,12 +213,13 @@ final class RecorderViewModelTests: XCTestCase {
         guard case .error(let message) = sut.phase else {
             return XCTFail("expected .error, got \(sut.phase)")
         }
-        XCTAssertFalse(message.isEmpty)
+        XCTAssertEqual(message, "Устройство недоступно: камера: устройство не найдено.")
+        XCTAssertEqual(sut.lastErrorKind, .other)
 
         try? FileManager.default.removeItem(at: tempDir)
     }
 
-    func test_startRecording_whenWriterFailed_movesToErrorPhaseWithRussianMessage() async {
+    func test_startRecording_whenWriterFailed_movesToErrorPhaseWithPayloadInMessage() async {
         let tempDir = makeTempDirectory()
         let fake = FakeSessionHandle()
         fake.startError = RecordingError.writerFailed("disk full")
@@ -224,7 +230,7 @@ final class RecorderViewModelTests: XCTestCase {
         guard case .error(let message) = sut.phase else {
             return XCTFail("expected .error, got \(sut.phase)")
         }
-        XCTAssertFalse(message.isEmpty)
+        XCTAssertEqual(message, "Ошибка записи: disk full.")
 
         try? FileManager.default.removeItem(at: tempDir)
     }

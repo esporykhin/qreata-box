@@ -171,12 +171,12 @@ public final class RecorderViewModel: ObservableObject {
         switch recordingError {
         case .permissionDenied("screen"):
             return "Нет разрешения на запись экрана. Включите Qreata в Настройках → Конфиденциальность → Запись экрана и перезапустите приложение."
-        case .permissionDenied:
-            return "Нет разрешения на запись. Проверьте настройки конфиденциальности."
-        case .deviceUnavailable:
-            return "Устройство записи недоступно."
-        case .writerFailed:
-            return "Не удалось сохранить запись."
+        case .permissionDenied(let what):
+            return "Нет разрешения на запись. Проверьте настройки конфиденциальности. (\(what))"
+        case .deviceUnavailable(let what):
+            return "Устройство недоступно: \(what)."
+        case .writerFailed(let what):
+            return "Ошибка записи: \(what)."
         }
     }
 }

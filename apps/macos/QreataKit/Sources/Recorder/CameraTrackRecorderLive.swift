@@ -35,7 +35,7 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
             try await beginRecording(outputURL: outputURL)
         } catch {
             await cleanUpAfterStartFailure(outputURL: outputURL)
-            throw error as? RecordingError ?? RecordingError.deviceUnavailable("camera")
+            throw error as? RecordingError ?? RecordingError.deviceUnavailable("камера: \(error)")
         }
     }
 
@@ -64,14 +64,14 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
 
     private func configureSession() throws {
         guard let device = resolveDevice() else {
-            throw RecordingError.deviceUnavailable("camera")
+            throw RecordingError.deviceUnavailable("камера: устройство не найдено")
         }
 
         let input: AVCaptureDeviceInput
         do {
             input = try AVCaptureDeviceInput(device: device)
         } catch {
-            throw RecordingError.deviceUnavailable("camera")
+            throw RecordingError.deviceUnavailable("камера: не удалось открыть устройство — \(error.localizedDescription)")
         }
 
         session.beginConfiguration()
@@ -79,13 +79,13 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
 
         guard session.canAddInput(input) else {
             session.commitConfiguration()
-            throw RecordingError.deviceUnavailable("camera")
+            throw RecordingError.deviceUnavailable("камера: не удалось добавить вход в сессию")
         }
         session.addInput(input)
 
         guard session.canAddOutput(output) else {
             session.commitConfiguration()
-            throw RecordingError.deviceUnavailable("camera")
+            throw RecordingError.deviceUnavailable("камера: не удалось добавить выход в сессию")
         }
         session.addOutput(output)
         session.commitConfiguration()

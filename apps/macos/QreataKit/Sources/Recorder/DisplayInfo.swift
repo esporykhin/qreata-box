@@ -34,7 +34,7 @@ public struct DisplayInfo: Equatable, Sendable {
             throw mapShareableContentError(error)
         }
         guard let display = content.displays.first else {
-            throw RecordingError.deviceUnavailable("no display")
+            throw RecordingError.deviceUnavailable("экран: нет доступных дисплеев")
         }
         let scaleFactor = NSScreen.main?.backingScaleFactor ?? 2.0
         return DisplayInfo(displayID: display.displayID,
@@ -55,7 +55,7 @@ public struct DisplayInfo: Equatable, Sendable {
             throw mapShareableContentError(error)
         }
         guard !content.displays.isEmpty else {
-            throw RecordingError.deviceUnavailable("no display")
+            throw RecordingError.deviceUnavailable("экран: нет доступных дисплеев")
         }
         return content.displays.enumerated().map { index, display in
             let scaleFactor = matchingScreen(for: display.displayID)?.backingScaleFactor ?? 2.0
@@ -113,7 +113,7 @@ func isScreenPermissionError(_ error: Error) -> Bool {
 
 private func mapShareableContentError(_ error: Error) -> RecordingError {
     guard isScreenPermissionError(error) else {
-        return .deviceUnavailable((error as NSError).localizedDescription)
+        return .deviceUnavailable("экран: \((error as NSError).localizedDescription)")
     }
     return .permissionDenied("screen")
 }

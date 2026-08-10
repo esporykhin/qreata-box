@@ -96,7 +96,7 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
             outputQueue.asyncAfter(deadline: .now() + Self.firstFrameTimeout) { [weak self] in
                 self?.resumeFirstFrameContinuation(
                     with: .failure(RecordingError.deviceUnavailable(
-                        "screen: no frame received within \(Int(Self.firstFrameTimeout))s")))
+                        "экран: нет кадров в течение \(Int(Self.firstFrameTimeout)) с")))
             }
         }
     }
@@ -185,7 +185,7 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         stateLock.unlock()
         // Defensive: normally already consumed by `handleVideo` or `awaitFirstFrame`'s own
         // timeout by the time a start failure lands here, but guard against any leak.
-        resumeFirstFrameContinuation(with: .failure(RecordingError.deviceUnavailable("screen start failed")))
+        resumeFirstFrameContinuation(with: .failure(RecordingError.deviceUnavailable("экран: старт не удался")))
         try? FileManager.default.removeItem(at: outputURL)
     }
 
@@ -315,7 +315,7 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
             throw mapStartError(error)
         }
         guard let match = content.displays.first(where: { $0.displayID == display.displayID }) else {
-            throw RecordingError.deviceUnavailable("display unavailable")
+            throw RecordingError.deviceUnavailable("экран: выбранный дисплей недоступен")
         }
         return match
     }
@@ -399,7 +399,7 @@ private func isCompleteVideoFrame(_ sampleBuffer: CMSampleBuffer) -> Bool {
 /// SCK-error call sites in this module stay in sync on what counts as a permission failure.
 private func mapStartError(_ error: Error) -> RecordingError {
     guard isScreenPermissionError(error) else {
-        return .deviceUnavailable((error as NSError).localizedDescription)
+        return .deviceUnavailable("экран: \((error as NSError).localizedDescription)")
     }
     return .permissionDenied("screen")
 }

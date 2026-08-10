@@ -3,6 +3,7 @@ import ApplicationServices
 import AVFoundation
 import CoreGraphics
 import Foundation
+import os
 @preconcurrency import Recorder
 
 /// Live `SessionHandle`: resolves the main display, builds the live track recorders
@@ -15,6 +16,12 @@ import Foundation
 /// ScreenCaptureKit/AVFoundation/AppKit with no fake seam to unit test against.
 @MainActor
 public final class SessionHandleLive: SessionHandle {
+    /// Mirrors `os.Logger` calls with plain-text lines in `~/Library/Logs/Qreata/qreata.log`
+    /// (`FileLog`) at every stage — `os_log`/`Logger` output has been observed to not show
+    /// up via `log show` on at least one machine that hit the "device unavailable" bug, so
+    /// the file log is the reliable fallback for the next live repro.
+    private static let logger = Logger(subsystem: "ru.qreata.studio", category: "session")
+
     private let configuration: RecordingConfiguration
     private let cameraID: String?
     private let micID: String?
@@ -42,21 +49,56 @@ public final class SessionHandleLive: SessionHandle {
     /// here. The parameter exists purely to satisfy `SessionHandle`'s shape for fakes in
     /// tests.
     public func start(projectURL: URL, dimensions: Dimensions) async throws {
-        try ensureScreenCaptureAccess()
-        let display = try await resolveDisplay()
+        Self.logger.info("start: begin")
+        FileLog.log("SessionHandleLive.start: begin camera=\(configuration.captureCamera) mic=\(configuration.captureMic) displayID=\(displayID.map(String.init) ?? "nil")")
+
+        do {
+            try ensureScreenCaptureAccess()
+        } catch {
+            logFailure("ensureScreenCaptureAccess", error)
+            throw error
+        }
+        Self.logger.info("start: screen capture preflight OK")
+        FileLog.log("SessionHandleLive.start: screen capture preflight OK")
+
+        let display: DisplayInfo
+        do {
+            display = try await resolveDisplay()
+        } catch {
+            logFailure("resolveDisplay", error)
+            throw error
+        }
+        Self.logger.info("start: display resolved id=\(display.displayID, privacy: .public)")
+        FileLog.log("SessionHandleLive.start: display resolved id=\(display.displayID) name=\(display.name) \(display.width)x\(display.height)")
+
         let resolvedDimensions = configuration.dimensions(nativeWidth: display.width,
                                                            nativeHeight: display.height,
                                                            scaleFactor: display.scaleFactor)
         let screen = ScreenTrackRecorderLive(display: display, configuration: configuration,
                                              dimensions: resolvedDimensions)
+        FileLog.log("SessionHandleLive.start: screen track initialized")
+
         let camera = configuration.captureCamera ? CameraTrackRecorderLive(deviceID: cameraID) : nil
         self.camera = camera
+        FileLog.log("SessionHandleLive.start: camera track \(camera == nil ? "skipped" : "initialized") deviceID=\(cameraID ?? "default")")
+
         let mic = configuration.captureMic ? MicTrackRecorderLive(deviceID: micID) : nil
+        FileLog.log("SessionHandleLive.start: mic track \(mic == nil ? "skipped" : "initialized") deviceID=\(micID ?? "default")")
+
         let tracks = RecordingTracks(screen: screen, camera: camera, mic: mic)
         let session = RecordingSession(store: store, tracks: tracks, configuration: configuration)
         self.session = session
 
-        try await session.start(projectURL: projectURL, dimensions: resolvedDimensions)
+        do {
+            try await session.start(projectURL: projectURL, dimensions: resolvedDimensions)
+        } catch {
+            logFailure("session.start", error)
+            self.session = nil
+            self.camera = nil
+            throw error
+        }
+        Self.logger.info("start: session started")
+        FileLog.log("SessionHandleLive.start: session started OK")
         startCursorTracking(for: session)
     }
 
@@ -69,7 +111,9 @@ public final class SessionHandleLive: SessionHandle {
     /// that mapping ambiguity entirely and guarantees the system permission prompt actually
     /// fires (via `CGRequestScreenCaptureAccess()`) instead of silently failing later.
     private func ensureScreenCaptureAccess() throws {
-        guard !CGPreflightScreenCaptureAccess() else { return }
+        let preflight = CGPreflightScreenCaptureAccess()
+        FileLog.log("SessionHandleLive.ensureScreenCaptureAccess: preflight=\(preflight)")
+        guard !preflight else { return }
         _ = CGRequestScreenCaptureAccess()
         throw RecordingError.permissionDenied("screen")
     }
@@ -79,26 +123,57 @@ public final class SessionHandleLive: SessionHandle {
     private func resolveDisplay() async throws -> DisplayInfo {
         guard let displayID else { return try await DisplayInfo.mainDisplay() }
         let displays = try await DisplayInfo.allDisplays()
+        FileLog.log("SessionHandleLive.resolveDisplay: \(displays.count) display(s) resolved, chosen id=\(displayID)")
         if let match = displays.first(where: { $0.displayID == displayID }) {
             return match
         }
+        FileLog.log("SessionHandleLive.resolveDisplay: chosen id=\(displayID) not found among resolved displays, falling back to main")
         return try await DisplayInfo.mainDisplay()
     }
 
     public func stop() async throws -> URL {
+        Self.logger.info("stop: begin")
+        FileLog.log("SessionHandleLive.stop: begin")
         stopCursorTracking()
-        guard let session else { throw RecordingError.writerFailed("not started") }
+        guard let session else {
+            FileLog.log("SessionHandleLive.stop: no active session")
+            throw RecordingError.writerFailed("not started")
+        }
         self.session = nil
         camera = nil
-        return try await session.stop()
+        do {
+            let url = try await session.stop()
+            Self.logger.info("stop: end")
+            FileLog.log("SessionHandleLive.stop: end OK url=\(url.path)")
+            return url
+        } catch {
+            logFailure("session.stop", error)
+            throw error
+        }
     }
 
     public func cancel() async {
+        Self.logger.info("cancel: begin")
+        FileLog.log("SessionHandleLive.cancel: begin")
         stopCursorTracking()
-        guard let session else { return }
+        guard let session else {
+            FileLog.log("SessionHandleLive.cancel: no active session")
+            return
+        }
         self.session = nil
         camera = nil
         await session.cancel()
+        Self.logger.info("cancel: end")
+        FileLog.log("SessionHandleLive.cancel: end")
+    }
+
+    /// Logs a failed stage to both `os.Logger` and `FileLog`, including the underlying
+    /// error's `String(describing:)` (not just `localizedDescription`) so the file log
+    /// captures the full error detail (domain/code/userInfo) that `errorMessage(for:)`
+    /// distills down to a short Russian phrase for the UI.
+    private func logFailure(_ stage: String, _ error: Error) {
+        Self.logger.error("start: \(stage, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+        FileLog.log("SessionHandleLive.\(stage): failed: \(String(describing: error))")
     }
 
     public func elapsed() -> Double {
