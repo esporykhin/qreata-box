@@ -2,9 +2,10 @@ import EditModel
 import Recorder
 import SwiftUI
 
-/// Editor window content: layered preview on top, a transport bar, the segment/zoom
-/// timeline, and a placeholder container for the effects panel (Task 8). Autosaves
-/// the edit state every 2 seconds while open, and once more when it disappears.
+/// Editor window content: layered preview, transport bar, and segment/zoom timeline on
+/// the left; the effects panel (background/video/zoom/camera/export) docked on the
+/// right. Autosaves the edit state every 2 seconds while open, and once more when it
+/// disappears.
 public struct EditorWindowView: View {
     @ObservedObject var viewModel: EditorViewModel
     @ObservedObject var player: PlayerController
@@ -17,16 +18,20 @@ public struct EditorWindowView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            PreviewPlayerView(viewModel: viewModel, player: player)
-                .frame(minWidth: 480, minHeight: 270)
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                PreviewPlayerView(viewModel: viewModel, player: player)
+                    .frame(minWidth: 480, minHeight: 270)
 
-            transportBar
+                transportBar
 
-            TimelineView(viewModel: viewModel, player: player)
+                TimelineView(viewModel: viewModel, player: player)
+            }
 
-            // Task 8: background/camera/zoom effects panel.
-            Color.clear.frame(height: 0)
+            Divider()
+
+            EffectsPanelView(viewModel: viewModel)
+                .frame(width: 280)
         }
         .frame(minWidth: 640, minHeight: 480)
         .task {

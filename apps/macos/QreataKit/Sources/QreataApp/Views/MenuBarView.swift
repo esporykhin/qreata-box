@@ -1,18 +1,15 @@
 import AppKit
 import SwiftUI
-
-/// Hands a just-finished recording off to whatever should show it next. Today that's just
-/// revealing it in Finder; this is the single seam Task 8 replaces with opening the editor
-/// window, so nothing else needs to change when that lands.
-func openRecordedProject(url: URL) {
-    NSWorkspace.shared.activateFileViewerSelecting([url])
-}
+import UniformTypeIdentifiers
 
 /// Menu-bar popover content: idle controls, an in-progress timer + stop/cancel, or an
-/// error message, driven entirely by `RecorderViewModel.phase`.
+/// error message, driven entirely by `RecorderViewModel.phase`. A just-finished (or
+/// previously recorded) project opens straight into the editor window via `openWindow`,
+/// keyed on the project's `.qreataproj` URL — see `QreataApp`'s `WindowGroup(for: URL.self)`.
 public struct MenuBarView: View {
     @ObservedObject var viewModel: RecorderViewModel
     @State private var showingSetup = false
+    @Environment(\.openWindow) private var openWindow
 
     public init(viewModel: RecorderViewModel) {
         self.viewModel = viewModel
@@ -52,7 +49,7 @@ public struct MenuBarView: View {
         Button("Стоп") {
             Task {
                 if let url = await viewModel.stopRecording() {
-                    openRecordedProject(url: url)
+                    openWindow(value: url)
                 }
             }
         }
@@ -72,12 +69,15 @@ public struct MenuBarView: View {
 
     private func openExistingProject() {
         let panel = NSOpenPanel()
-        panel.canChooseFiles = true
+        panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = "Открыть"
+        if let qreataProjectType = UTType(filenameExtension: "qreataproj", conformingTo: .folder) {
+            panel.allowedContentTypes = [qreataProjectType]
+        }
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        openRecordedProject(url: url)
+        openWindow(value: url)
     }
 }
 

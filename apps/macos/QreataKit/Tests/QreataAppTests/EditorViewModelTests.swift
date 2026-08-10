@@ -201,6 +201,35 @@ final class EditorViewModelTests: XCTestCase {
         XCTAssertFalse(vm.isDirty)
     }
 
+    // MARK: - Zoom creation mode
+
+    func testHandleZoomCreationTapIgnoredWhenNotArmed() throws {
+        let vm = try makeVM(duration: 10)
+        vm.handleZoomCreationTap(x: 50, y: 50)
+        XCTAssertEqual(vm.state.zoomRegions.count, 0)
+        XCTAssertFalse(vm.isDirty)
+    }
+
+    func testHandleZoomCreationTapAddsRegionAndDisarms() throws {
+        let vm = try makeVM(duration: 10)
+        vm.isCreatingZoom = true
+        vm.playheadEdited = 0
+        vm.handleZoomCreationTap(x: 30, y: 70)
+        XCTAssertEqual(vm.state.zoomRegions.count, 1)
+        XCTAssertEqual(vm.state.zoomRegions[0].x, 30)
+        XCTAssertEqual(vm.state.zoomRegions[0].y, 70)
+        XCTAssertFalse(vm.isCreatingZoom)
+    }
+
+    func testHandleZoomCreationTapDisarmsEvenWhenAddRejected() throws {
+        let vm = try makeVM(duration: 10)
+        vm.addZoomRegion(atSource: 0, x: 50, y: 50)
+        vm.isCreatingZoom = true
+        vm.handleZoomCreationTap(x: 10, y: 10) // overlaps the existing region
+        XCTAssertEqual(vm.state.zoomRegions.count, 1)
+        XCTAssertFalse(vm.isCreatingZoom)
+    }
+
     // MARK: - Background / padding / radius / camera
 
     func testSetBackground() throws {

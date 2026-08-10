@@ -14,6 +14,11 @@ public final class EditorViewModel: ObservableObject {
     @Published public private(set) var isDirty: Bool = false
     @Published public var playheadEdited: Double = 0
     @Published public var selectedZoomRegionID: String?
+    /// Set while the effects panel's "Добавить zoom" flow is armed: the next tap on
+    /// the preview supplies the focus point for a new zoom region instead of doing
+    /// nothing. `PreviewPlayerView` reads this to decide whether taps mean anything;
+    /// `handleZoomCreationTap` is the single place that consumes it.
+    @Published public var isCreatingZoom: Bool = false
 
     public let manifest: ProjectManifest
 
@@ -88,6 +93,15 @@ public final class EditorViewModel: ObservableObject {
 
     public func removeZoomRegion(id: String) {
         commit(zoomRegions: ZoomOperations.remove(state.zoomRegions, id: id))
+    }
+
+    /// Consumes an in-flight zoom-creation tap: no-op unless `isCreatingZoom` is set.
+    /// Otherwise adds a region at the current playhead with the tapped focus point and
+    /// disarms creation mode, whether or not the add actually took (e.g. it overlapped).
+    public func handleZoomCreationTap(x: Double, y: Double) {
+        guard isCreatingZoom else { return }
+        addZoomRegion(atSource: playheadSource, x: x, y: y)
+        isCreatingZoom = false
     }
 
     // MARK: - Background / layout / camera

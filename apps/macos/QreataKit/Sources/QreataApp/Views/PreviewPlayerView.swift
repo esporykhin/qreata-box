@@ -34,6 +34,13 @@ public struct PreviewPlayerView: View {
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
+            .contentShape(Rectangle())
+            .onTapGesture { location in
+                guard viewModel.isCreatingZoom else { return }
+                let x = min(100, max(0, location.x / proxy.size.width * 100))
+                let y = min(100, max(0, location.y / proxy.size.height * 100))
+                viewModel.handleZoomCreationTap(x: x, y: y)
+            }
         }
         .clipped()
     }
