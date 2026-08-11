@@ -164,6 +164,14 @@ public final class EditorViewModel: ObservableObject {
         commit(next)
     }
 
+    /// Sets the camera bubble's virtual-background effect (`nil` = none), leaving the
+    /// rest of the camera layer untouched. No-ops when there is no camera layer yet.
+    public func setCameraBackground(_ effect: CameraBackgroundEffect?) {
+        guard var layer = state.cameraLayer else { return }
+        layer.background = effect
+        setCameraLayer(layer)
+    }
+
     // MARK: - Undo / redo
 
     public var canUndo: Bool { history.canUndo }

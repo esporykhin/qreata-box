@@ -76,22 +76,102 @@ public struct TimeRange: Codable, Equatable {
     }
 }
 
-public struct CameraLayer: Codable, Equatable {
+/// Virtual-background effect applied behind the camera bubble. `nil` on `CameraLayer`
+/// means no effect (raw camera feed). Custom `Codable` so the wire format is a small,
+/// explicit `{"kind": ...}` tagged union — see `CodingKeys`/`init(from:)` below.
+public enum CameraBackgroundEffect: Equatable {
+    case blur(intensity: Double)
+    case color(hex: String)
+}
+
+extension CameraBackgroundEffect: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case kind, intensity, hex
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try container.decode(String.self, forKey: .kind)
+        switch kind {
+        case "blur":
+            let intensity = try container.decode(Double.self, forKey: .intensity)
+            self = .blur(intensity: intensity)
+        case "color":
+            let hex = try container.decode(String.self, forKey: .hex)
+            self = .color(hex: hex)
+        default:
+            // Forward-compat: an unrecognized effect kind (e.g. written by a future
+            // app version) is a decode error here, but `CameraLayer.init(from:)`
+            // catches it and treats it as "no effect" rather than failing the whole
+            // project load.
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind, in: container, debugDescription: "Unknown CameraBackgroundEffect kind: \(kind)")
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .blur(let intensity):
+            try container.encode("blur", forKey: .kind)
+            try container.encode(intensity, forKey: .intensity)
+        case .color(let hex):
+            try container.encode("color", forKey: .kind)
+            try container.encode(hex, forKey: .hex)
+        }
+    }
+}
+
+public struct CameraLayer: Equatable {
     public var enabled: Bool
     public var shape: CameraShape
     public var x: Double
     public var y: Double
     public var size: Double
     public var hiddenRanges: [TimeRange]
+    /// `nil` = raw camera feed (no virtual background).
+    public var background: CameraBackgroundEffect?
 
     public init(enabled: Bool, shape: CameraShape, x: Double, y: Double,
-                size: Double, hiddenRanges: [TimeRange]) {
+                size: Double, hiddenRanges: [TimeRange], background: CameraBackgroundEffect? = nil) {
         self.enabled = enabled
         self.shape = shape
         self.x = x
         self.y = y
         self.size = size
         self.hiddenRanges = hiddenRanges
+        self.background = background
+    }
+}
+
+extension CameraLayer: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case enabled, shape, x, y, size, hiddenRanges, background
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try container.decode(Bool.self, forKey: .enabled)
+        shape = try container.decode(CameraShape.self, forKey: .shape)
+        x = try container.decode(Double.self, forKey: .x)
+        y = try container.decode(Double.self, forKey: .y)
+        size = try container.decode(Double.self, forKey: .size)
+        hiddenRanges = try container.decode([TimeRange].self, forKey: .hiddenRanges)
+        // Both "key absent" (old project files, pre-dating this field) and "key present
+        // but unrecognized `kind`" (a newer app version's effect this build doesn't know
+        // about) degrade to `nil` — see `CameraBackgroundEffect.init(from:)`.
+        background = try? container.decodeIfPresent(CameraBackgroundEffect.self, forKey: .background)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(enabled, forKey: .enabled)
+        try container.encode(shape, forKey: .shape)
+        try container.encode(x, forKey: .x)
+        try container.encode(y, forKey: .y)
+        try container.encode(size, forKey: .size)
+        try container.encode(hiddenRanges, forKey: .hiddenRanges)
+        try container.encodeIfPresent(background, forKey: .background)
     }
 }
 

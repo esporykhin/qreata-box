@@ -337,6 +337,31 @@ final class EditorViewModelTests: XCTestCase {
         XCTAssertTrue(vm.isDirty)
     }
 
+    func testSetCameraBackgroundUpdatesExistingLayer() throws {
+        let vm = try makeVM()
+        let layer = CameraLayer(enabled: true, shape: .circle, x: 50, y: 50, size: 20, hiddenRanges: [])
+        vm.setCameraLayer(layer)
+
+        vm.setCameraBackground(.blur(intensity: 0.8))
+        XCTAssertEqual(vm.state.cameraLayer?.background, .blur(intensity: 0.8))
+        // Rest of the layer is untouched.
+        XCTAssertEqual(vm.state.cameraLayer?.enabled, true)
+        XCTAssertEqual(vm.state.cameraLayer?.x, 50)
+
+        vm.setCameraBackground(.color(hex: "#141418"))
+        XCTAssertEqual(vm.state.cameraLayer?.background, .color(hex: "#141418"))
+
+        vm.setCameraBackground(nil)
+        XCTAssertNil(vm.state.cameraLayer?.background)
+    }
+
+    func testSetCameraBackgroundNoOpWithoutCameraLayer() throws {
+        let vm = try makeVM()
+        XCTAssertNil(vm.state.cameraLayer)
+        vm.setCameraBackground(.blur(intensity: 0.5))
+        XCTAssertNil(vm.state.cameraLayer)
+    }
+
     // MARK: - Playhead / preview helpers
 
     func testPlayheadSourceAndEditedDuration() throws {
