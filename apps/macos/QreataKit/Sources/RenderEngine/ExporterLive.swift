@@ -33,6 +33,13 @@ public final class Exporter {
         let screenURL = request.projectURL.appendingPathComponent(request.manifest.screenFile)
         let cameraURL = request.manifest.cameraFile.map { request.projectURL.appendingPathComponent($0) }
         let micURL = request.manifest.micFile.map { request.projectURL.appendingPathComponent($0) }
+        // `RenderEngine` has no dependency on `Recorder` (where `ProjectStore` lives —
+        // see `AudioMixBuilderLive`'s doc comment for the same rationale elsewhere in this
+        // module), so this reads `cursor.json` directly rather than through it. Missing/
+        // corrupt/absent (an older project, or one with no camera/screen cursor recorded)
+        // all degrade to an empty timeline — same "never fails the export" policy as
+        // everything else optional in this pipeline.
+        let cursorTimeline = loadCursorTimeline(projectURL: request.projectURL, manifest: request.manifest)
 
         let insertions = AudioMixPlanner.insertions(plan: renderPlan)
         let stages = ExportStages.plan(hasAudioInsertions: !insertions.isEmpty)
@@ -42,8 +49,8 @@ public final class Exporter {
 
         let videoURL = tempDirectory.appendingPathComponent("video.mp4")
         try await renderVideo(plan: renderPlan, state: request.state, background: backgroundSpec,
-                               screenURL: screenURL, cameraURL: cameraURL, outputURL: videoURL,
-                               stageRange: stages.videoRange, progress: progress)
+                               screenURL: screenURL, cameraURL: cameraURL, cursorTimeline: cursorTimeline,
+                               outputURL: videoURL, stageRange: stages.videoRange, progress: progress)
 
         guard let audioRange = stages.audioRange, let muxRange = stages.muxRange else {
             try Task.checkCancellation()
@@ -65,15 +72,26 @@ public final class Exporter {
     // MARK: - Stages
 
     private func renderVideo(plan: RenderPlan, state: EditState, background: BackgroundSpec,
-                              screenURL: URL, cameraURL: URL?, outputURL: URL,
+                              screenURL: URL, cameraURL: URL?, cursorTimeline: CursorTimeline, outputURL: URL,
                               stageRange: ClosedRange<Double>, progress: @escaping (Double) -> Void) async throws {
         try await RenderLoopLive.render(plan: plan, state: state, background: background,
-                                         screenURL: screenURL, cameraURL: cameraURL, outputURL: outputURL,
+                                         screenURL: screenURL, cameraURL: cameraURL, cursorTimeline: cursorTimeline,
+                                         outputURL: outputURL,
                                          progress: { fraction in
             progress(ProgressMap.stage(fraction, into: stageRange))
         }, isCancelled: {
             Task.isCancelled
         })
+    }
+
+    private func loadCursorTimeline(projectURL: URL, manifest: ProjectManifest) -> CursorTimeline {
+        guard let cursorFile = manifest.cursorFile else { return CursorTimeline(events: []) }
+        let url = projectURL.appendingPathComponent(cursorFile)
+        guard let data = try? Data(contentsOf: url),
+              let timeline = try? JSONDecoder().decode(CursorTimeline.self, from: data) else {
+            return CursorTimeline(events: [])
+        }
+        return timeline
     }
 
     private func mixAudio(insertions: [AudioInsertion], screenURL: URL, micURL: URL?, outputURL: URL,

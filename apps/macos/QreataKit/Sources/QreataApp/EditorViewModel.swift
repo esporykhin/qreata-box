@@ -31,6 +31,14 @@ public final class EditorViewModel: ObservableObject {
     /// The project's `.qreataproj` directory — exposed for `ExportViewModel`, which needs
     /// it to build an `ExportRequest` (source media files are resolved relative to it).
     public let projectURL: URL
+    /// Loaded once at init from `cursor.json` (via `ProjectStore.loadCursorTimeline`) —
+    /// cursor events don't change after a recording finishes, so there's nothing to
+    /// re-load later, unlike `state`. Falls back to an empty timeline (no cursor drawn)
+    /// when the file is missing or corrupt rather than failing the whole project load —
+    /// every project SHOULD have one (recording always writes it), but a missing/corrupt
+    /// `cursor.json` on some older or hand-edited project must not block opening the
+    /// editor.
+    public let cursorTimeline: CursorTimeline
 
     private var history: EditHistory
     private let store: ProjectStore
@@ -52,6 +60,7 @@ public final class EditorViewModel: ObservableObject {
         let loaded = try store.loadEditState(from: projectURL)
         self.state = loaded
         self.history = EditHistory(initial: loaded)
+        self.cursorTimeline = (try? store.loadCursorTimeline(from: projectURL)) ?? CursorTimeline(events: [])
     }
 
     // MARK: - Playhead
@@ -170,6 +179,23 @@ public final class EditorViewModel: ObservableObject {
         guard var layer = state.cameraLayer else { return }
         layer.background = effect
         setCameraLayer(layer)
+    }
+
+    // MARK: - Cursor overlay
+
+    public func setCursorLayer(_ layer: CursorLayer?) {
+        var next = state
+        next.cursorLayer = layer.map(CursorLayerLogic.clamp)
+        commit(next)
+    }
+
+    /// `state.cursorLayer` reads `nil` for both old projects and new ones nobody has
+    /// opened the "Курсор" card of yet — this is what makes `nil` show the cursor BY
+    /// DEFAULT instead of hiding it (see `CursorLayerLogic.effective`'s doc comment).
+    /// `CursorSection` reads this (never `state.cursorLayer` directly) so its toggle/
+    /// slider always reflect a concrete value.
+    public var effectiveCursorLayer: CursorLayer {
+        CursorLayerLogic.effective(state.cursorLayer)
     }
 
     // MARK: - Undo / redo

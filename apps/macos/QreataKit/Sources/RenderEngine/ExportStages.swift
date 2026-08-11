@@ -66,4 +66,12 @@ public enum CoordinateFlip {
     public static func ciRect(_ rect: CGRect, inHeight: CGFloat) -> CGRect {
         CGRect(x: rect.minX, y: inHeight - rect.maxY, width: rect.width, height: rect.height)
     }
+
+    /// Same flip as `ciRect`, for a single point (e.g. the cursor overlay's on-screen
+    /// position, recorded top-left-origin in `cursor.json`) rather than a rect —
+    /// `ciRect`'s formula (`inHeight - rect.maxY`) reduces to exactly this for a
+    /// zero-size rect, so the two stay consistent by construction.
+    public static func ciPoint(_ point: CGPoint, inHeight: CGFloat) -> CGPoint {
+        CGPoint(x: point.x, y: inHeight - point.y)
+    }
 }

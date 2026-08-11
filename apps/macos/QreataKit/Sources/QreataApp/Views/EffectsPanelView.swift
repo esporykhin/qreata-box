@@ -20,6 +20,9 @@ public struct EffectsPanelView: View {
                 if viewModel.manifest.cameraFile != nil {
                     CameraSection(viewModel: viewModel)
                 }
+                if viewModel.manifest.cursorFile != nil {
+                    CursorSection(viewModel: viewModel)
+                }
             }
             .padding(Theme.Spacing.md)
         }

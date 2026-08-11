@@ -58,6 +58,17 @@ public struct ProjectStore {
         try encoder.encode(timeline).write(to: url.appendingPathComponent("cursor.json"))
     }
 
+    /// Reads `cursor.json` — the counterpart `saveCursorTimeline` has lacked until now
+    /// (cursor events have always been recorded, but nothing read them back for drawing).
+    /// Throws (rather than defaulting to an empty timeline) on a missing/corrupt file so
+    /// callers that care about the distinction can react to it; callers that just want
+    /// "cursor overlay, if any" (`EditorViewModel`) fall back to an empty timeline
+    /// themselves via `try?`.
+    public func loadCursorTimeline(from url: URL) throws -> CursorTimeline {
+        let data = try Data(contentsOf: url.appendingPathComponent("cursor.json"))
+        return try JSONDecoder().decode(CursorTimeline.self, from: data)
+    }
+
     /// Resolves a media file's URL inside the project directory.
     public func mediaURL(in url: URL, file: String) -> URL {
         url.appendingPathComponent(file)

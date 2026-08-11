@@ -105,4 +105,27 @@ final class ExporterProgressTests: XCTestCase {
 
         XCTAssertEqual(flipped, rect)
     }
+
+    func test_ciPoint_flipsTopDownPointToBottomUp() {
+        // A point at the very top (y: 0) of a 1080-tall, top-left-origin frame should
+        // land at the highest CI y (1080), and vice versa for the bottom.
+        XCTAssertEqual(CoordinateFlip.ciPoint(CGPoint(x: 100, y: 0), inHeight: 1080),
+                       CGPoint(x: 100, y: 1080))
+        XCTAssertEqual(CoordinateFlip.ciPoint(CGPoint(x: 100, y: 1080), inHeight: 1080),
+                       CGPoint(x: 100, y: 0))
+    }
+
+    func test_ciPoint_isSelfInverseAtTheMidline() {
+        // The exact vertical midpoint of the frame is its own mirror image.
+        XCTAssertEqual(CoordinateFlip.ciPoint(CGPoint(x: 50, y: 540), inHeight: 1080),
+                       CGPoint(x: 50, y: 540))
+    }
+
+    func test_ciPoint_roundTripsWithItself() {
+        // Flipping twice (once to CI space, once back) is the identity — same involution
+        // property `ciRect` relies on.
+        let point = CGPoint(x: 42, y: 317)
+        let flipped = CoordinateFlip.ciPoint(point, inHeight: 1080)
+        XCTAssertEqual(CoordinateFlip.ciPoint(flipped, inHeight: 1080), point)
+    }
 }

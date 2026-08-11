@@ -362,6 +362,63 @@ final class EditorViewModelTests: XCTestCase {
         XCTAssertNil(vm.state.cameraLayer)
     }
 
+    // MARK: - Cursor layer
+
+    /// `state.cursorLayer` is `nil` for a freshly-created project (nobody has opened the
+    /// "Курсор" card yet) — `effectiveCursorLayer` must still read as enabled/default,
+    /// not "no cursor", per the opt-out (not opt-in) contract `CursorLayerLogic.effective`
+    /// documents.
+    func testEffectiveCursorLayerDefaultsToEnabledWhenNeverSet() throws {
+        let vm = try makeVM()
+        XCTAssertNil(vm.state.cursorLayer)
+        XCTAssertTrue(vm.effectiveCursorLayer.enabled)
+        XCTAssertEqual(vm.effectiveCursorLayer.size, 1.0)
+        XCTAssertTrue(vm.effectiveCursorLayer.clickHighlight)
+    }
+
+    func testSetCursorLayerUpdatesStateAndIsDirty() throws {
+        let vm = try makeVM()
+        vm.setCursorLayer(CursorLayer(enabled: false, size: 2.0, clickHighlight: false))
+        XCTAssertEqual(vm.state.cursorLayer, CursorLayer(enabled: false, size: 2.0, clickHighlight: false))
+        XCTAssertEqual(vm.effectiveCursorLayer, CursorLayer(enabled: false, size: 2.0, clickHighlight: false))
+        XCTAssertTrue(vm.isDirty)
+    }
+
+    /// `setCursorLayer` clamps through `CursorLayerLogic.clamp` — an out-of-range size
+    /// (e.g. from a malformed caller) never lands in `state` unclamped.
+    func testSetCursorLayerClampsSize() throws {
+        let vm = try makeVM()
+        vm.setCursorLayer(CursorLayer(size: 10))
+        XCTAssertEqual(vm.state.cursorLayer?.size, 2.5)
+    }
+
+    func testSetCursorLayerNilRevertsToDefaultEffectiveLayer() throws {
+        let vm = try makeVM()
+        vm.setCursorLayer(CursorLayer(enabled: false))
+        XCTAssertFalse(vm.effectiveCursorLayer.enabled)
+
+        vm.setCursorLayer(nil)
+        XCTAssertNil(vm.state.cursorLayer)
+        XCTAssertTrue(vm.effectiveCursorLayer.enabled)
+    }
+
+    func testCursorTimelineLoadsFromCursorJSON() throws {
+        try store.create(at: dir, manifest: makeManifest())
+        let timeline = CursorTimeline(events: [CursorEvent(t: 0, x: 0.25, y: 0.75, type: .move)])
+        try store.saveCursorTimeline(timeline, to: dir)
+
+        let vm = try EditorViewModel(projectURL: dir, store: store)
+
+        XCTAssertEqual(vm.cursorTimeline, timeline)
+    }
+
+    /// A project with no `cursor.json` at all (or a corrupt one) must not fail loading
+    /// the whole editor — it just has nothing to draw.
+    func testCursorTimelineFallsBackToEmptyWhenMissing() throws {
+        let vm = try makeVM()
+        XCTAssertEqual(vm.cursorTimeline, CursorTimeline(events: []))
+    }
+
     // MARK: - Playhead / preview helpers
 
     func testPlayheadSourceAndEditedDuration() throws {

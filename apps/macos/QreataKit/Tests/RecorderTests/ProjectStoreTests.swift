@@ -46,6 +46,22 @@ final class ProjectStoreTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(CursorTimeline.self, from: data), timeline)
     }
 
+    func testLoadCursorTimelineRoundTripsWithSave() throws {
+        try store.create(at: dir, manifest: makeManifest())
+        let timeline = CursorTimeline(events: [
+            CursorEvent(t: 0, x: 0.1, y: 0.2, type: .move),
+            CursorEvent(t: 1, x: 0.5, y: 0.5, type: .down)
+        ])
+        try store.saveCursorTimeline(timeline, to: dir)
+
+        XCTAssertEqual(try store.loadCursorTimeline(from: dir), timeline)
+    }
+
+    func testLoadCursorTimelineThrowsWhenMissing() throws {
+        try store.create(at: dir, manifest: makeManifest())
+        XCTAssertThrowsError(try store.loadCursorTimeline(from: dir))
+    }
+
     func testLoadManifestErrors() throws {
         XCTAssertThrowsError(try store.loadManifest(from: dir)) {
             XCTAssertEqual($0 as? ProjectStoreError, .notAProject(self.dir))

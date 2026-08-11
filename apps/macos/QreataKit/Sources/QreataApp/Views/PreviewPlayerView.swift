@@ -74,6 +74,12 @@ public struct PreviewPlayerView: View {
                         .opacity(visible ? 1 : 0)
                         .allowsHitTesting(visible)
                 }
+
+                // On top of everything, including the camera bubble — matches export
+                // ordering (`RenderLoopLive` draws the cursor after bubble compositing).
+                if viewModel.effectiveCursorLayer.enabled {
+                    cursorOverlay
+                }
             }
             // Everything above is laid out in `outputFrame`-LOCAL coordinates (same
             // convention `LayoutMath`/export use); sizing the `ZStack` to `outputFrame`
@@ -249,6 +255,42 @@ public struct PreviewPlayerView: View {
             .background(Circle().fill(Color.black.opacity(0.78)))
             .padding(.bottom, 6)
             .allowsHitTesting(false)
+    }
+
+    // MARK: - Cursor overlay
+
+    /// Draws the recorded-cursor overlay (arrow + optional click-highlight rings) at
+    /// `viewModel.playheadSource`, using the SAME `CursorArrow`/`CursorClickHighlight`
+    /// pure math `RenderLoopLive`'s export compositor draws with `CGContext` — here via a
+    /// SwiftUI `Canvas`/`Path` instead, since the preview is already y-down/top-left
+    /// (SwiftUI's own convention, which is exactly how `CursorArrow.path` is authored) so
+    /// no `CoordinateFlip` is needed, unlike the Core Image export path.
+    private var cursorOverlay: some View {
+        Canvas { context, size in
+            let cursorLayer = viewModel.effectiveCursorLayer
+            let sourceTime = viewModel.playheadSource
+            guard let position = viewModel.cursorTimeline.position(at: sourceTime) else { return }
+
+            if cursorLayer.clickHighlight {
+                let window = TimeRange(start: sourceTime - CursorClickHighlight.duration, end: sourceTime)
+                for click in viewModel.cursorTimeline.clicks(in: window) {
+                    let elapsed = sourceTime - click.t
+                    guard let ring = CursorClickHighlight.state(elapsedSinceClick: elapsed, size: cursorLayer.size) else { continue }
+                    let center = CGPoint(x: click.x * size.width, y: click.y * size.height)
+                    let rect = CGRect(x: center.x - ring.radius, y: center.y - ring.radius,
+                                      width: ring.radius * 2, height: ring.radius * 2)
+                    context.fill(Path(ellipseIn: rect), with: .color(Theme.accent.opacity(ring.alpha)))
+                }
+            }
+
+            let arrowHeight = CursorArrow.baseHeight * cursorLayer.size
+            let tip = CGPoint(x: position.x * size.width, y: position.y * size.height)
+            let arrowPath = Path(CursorArrow.path(size: arrowHeight))
+                .applying(CGAffineTransform(translationX: tip.x, y: tip.y))
+            context.fill(arrowPath, with: .color(.white))
+            context.stroke(arrowPath, with: .color(.black), lineWidth: max(1, arrowHeight * 0.06))
+        }
+        .allowsHitTesting(false)
     }
 
     private func fallbackBubbleRect(_ camera: CameraLayer, in size: CGSize) -> CGRect {
