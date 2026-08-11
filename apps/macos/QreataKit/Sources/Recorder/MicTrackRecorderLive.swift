@@ -32,6 +32,17 @@ public final class MicTrackRecorderLive: NSObject, TrackRecorder, @unchecked Sen
         }
     }
 
+    /// `AVAudioRecorder.pause()`/`.record()` leave the file's existing samples untouched and
+    /// resume appending where recording left off — no timestamp bookkeeping needed here,
+    /// unlike `ScreenTrackRecorderLive`.
+    public func pause() async {
+        recorder?.pause()
+    }
+
+    public func resume() async {
+        _ = recorder?.record()
+    }
+
     public func stop() async throws {
         recorder?.stop()
         recorder = nil

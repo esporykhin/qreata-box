@@ -38,6 +38,14 @@ public final class RecordingSession {
     private var startTime: Double?
     public var cursor = CursorEventAccumulator()
 
+    /// `true` between a `pause()` and its matching `resume()`. Read-only from outside so
+    /// callers (e.g. the recorder view model) can drive pause/resume UI state.
+    public private(set) var isPaused = false
+    /// Sum of every closed pause's duration so far, in clock units. Excluded from `elapsed()`.
+    private var pausedAccumulated: Double = 0
+    /// Clock reading at the start of the currently-open pause, if any.
+    private var pauseStartedAt: Double?
+
     public init(store: ProjectStore, tracks: RecordingTracks,
                 configuration: RecordingConfiguration,
                 clock: @escaping () -> Double = { CACurrentMediaTime() },
@@ -46,9 +54,43 @@ public final class RecordingSession {
         self.configuration = configuration; self.clock = clock; self.now = now
     }
 
+    /// Session time so far, excluding every paused interval (closed or currently open). A
+    /// currently-open pause freezes the result at `pauseStartedAt − startTime −
+    /// pausedAccumulated` regardless of how much wall-clock time has passed since — the same
+    /// `clock()` reading cancels out of both the "now" and "open pause length" terms below,
+    /// so repeated calls while paused (e.g. a cursor event recorded mid-pause) all see the
+    /// same frozen value.
     public func elapsed() -> Double {
         guard let startTime else { return 0 }
-        return clock() - startTime
+        let sample = clock()
+        let openPause = isPaused ? sample - (pauseStartedAt ?? sample) : 0
+        return sample - startTime - pausedAccumulated - openPause
+    }
+
+    /// Opens a pause: only while actively recording and not already paused (checked before
+    /// touching the clock, so a redundant `pause()` call costs nothing). Propagates to every
+    /// track so screen/camera/mic each stop producing samples.
+    public func pause() async {
+        guard startTime != nil, !isPaused else { return }
+        pauseStartedAt = clock()
+        isPaused = true
+        await forEachTrack { await $0.pause() }
+    }
+
+    /// Closes the currently-open pause (folding its duration into `pausedAccumulated`) and
+    /// resumes every track. No-op if not currently paused.
+    public func resume() async {
+        guard isPaused, let pauseStartedAt else { return }
+        pausedAccumulated += clock() - pauseStartedAt
+        self.pauseStartedAt = nil
+        isPaused = false
+        await forEachTrack { await $0.resume() }
+    }
+
+    private func forEachTrack(_ action: (TrackRecorder) async -> Void) async {
+        for (recorder, _) in activeTracks() {
+            await action(recorder)
+        }
     }
 
     public func start(projectURL: URL, dimensions: Dimensions) async throws {
@@ -111,6 +153,9 @@ public final class RecordingSession {
         }
         projectURL = nil
         startTime = nil
+        isPaused = false
+        pausedAccumulated = 0
+        pauseStartedAt = nil
     }
 
     /// Stops every active track in turn, always attempting every remaining one even after a

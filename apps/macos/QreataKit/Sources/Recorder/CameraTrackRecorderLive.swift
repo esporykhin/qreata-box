@@ -88,6 +88,20 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
         }
     }
 
+    /// `AVCaptureMovieFileOutput` already buffers no output while paused and resumes
+    /// writing at the same point it left off — no PTS bookkeeping needed here, unlike
+    /// `ScreenTrackRecorderLive`. Guarded by `isRecording` since pausing/resuming when
+    /// nothing is recording is a documented no-op risk on some AVFoundation versions.
+    public func pause() async {
+        guard output.isRecording else { return }
+        output.pauseRecording()
+    }
+
+    public func resume() async {
+        guard output.isRecording else { return }
+        output.resumeRecording()
+    }
+
     public func stop() async throws {
         FileLog.log("CameraTrackRecorderLive.stop: begin isRunning=\(session.isRunning) isRecording=\(output.isRecording)")
         guard session.isRunning else {

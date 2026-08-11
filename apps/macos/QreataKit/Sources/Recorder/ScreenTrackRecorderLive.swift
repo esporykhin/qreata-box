@@ -43,6 +43,17 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     private var _startedAtHostTime: Double?
     private var _streamError: Error?
 
+    /// Pause state, also guarded by `stateLock` — `handleVideo`/`handleAudio` read it on
+    /// the SCK output-queue thread; `pause()`/`resume()` are called from the caller's task.
+    private var _paused = false
+    /// Host time (`CACurrentMediaTime()`) at which the current pause began; `nil` when not
+    /// paused. Used to measure the pause's length once `resume()` closes it.
+    private var _pauseBeganHost: Double?
+    /// Cumulative amount subtracted from every sample's PTS before it's appended, so the
+    /// written file has no gap where paused time would otherwise sit. Grows by each closed
+    /// pause's measured length.
+    private var _ptsOffset: CMTime = .zero
+
     public var startedAtHostTime: Double? {
         stateLock.lock(); defer { stateLock.unlock() }
         return _startedAtHostTime
@@ -223,11 +234,56 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         stateLock.lock()
         _startedAtHostTime = nil
         _streamError = nil
+        _paused = false
+        _pauseBeganHost = nil
+        _ptsOffset = .zero
         stateLock.unlock()
         // Defensive: normally already consumed by `handleVideo` or `awaitFirstFrame`'s own
         // timeout by the time a start failure lands here, but guard against any leak.
         resumeFirstFrameContinuation(with: .failure(RecordingError.deviceUnavailable("экран: старт не удался")))
         try? FileManager.default.removeItem(at: outputURL)
+    }
+
+    /// Marks capture as paused (checked before touching the clock, so a redundant call is
+    /// free) — `handleVideo`/`handleAudio` start dropping samples on their very next call.
+    /// Locking is done in the synchronous `markPaused()` rather than inline here: taking an
+    /// `NSLock` directly inside an `async` function is unsupported under Swift 6 concurrency
+    /// checking (each suspension point risks resuming on a different thread mid-hold).
+    public func pause() async {
+        markPaused()
+    }
+
+    /// Closes the pause and folds its measured length into `ptsOffset`, so the next sample's
+    /// (unshifted) PTS lands right after the last one appended before the pause began. See
+    /// `pause()`'s doc comment for why the lock is taken in a synchronous helper.
+    public func resume() async {
+        markResumed()
+    }
+
+    private func markPaused() {
+        stateLock.lock(); defer { stateLock.unlock() }
+        guard !_paused else { return }
+        _paused = true
+        _pauseBeganHost = CACurrentMediaTime()
+    }
+
+    private func markResumed() {
+        stateLock.lock(); defer { stateLock.unlock() }
+        guard _paused, let began = _pauseBeganHost else { return }
+        let pauseSeconds = CACurrentMediaTime() - began
+        _ptsOffset = CMTimeAdd(_ptsOffset, CMTime(seconds: pauseSeconds, preferredTimescale: 600))
+        _paused = false
+        _pauseBeganHost = nil
+    }
+
+    private var isPaused: Bool {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return _paused
+    }
+
+    private var ptsOffset: CMTime {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return _ptsOffset
     }
 
     public func stop() async throws {
@@ -313,7 +369,10 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     private func handleVideo(_ sampleBuffer: CMSampleBuffer) {
         guard isCompleteVideoFrame(sampleBuffer) else { return }
         guard let videoInput, videoInput.isReadyForMoreMediaData else { return }
+        guard !isPaused else { return }
         if !sessionStarted {
+            // The anchor for the writer session is unaffected by pausing: the first frame
+            // always predates any pause, so `ptsOffset` is still `.zero` here.
             writer?.startSession(atSourceTime: sampleBuffer.presentationTimeStamp)
             sessionStarted = true
             let hostTime = CACurrentMediaTime()
@@ -322,13 +381,42 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
             stateLock.unlock()
             resumeFirstFrameContinuation(with: .success(()))
         }
-        videoInput.append(sampleBuffer)
+        guard let shifted = shifted(sampleBuffer, by: ptsOffset) else { return }
+        videoInput.append(shifted)
     }
 
     private func handleAudio(_ sampleBuffer: CMSampleBuffer) {
-        guard sessionStarted else { return }
+        guard sessionStarted, !isPaused else { return }
         guard let audioInput, audioInput.isReadyForMoreMediaData else { return }
-        audioInput.append(sampleBuffer)
+        guard let shifted = shifted(sampleBuffer, by: ptsOffset) else { return }
+        audioInput.append(shifted)
+    }
+
+    /// Returns a copy of `sampleBuffer` with `offset` subtracted from every timing entry's
+    /// presentation (and, if valid, decode) timestamp — how a sample's PTS is shifted back
+    /// by the accumulated paused duration before it reaches the writer. Returns the buffer
+    /// unchanged when `offset` is zero (the common no-pause-yet case) rather than paying for
+    /// a copy on every single sample.
+    private func shifted(_ sampleBuffer: CMSampleBuffer, by offset: CMTime) -> CMSampleBuffer? {
+        guard offset.isValid, offset != .zero else { return sampleBuffer }
+        var timingCount: CMItemCount = 0
+        CMSampleBufferGetSampleTimingInfoArray(sampleBuffer, entryCount: 0, arrayToFill: nil,
+                                                entriesNeededOut: &timingCount)
+        var timing = [CMSampleTimingInfo](repeating: CMSampleTimingInfo(), count: timingCount)
+        guard CMSampleBufferGetSampleTimingInfoArray(sampleBuffer, entryCount: timingCount,
+                                                       arrayToFill: &timing,
+                                                       entriesNeededOut: nil) == noErr else { return sampleBuffer }
+        for index in timing.indices {
+            timing[index].presentationTimeStamp = CMTimeSubtract(timing[index].presentationTimeStamp, offset)
+            if timing[index].decodeTimeStamp.isValid {
+                timing[index].decodeTimeStamp = CMTimeSubtract(timing[index].decodeTimeStamp, offset)
+            }
+        }
+        var shifted: CMSampleBuffer?
+        CMSampleBufferCreateCopyWithNewTiming(allocator: kCFAllocatorDefault, sampleBuffer: sampleBuffer,
+                                               sampleTimingEntryCount: timing.count, sampleTimingArray: &timing,
+                                               sampleBufferOut: &shifted)
+        return shifted
     }
 
     /// `SCContentFilter` needs a live `SCDisplay`, not just an id, so the shareable-content

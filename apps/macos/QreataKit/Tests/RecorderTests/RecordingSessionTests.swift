@@ -16,10 +16,14 @@ final class FakeRecorder: TrackRecorder {
     /// own.
     var hangOnStop = false
     var startedAtHostTime: Double?
+    var pauseCount = 0
+    var resumeCount = 0
     func start(outputURL: URL) async throws {
         if failOnStart { throw RecordingError.deviceUnavailable("fake") }
         started = outputURL
     }
+    func pause() async { pauseCount += 1 }
+    func resume() async { resumeCount += 1 }
     func stop() async throws {
         // Marked before the throw/hang so callers can assert "stop was attempted" even when
         // this recorder is the one simulating a stuck/failing track.
