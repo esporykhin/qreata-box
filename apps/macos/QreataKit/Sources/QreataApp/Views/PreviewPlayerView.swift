@@ -1,6 +1,7 @@
 import AVFoundation
 import AppKit
 import EditModel
+import RenderEngine
 import SwiftUI
 
 /// Layered preview: background, the screen video (scaled/panned per the active zoom
@@ -22,28 +23,39 @@ public struct PreviewPlayerView: View {
 
     public var body: some View {
         GeometryReader { proxy in
+            // Canonical export geometry (`RenderEngine.LayoutMath`), resolved against the
+            // preview's own point size instead of output pixels. `LayoutMath`'s coordinate
+            // space is already top-left/SwiftUI-native (no flip needed here) — that's the
+            // whole point of routing the preview through it: this view stops carrying its
+            // own copy of the padding/radius/zoom-offset/bubble formulas, so preview and
+            // export can never drift apart.
+            let layout = LayoutMath.frameLayout(atSource: viewModel.playheadSource,
+                                                 state: viewModel.state,
+                                                 outputWidth: Int(proxy.size.width),
+                                                 outputHeight: Int(proxy.size.height))
+
             ZStack {
                 backgroundLayer
 
-                videoLayer(in: proxy.size)
-                    .padding(viewModel.state.videoPadding / 4)
+                videoLayer(layout: layout)
 
                 // `camera.enabled` (a deliberate, infrequent user toggle) is the only
                 // structural condition — it's what actually adds/removes this branch from
                 // the view tree, tearing down and rebuilding `cameraBubble`'s underlying
                 // `AVPlayerLayer`-backed `NSView` (`PlayerLayerView`/`PlayerLayerHostView`)
-                // each time. `cameraVisible(atSource:)` depends on `playheadSource`, which
-                // changes ~30×/s during playback (`PlayerController`'s periodic time
-                // observer) — an `if` gated on it directly would tear down and rebuild that
-                // same `NSView` on every hidden-range boundary crossing, which was a
-                // suspected (if unconfirmed) contributor to the camera bubble staying on a
-                // static frame. Using `.opacity`/`.allowsHitTesting` instead keeps the
-                // player layer's identity — and thus its live `AVPlayer` attachment —
-                // continuous across visibility changes.
+                // each time. `layout.bubbleRect` (from `LayoutMath`, same time-gating as
+                // export) depends on `playheadSource`, which changes ~30×/s during playback
+                // (`PlayerController`'s periodic time observer) — an `if` gated on it
+                // directly would tear down and rebuild that same `NSView` on every
+                // hidden-range boundary crossing, which was a suspected (if unconfirmed)
+                // contributor to the camera bubble staying on a static frame. Using
+                // `.opacity`/`.allowsHitTesting` instead keeps the player layer's identity —
+                // and thus its live `AVPlayer` attachment — continuous across visibility
+                // changes.
                 if let camera = viewModel.state.cameraLayer, let cameraPlayer = player.cameraPlayer,
                    camera.enabled {
-                    let visible = viewModel.cameraVisible(atSource: viewModel.playheadSource)
-                    cameraBubble(camera, cameraPlayer: cameraPlayer, in: proxy.size)
+                    let visible = layout.bubbleRect != nil
+                    cameraBubble(camera, cameraPlayer: cameraPlayer, layout: layout, in: proxy.size)
                         .opacity(visible ? 1 : 0)
                         .allowsHitTesting(visible)
                 }
@@ -94,40 +106,39 @@ public struct PreviewPlayerView: View {
 
     // MARK: - Video
 
-    /// Scales the video around its center and offsets it so the zoom region's focus
-    /// point ends up centered in the frame (rather than merely pinned in place, which is
-    /// what a bare `scaleEffect(anchor:)` would do). The offset is clamped to half the
-    /// scale's overhang so the frame stays fully covered — no background peeking through
-    /// at the edges. `cornerRadius` clips *after* the scale/offset so the radius itself
-    /// never scales with the zoom.
-    private func videoLayer(in size: CGSize) -> some View {
-        let transform = viewModel.zoomTransform(atSource: viewModel.playheadSource)
-        let scale = transform.scale
-        let overhangX = (scale - 1) * size.width / 2
-        let overhangY = (scale - 1) * size.height / 2
-        let rawOffsetX = (50 - transform.focusX) / 100 * (scale - 1) * size.width
-        let rawOffsetY = (50 - transform.focusY) / 100 * (scale - 1) * size.height
-        let offsetX = min(abs(overhangX), max(-abs(overhangX), rawOffsetX))
-        let offsetY = min(abs(overhangY), max(-abs(overhangY), rawOffsetY))
-
-        return PlayerLayerView(player: player.screenPlayer)
-            .scaleEffect(scale, anchor: .center)
-            .offset(x: offsetX, y: offsetY)
-            .animation(player.isPlaying ? .linear(duration: 0.08) : nil, value: transform.scale)
-            .clipShape(RoundedRectangle(cornerRadius: viewModel.state.videoBorderRadius))
+    /// Renders the screen video at the export-canon `videoRect`, scaled/panned per
+    /// `layout.zoomScale`/`zoomOffset` (both already resolved by `LayoutMath` against this
+    /// same `layout.videoRect`, clamped to the scale's overhang so no background peeks
+    /// through at the edges). `cornerRadius` clips *after* the scale/offset so the radius
+    /// itself never scales with the zoom — same ordering as the export compositor.
+    private func videoLayer(layout: FrameLayout) -> some View {
+        PlayerLayerView(player: player.screenPlayer)
+            .frame(width: layout.videoRect.width, height: layout.videoRect.height)
+            .scaleEffect(layout.zoomScale, anchor: .center)
+            .offset(x: layout.zoomOffset.x, y: layout.zoomOffset.y)
+            .animation(player.isPlaying ? .linear(duration: 0.08) : nil, value: layout.zoomScale)
+            .clipShape(RoundedRectangle(cornerRadius: layout.cornerRadius))
+            .position(x: layout.videoRect.midX, y: layout.videoRect.midY)
     }
 
     // MARK: - Camera bubble
 
-    private func cameraBubble(_ camera: CameraLayer, cameraPlayer: AVPlayer, in size: CGSize) -> some View {
-        let minDimension = min(size.width, size.height)
-        let bubbleSize = minDimension * camera.size / 100
-        let position = CGPoint(x: size.width * camera.x / 100, y: size.height * camera.y / 100)
+    private func cameraBubble(_ camera: CameraLayer, cameraPlayer: AVPlayer, layout: FrameLayout,
+                               in size: CGSize) -> some View {
+        // `layout.bubbleRect`/`bubbleShape` are the export-canon geometry (`LayoutMath`,
+        // clamped so the bubble stays fully on-frame) for whichever instant is currently
+        // visible. When the bubble is time-hidden (`bubbleRect == nil`) this view is still
+        // kept in the tree at `opacity(0)` (see `body`'s comment on why), so it still needs
+        // *some* rect to lay out against; `fallbackBubbleRect` reproduces the plain
+        // percent→point mapping for that inert case only — it never affects what's drawn on
+        // screen.
+        let rect = layout.bubbleRect ?? fallbackBubbleRect(camera, in: size)
+        let shape = layout.bubbleShape ?? camera.shape
 
         return PlayerLayerView(player: cameraPlayer)
-            .frame(width: bubbleSize, height: bubbleSize)
-            .clipShape(cameraShape(camera.shape))
-            .position(position)
+            .frame(width: rect.width, height: rect.height)
+            .clipShape(cameraShape(shape))
+            .position(x: rect.midX, y: rect.midY)
             .gesture(
                 DragGesture()
                     .onChanged { value in
@@ -142,6 +153,14 @@ public struct PreviewPlayerView: View {
                         cameraDragStartPercent = nil
                     }
             )
+    }
+
+    private func fallbackBubbleRect(_ camera: CameraLayer, in size: CGSize) -> CGRect {
+        let minDimension = min(size.width, size.height)
+        let bubbleSize = minDimension * camera.size / 100
+        let center = CGPoint(x: size.width * camera.x / 100, y: size.height * camera.y / 100)
+        return CGRect(x: center.x - bubbleSize / 2, y: center.y - bubbleSize / 2,
+                       width: bubbleSize, height: bubbleSize)
     }
 
     private func cameraShape(_ shape: CameraShape) -> AnyShape {
