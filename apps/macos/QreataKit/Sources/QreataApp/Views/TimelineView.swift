@@ -31,6 +31,18 @@ public struct TimelineView: View {
     @State private var isHoveringLeadingTrimHandle = false
     @State private var isHoveringTrailingTrimHandle = false
 
+    /// Drag-to-create-zoom-region state: `zoomCreateDragStart`/`zoomCreateDragCurrent`
+    /// (both track-coordinate x's) drive the live rubber-band rect while
+    /// `isCreatingZoomDrag` is true; see `rulerSeekLayer`'s gesture for the mode switch
+    /// between playhead scrub and zoom-region creation.
+    @State private var isCreatingZoomDrag = false
+    @State private var zoomCreateDragStart: CGFloat?
+    @State private var zoomCreateDragCurrent: CGFloat?
+
+    /// Rejection toast state, driven by `viewModel.rejectionSeq` — see `showRejectionToast`.
+    @State private var toastMessage: String?
+    @State private var toastHideTask: Task<Void, Never>?
+
     private static let badgeHeight: CGFloat = 16
     private static let trackHeight: CGFloat = 40
     private static let rowSpacing: CGFloat = 6
@@ -45,6 +57,10 @@ public struct TimelineView: View {
     /// its duration label is shown (avoids cramming text into a sliver).
     private static let zoomEdgeHitWidth: CGFloat = 8
     private static let zoomDurationLabelMinWidth: CGFloat = 24
+    /// Minimum drag distance (in track-coordinate points) before an empty-zoom-lane drag
+    /// commits to creating a region rather than being treated as a playhead-seeking tap.
+    private static let zoomCreateMinDragPx: CGFloat = 4
+    private static let toastAutoHide: Duration = .seconds(2)
 
     public init(viewModel: EditorViewModel, player: PlayerController) {
         self.viewModel = viewModel
@@ -63,6 +79,51 @@ public struct TimelineView: View {
         .background(Theme.sidebarBackground)
         .overlay(alignment: .top) {
             Rectangle().fill(Theme.hairline).frame(height: 1)
+        }
+        .overlay(alignment: .top) {
+            rejectionToast
+        }
+        .onChange(of: viewModel.rejectionSeq) {
+            showRejectionToast()
+        }
+    }
+
+    // MARK: - Rejection toast
+
+    /// Small capsule shown above the timeline whenever a zoom operation is rejected
+    /// (overlap or too-short interval) — see `EditorViewModel.lastRejection`. Driven off
+    /// `rejectionSeq` rather than `lastRejection` directly, so two consecutive identical
+    /// rejections (e.g. the user retries the exact same invalid drag twice) each restart
+    /// the 2s auto-hide instead of the second one being a no-op `Published` reassignment.
+    private var rejectionToast: some View {
+        Group {
+            if let toastMessage {
+                Text(toastMessage)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(Theme.danger)
+                            .overlay(Capsule(style: .continuous).stroke(Theme.hairline, lineWidth: 1))
+                    )
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .padding(.top, 4)
+            }
+        }
+        .allowsHitTesting(false)
+        .animation(.easeInOut(duration: 0.2), value: toastMessage)
+    }
+
+    private func showRejectionToast() {
+        guard let message = viewModel.lastRejection else { return }
+        toastHideTask?.cancel()
+        toastMessage = message
+        toastHideTask = Task {
+            try? await Task.sleep(for: Self.toastAutoHide)
+            guard !Task.isCancelled else { return }
+            toastMessage = nil
         }
     }
 
@@ -157,8 +218,28 @@ public struct TimelineView: View {
                     zoomBadge(region: region, rect: item.rect, geometry: geometry)
                 }
             }
+
+            zoomCreateRubberBand
         }
         .frame(height: Self.badgeHeight)
+    }
+
+    /// Live translucent-amber preview of the region being drawn by an in-flight
+    /// empty-lane drag — see `rulerSeekLayer`'s gesture. Purely decorative (no hit
+    /// testing) and drawn above the badges so it stays visible while dragging over one.
+    private var zoomCreateRubberBand: some View {
+        Group {
+            if isCreatingZoomDrag, let start = zoomCreateDragStart, let current = zoomCreateDragCurrent {
+                let minX = min(start, current)
+                let maxX = max(start, current)
+                Rectangle()
+                    .fill(Theme.amber.opacity(0.35))
+                    .overlay(Rectangle().stroke(Theme.amber.opacity(0.9), lineWidth: 1))
+                    .frame(width: max(maxX - minX, 1), height: Self.badgeHeight)
+                    .position(x: (minX + maxX) / 2, y: Self.badgeHeight / 2)
+            }
+        }
+        .allowsHitTesting(false)
     }
 
     /// A zoom region rendered as a draggable amber badge: the body moves the whole region
@@ -293,6 +374,18 @@ public struct TimelineView: View {
     /// decorative (`allowsHitTesting(false)`, no gesture at all) and never overlaps
     /// `segmentTrack`'s own taps; all seek/scrub interaction moved up here, to this row,
     /// which `segmentTrack` never shares space with.
+    ///
+    /// The same gesture also drives drag-to-create-zoom-region: it starts in scrub mode
+    /// (mirroring a plain click, which just seeks), and switches to zoom-create mode the
+    /// moment the drag travels past `zoomCreateMinDragPx` — at which point any in-progress
+    /// scrub is cancelled (playback resumes if it was running) and a live rubber-band rect
+    /// tracks the drag instead. Releasing below the threshold behaves like a tap: the seek
+    /// from `onChanged` already landed, and release additionally deselects any selected
+    /// zoom region (badges keep their own tap gesture to select/reselect). Releasing past
+    /// the threshold converts the dragged edited-pixel range into source time (via
+    /// `Timeline.sourceTime(forEdited:in:)`, the same conversion `ZoomDragMath` uses) and
+    /// asks the view model to create the region; a rejection (overlap/too-short) surfaces
+    /// through `viewModel.lastRejection` and the toast — never silently.
     private func rulerSeekLayer(geometry: TimelineGeometry) -> some View {
         Rectangle()
             .fill(Color.clear)
@@ -301,16 +394,44 @@ public struct TimelineView: View {
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.trackCoordinateSpace))
                     .onChanged { value in
-                        if !isScrubbingPlayhead {
-                            isScrubbingPlayhead = true
-                            wasPlayingBeforeScrub = player.isPlaying
-                            if player.isPlaying { player.pause() }
+                        let distance = abs(value.location.x - value.startLocation.x)
+                        if !isCreatingZoomDrag && distance >= Self.zoomCreateMinDragPx {
+                            isCreatingZoomDrag = true
+                            if isScrubbingPlayhead {
+                                isScrubbingPlayhead = false
+                                if wasPlayingBeforeScrub { player.play() }
+                            }
                         }
-                        player.seek(toEdited: geometry.editedTime(forX: value.location.x))
+
+                        if isCreatingZoomDrag {
+                            zoomCreateDragStart = value.startLocation.x
+                            zoomCreateDragCurrent = value.location.x
+                        } else {
+                            if !isScrubbingPlayhead {
+                                isScrubbingPlayhead = true
+                                wasPlayingBeforeScrub = player.isPlaying
+                                if player.isPlaying { player.pause() }
+                            }
+                            player.seek(toEdited: geometry.editedTime(forX: value.location.x))
+                        }
                     }
-                    .onEnded { _ in
-                        isScrubbingPlayhead = false
-                        if wasPlayingBeforeScrub { player.play() }
+                    .onEnded { value in
+                        if isCreatingZoomDrag {
+                            let startEdited = geometry.editedTime(forX: value.startLocation.x)
+                            let endEdited = geometry.editedTime(forX: value.location.x)
+                            let segments = viewModel.state.segments
+                            let startSource = Timeline.sourceTime(forEdited: startEdited, in: segments)
+                            let endSource = Timeline.sourceTime(forEdited: endEdited, in: segments)
+                            viewModel.createZoomRegion(sourceStart: min(startSource, endSource),
+                                                       sourceEnd: max(startSource, endSource))
+                            isCreatingZoomDrag = false
+                            zoomCreateDragStart = nil
+                            zoomCreateDragCurrent = nil
+                        } else {
+                            isScrubbingPlayhead = false
+                            if wasPlayingBeforeScrub { player.play() }
+                            viewModel.selectedZoomRegionID = nil
+                        }
                     }
             )
     }
