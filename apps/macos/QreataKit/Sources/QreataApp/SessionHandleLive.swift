@@ -114,20 +114,17 @@ public final class SessionHandleLive: SessionHandle {
         let mic = configuration.captureMic ? MicTrackRecorderLive(deviceID: micID) : nil
         FileLog.log("SessionHandleLive.start: mic track \(mic == nil ? "skipped" : "initialized") deviceID=\(micID ?? "default")")
 
-        // Sensible defaults for a camera layer nobody has customized yet: centered-ish
-        // bottom-right circle (mirrors `CameraSection`'s own default in the editor),
-        // already enabled and carrying whatever effect was chosen before recording.
-        // `nil` whenever there's no camera track or no effect was chosen — leaves the
-        // editor's own default (`cameraLayer == nil` until first touched) untouched.
-        let initialCameraLayer: CameraLayer? = {
-            guard configuration.captureCamera, let background = configuration.cameraBackground else { return nil }
-            return CameraLayer(enabled: true, shape: .circle, x: 85, y: 85, size: 20,
-                               hiddenRanges: [], background: background)
-        }()
-
         let tracks = RecordingTracks(screen: screen, camera: camera, mic: mic)
-        let session = RecordingSession(store: store, tracks: tracks, configuration: configuration,
-                                       initialCameraLayer: initialCameraLayer)
+        let session = RecordingSession(store: store, tracks: tracks, configuration: configuration)
+        // Seeds `edit.json`'s initial camera layer with whatever effect was chosen before
+        // recording started (sensible defaults — centered-ish bottom-right circle, mirrors
+        // `CameraSection`'s own default in the editor — see `RecordingSession
+        // .updateCameraBackground`'s doc comment). `updateCameraBackground` (below,
+        // `SessionHandle`-protocol-level) can change this again mid-recording via the live
+        // bubble's background-switcher control — this call just seeds the STARTING choice
+        // through the exact same path, so there's one place that owns the "sensible
+        // defaults" logic instead of two.
+        session.updateCameraBackground(configuration.cameraBackground)
         self.session = session
 
         do {
@@ -231,6 +228,10 @@ public final class SessionHandleLive: SessionHandle {
 
     public var isPaused: Bool {
         session?.isPaused ?? false
+    }
+
+    public func updateCameraBackground(_ effect: CameraBackgroundEffect?) {
+        session?.updateCameraBackground(effect)
     }
 
     public func feedCursorMove(t: Double, x: Double, y: Double) {

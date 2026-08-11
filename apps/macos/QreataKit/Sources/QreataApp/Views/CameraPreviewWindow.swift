@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import CoreImage
 import EditModel
+import Recorder
 import RenderEngine
 import SwiftUI
 
@@ -38,6 +39,11 @@ final class CameraPreviewWindowController {
     private var previewLayer: AVCaptureVideoPreviewLayer?
     private var pillHostingView: NSHostingView<RecordingPillView>?
     private var isBubbleVisible = false
+    /// The session the bubble is currently showing — kept around (not just consumed once
+    /// in `show(session:)`) so `setEffect(_:)` can rebuild the content layer later, when
+    /// the background-switcher pill control cycles the effect mid-recording, without the
+    /// caller having to hand the session back in again.
+    private var currentSession: AVCaptureSession?
 
     private var hudPanel: NSPanel?
 
@@ -73,6 +79,12 @@ final class CameraPreviewWindowController {
         return CIContext()
     }()
     private let segmentation = PersonSegmentationLive()
+    /// Diagnosability (user smoke feedback: "background doesn't apply" reports were hard
+    /// to root-cause from the log alone) — reset whenever `effect` changes, set once the
+    /// first composited frame for the CURRENT effect actually lands in `effectLayer`, so
+    /// `~/Library/Logs/Qreata/qreata.log` shows whether compositing is even running, not
+    /// just whether the effect was selected.
+    private var hasLoggedFirstEffectFrame = false
 
     /// Shows the bubble wired to `session`, or hides it when `session` is `nil`. Safe to
     /// call repeatedly (e.g. on every phase change) — it no-ops when already in the
@@ -105,11 +117,63 @@ final class CameraPreviewWindowController {
         let panel = self.panel ?? makePanel()
         self.panel = panel
         isBubbleVisible = true
+        currentSession = session
         effect = viewModel?.cameraBackground
+        resetEffectState()
+        FileLog.log("CameraPreviewWindowController.show: effect=\(Self.describe(effect))")
+
+        rebuildContentLayer()
+
+        positionBottomRight(panel, size: NSSize(width: Self.diameter, height: Self.diameter))
+        panel.orderFrontRegardless()
+    }
+
+    /// Cycles the camera bubble's virtual-background effect (Нет → Размытие → Цвет →
+    /// Нет, fixed defaults: blur 0.7, color `#141418`) — called from the hover pill's
+    /// background-switcher button. Updates the live compositor immediately (rebuilds the
+    /// content layer if the nil/non-nil-ness of the effect changed) AND
+    /// `RecorderViewModel.cameraBackground` (so the recorded project's initial
+    /// `cameraLayer.background` carries the final choice — see `RecorderViewModel
+    /// .setCameraBackground(_:)`'s doc comment).
+    private func performCycleBackground() {
+        let next = Self.nextBackground(after: effect)
+        FileLog.log("CameraPreviewWindowController.performCycleBackground: \(Self.describe(effect)) -> \(Self.describe(next))")
+        setEffect(next)
+        viewModel?.setCameraBackground(next)
+    }
+
+    private static func nextBackground(after effect: CameraBackgroundEffect?) -> CameraBackgroundEffect? {
+        switch effect {
+        case .none: return .blur(intensity: 0.7)
+        case .blur: return .color(hex: "#141418")
+        case .color: return nil
+        }
+    }
+
+    /// Applies a new effect to the already-showing bubble: rebuilds the content layer
+    /// (switching between the plain `AVCaptureVideoPreviewLayer` path and the composited
+    /// `CALayer` path, or just resetting mask/frame state if both old and new are
+    /// non-nil-but-different) and resets throttling state so the next frame recomputes a
+    /// fresh mask rather than reusing one from the old effect. A no-op when the bubble
+    /// isn't currently shown, or the effect isn't actually changing.
+    private func setEffect(_ newEffect: CameraBackgroundEffect?) {
+        guard isBubbleVisible, effect != newEffect else { return }
+        effect = newEffect
+        resetEffectState()
+        rebuildContentLayer()
+    }
+
+    private func resetEffectState() {
         lastMask = nil
         frameIndex = 0
         isProcessingFrame = false
+        hasLoggedFirstEffectFrame = false
+    }
 
+    /// Builds whichever content layer the current `effect` needs and swaps it in — shared
+    /// by `show(session:)` (first display) and `setEffect(_:)` (mid-recording switch).
+    private func rebuildContentLayer() {
+        guard let panel, let currentSession else { return }
         panel.contentView?.layer?.sublayers?.forEach { $0.removeFromSuperlayer() }
         previewLayer = nil
         effectLayer = nil
@@ -123,15 +187,20 @@ final class CameraPreviewWindowController {
             panel.contentView?.layer?.addSublayer(layer)
             effectLayer = layer
         } else {
-            let layer = AVCaptureVideoPreviewLayer(session: session)
+            let layer = AVCaptureVideoPreviewLayer(session: currentSession)
             layer.videoGravity = .resizeAspectFill
             layer.frame = CGRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter)
             panel.contentView?.layer?.addSublayer(layer)
             previewLayer = layer
         }
+    }
 
-        positionBottomRight(panel, size: NSSize(width: Self.diameter, height: Self.diameter))
-        panel.orderFrontRegardless()
+    private nonisolated static func describe(_ effect: CameraBackgroundEffect?) -> String {
+        switch effect {
+        case .none: "nil"
+        case .blur(let intensity): "blur(\(intensity))"
+        case .color(let hex): "color(\(hex))"
+        }
     }
 
     /// Receives one live BGRA frame from the camera (`RecorderViewModel.cameraFrameSink`,
@@ -160,7 +229,18 @@ final class CameraPreviewWindowController {
 
         frameProcessingQueue.async { [weak self] in
             let (pixelBuffer, effect, cachedMask, seg, layer) = input.value
-            let mask = recomputeMask ? seg.mask(for: pixelBuffer) : cachedMask
+            var mask = cachedMask
+            if recomputeMask {
+                mask = seg.mask(for: pixelBuffer)
+                if mask == nil {
+                    // Diagnosability: this is exactly the state a "фон не применяется"
+                    // report looks like from the user's side — Vision found no person (bad
+                    // lighting/framing) or the request itself failed. Logged every time a
+                    // recompute comes back empty, not just once, since an intermittent
+                    // failure (flickering effect) is itself useful signal.
+                    FileLog.log("CameraPreviewWindowController.updateFrame: segmentation returned no mask (effect=\(Self.describe(effect)))")
+                }
+            }
             let source = CIImage(cvPixelBuffer: pixelBuffer)
             let composed = CameraEffectCompositor.apply(effect, to: source, mask: mask)
             let cgImage = context.createCGImage(composed, from: composed.extent)
@@ -169,7 +249,13 @@ final class CameraPreviewWindowController {
                 guard let self else { return }
                 self.isProcessingFrame = false
                 if let mask { self.lastMask = mask }
-                if let cgImage { layer.contents = cgImage }
+                if let cgImage {
+                    layer.contents = cgImage
+                    if !self.hasLoggedFirstEffectFrame {
+                        self.hasLoggedFirstEffectFrame = true
+                        FileLog.log("CameraPreviewWindowController.updateFrame: first composited frame displayed (effect=\(Self.describe(effect)))")
+                    }
+                }
             }
         }
     }
@@ -233,7 +319,10 @@ final class CameraPreviewWindowController {
             let pill = RecordingPillView(
                 viewModel: viewModel,
                 onStop: { [weak self] in self?.performStop() },
-                onCancel: { [weak self] in self?.performCancelWithConfirm() })
+                onCancel: { [weak self] in self?.performCancelWithConfirm() },
+                // `nil` on the camera-OFF standalone HUD pill (`makeHUDPanel`) — there's
+                // no camera video for a background effect to apply to there.
+                onCycleBackground: { [weak self] in self?.performCycleBackground() })
             let hosting = NSHostingView(rootView: pill)
             hosting.frame = pillFrame(in: content.bounds)
             hosting.autoresizingMask = [.width, .minXMargin, .maxXMargin]
@@ -353,8 +442,16 @@ private struct RecordingPillView: View {
     @ObservedObject var viewModel: RecorderViewModel
     let onStop: () -> Void
     let onCancel: () -> Void
+    /// Cycles the camera bubble's virtual-background effect. `nil` hides the control
+    /// entirely — the camera-OFF standalone HUD pill (`CameraPreviewWindowController
+    /// .makeHUDPanel`) has no camera video for an effect to apply to.
+    var onCycleBackground: (() -> Void)?
 
     @State private var elapsed: Double = 0
+    /// Briefly shows the new mode's label next to the background-switcher icon after it's
+    /// tapped, then fades it back out — the icon alone doesn't say WHICH of the three
+    /// modes is now active.
+    @State private var backgroundFlashVisible = false
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -362,6 +459,20 @@ private struct RecordingPillView: View {
             Text(formattedElapsed)
                 .font(.system(size: 12, weight: .semibold, design: .monospaced))
                 .monospacedDigit()
+
+            if let onCycleBackground {
+                if backgroundFlashVisible {
+                    Text(backgroundLabelText)
+                        .font(.system(size: 10, weight: .medium))
+                        .transition(.opacity)
+                }
+
+                Button(action: { cycleBackground(onCycleBackground) }) {
+                    Image(systemName: "person.and.background.dotted")
+                }
+                .buttonStyle(.plain)
+                .help("Фон камеры: \(backgroundLabelText)")
+            }
 
             Button(action: togglePause) {
                 Image(systemName: viewModel.isPaused ? "play.fill" : "pause.fill")
@@ -394,6 +505,14 @@ private struct RecordingPillView: View {
         return String(format: "%02d:%02d", total / 60, total % 60)
     }
 
+    private var backgroundLabelText: String {
+        switch viewModel.cameraBackground {
+        case .none: "Нет"
+        case .blur: "Размытие"
+        case .color: "Цвет"
+        }
+    }
+
     private func togglePause() {
         Task {
             if viewModel.isPaused {
@@ -403,13 +522,24 @@ private struct RecordingPillView: View {
             }
         }
     }
+
+    private func cycleBackground(_ action: () -> Void) {
+        action()
+        withAnimation { backgroundFlashVisible = true }
+        Task {
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            withAnimation { backgroundFlashVisible = false }
+        }
+    }
 }
 
 /// Opts a bundle of non-`Sendable` values into crossing a `@Sendable` closure boundary
-/// explicitly, for the narrow case (`updateFrame`'s background-queue hop) where the
+/// explicitly, for the narrow case (a background-queue compositing hop) where the
 /// caller's own guards already establish nothing else touches them concurrently. Mirrors
 /// `Recorder`'s own `UncheckedSendableBox` (internal to that module, so not reusable here).
-private struct UncheckedSendableBox<T>: @unchecked Sendable {
+/// Internal (not `private`) — also used by `PreviewPlayerView.EditorCameraBubbleCompositor`,
+/// the editor's real-effect-rendering counterpart to this file's live bubble compositor.
+struct UncheckedSendableBox<T>: @unchecked Sendable {
     let value: T
     init(_ value: T) { self.value = value }
 }

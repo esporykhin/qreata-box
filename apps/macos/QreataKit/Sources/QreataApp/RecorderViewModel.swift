@@ -42,6 +42,19 @@ public protocol SessionHandle: AnyObject {
     func resume() async
     /// Mirrors the underlying `RecordingSession.isPaused`.
     var isPaused: Bool { get }
+    /// Updates the camera bubble's virtual-background effect while a recording is in
+    /// progress — the live bubble's background-switcher control (see
+    /// `CameraPreviewWindowController`'s hover pill, wired through
+    /// `RecorderViewModel.setCameraBackground(_:)`) calls this so the recorded project's
+    /// initial `cameraLayer.background`, written at `stop()`, carries whatever the user
+    /// last picked instead of only what was chosen before `start()`. Default no-op (see
+    /// the extension below) — only `SessionHandleLive` overrides it; fakes in tests don't
+    /// need to simulate it.
+    func updateCameraBackground(_ effect: CameraBackgroundEffect?)
+}
+
+public extension SessionHandle {
+    func updateCameraBackground(_ effect: CameraBackgroundEffect?) {}
 }
 
 /// Drives the menu-bar recording flow: owns the current phase and recording options,
@@ -241,6 +254,20 @@ public final class RecorderViewModel: ObservableObject {
     /// on this keep reading correctly across a pause/resume instead of just counting up.
     public func currentElapsed() -> Double {
         session?.elapsed() ?? 0
+    }
+
+    /// Sets `cameraBackground` — used both before recording (`RecordSetupView`'s picker,
+    /// which could just assign the `@Published` property directly since there's no
+    /// session yet) and, more importantly, DURING recording by the live bubble's
+    /// background-switcher control (`CameraPreviewWindowController`'s hover pill). Setting
+    /// the property alone is enough for the live compositor (`CameraPreviewWindowController`
+    /// reads `cameraBackground` itself when the pill's control fires); forwarding to
+    /// `session.updateCameraBackground` additionally is what makes the change land in the
+    /// recorded project's `edit.json` at `stop()` instead of only whatever was chosen
+    /// before `start()`.
+    public func setCameraBackground(_ effect: CameraBackgroundEffect?) {
+        cameraBackground = effect
+        session?.updateCameraBackground(effect)
     }
 
     private func projectFileName() -> String {

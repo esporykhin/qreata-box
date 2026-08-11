@@ -37,6 +37,12 @@ public final class PlayerController: ObservableObject {
     public let screenPlayer: AVPlayer
     public let cameraPlayer: AVPlayer?
     public let micPlayer: AVPlayer?
+    /// Pixel-buffer tap on the camera player item, for the editor preview's real
+    /// virtual-background rendering (`PreviewPlayerView.CameraBubbleEffectView`) — `nil`
+    /// whenever there's no camera track. BGRA to match the live bubble compositor's
+    /// (`CameraPreviewWindowController`) pixel format, so both paths feed the exact same
+    /// `CameraEffectCompositor` code with no format conversion drift between them.
+    public let cameraVideoOutput: AVPlayerItemVideoOutput?
 
     private let viewModel: EditorViewModel
     private let screenLeadIn: Double
@@ -75,8 +81,21 @@ public final class PlayerController: ObservableObject {
             // this class of issue directly if it recurs.
             camera.automaticallyWaitsToMinimizeStalling = false
             self.cameraPlayer = camera
+
+            // `AVPlayerItem.add(_:)` can be called immediately after the item is created —
+            // it doesn't need to wait for `.status == .readyToPlay`; frames just aren't
+            // available from `copyPixelBuffer(forItemTime:itemTimeForDisplay:)` until the
+            // asset has actually loaded enough to produce one, which the effect compositor
+            // (`PreviewPlayerView.EditorCameraBubbleCompositor`) already treats as "no frame
+            // yet, skip this tick" rather than an error.
+            let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+            ])
+            camera.currentItem?.add(output)
+            self.cameraVideoOutput = output
         } else {
             self.cameraPlayer = nil
+            self.cameraVideoOutput = nil
         }
 
         if let micURL {

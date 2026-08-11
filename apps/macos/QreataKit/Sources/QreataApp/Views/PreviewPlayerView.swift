@@ -1,6 +1,8 @@
 import AVFoundation
 import AppKit
+import CoreImage
 import EditModel
+import Recorder
 import RenderEngine
 import SwiftUI
 
@@ -134,14 +136,28 @@ public struct PreviewPlayerView: View {
         // screen.
         let rect = layout.bubbleRect ?? fallbackBubbleRect(camera, in: size)
         let shape = layout.bubbleShape ?? camera.shape
+        // Same time-gating as `layout.bubbleRect` itself (see this method's doc comment) —
+        // `CameraBubbleEffectView` uses this to stop polling/compositing frames while the
+        // bubble is invisible (opacity-hidden by the caller) instead of burning CPU on
+        // Vision segmentation nobody can see the result of.
+        let isVisible = layout.bubbleRect != nil
 
         return ZStack(alignment: .bottom) {
-            PlayerLayerView(player: cameraPlayer)
-                .frame(width: rect.width, height: rect.height)
-                .clipShape(cameraShape(shape))
-
             if let background = camera.background {
-                cameraBackgroundBadge(background)
+                // Real effect rendering, not just a badge — mirrors the recorder's own
+                // live bubble (`CameraPreviewWindowController`) so what the user drags
+                // around here is what export will actually produce.
+                CameraBubbleEffectView(player: player, background: background, isVisible: isVisible)
+                    .frame(width: rect.width, height: rect.height)
+                    .clipShape(cameraShape(shape))
+            } else {
+                PlayerLayerView(player: cameraPlayer)
+                    .frame(width: rect.width, height: rect.height)
+                    .clipShape(cameraShape(shape))
+            }
+
+            if camera.background != nil {
+                cameraBackgroundBadge
             }
         }
         .frame(width: rect.width, height: rect.height)
@@ -162,26 +178,19 @@ public struct PreviewPlayerView: View {
         )
     }
 
-    /// The WYSIWYG preview doesn't render the virtual-background effect itself in v1 (only
-    /// the export pass does — see `CameraEffectCompositor`/`RenderLoopLive`), so this badge
-    /// is the only cue the user gets that a background IS selected and WILL apply at
-    /// export. Non-interactive — it must never eat the bubble's own drag gesture.
-    private func cameraBackgroundBadge(_ background: CameraBackgroundEffect) -> some View {
-        Label(cameraBackgroundBadgeText(background), systemImage: "person.and.background.dotted")
+    /// A tiny icon-only cue that a virtual-background effect is selected — now that
+    /// `CameraBubbleEffectView` renders the effect for real, this is just a hint of WHAT
+    /// kind of layer is under the cursor (rather than the v1 badge-only compromise's text
+    /// label, which explained a compositing gap that no longer exists). Non-interactive —
+    /// must never eat the bubble's own drag gesture.
+    private var cameraBackgroundBadge: some View {
+        Image(systemName: "person.and.background.dotted")
             .font(.caption2)
             .foregroundStyle(.white)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(Capsule().fill(Color.black.opacity(0.78)))
+            .padding(6)
+            .background(Circle().fill(Color.black.opacity(0.78)))
             .padding(.bottom, 6)
             .allowsHitTesting(false)
-    }
-
-    private func cameraBackgroundBadgeText(_ background: CameraBackgroundEffect) -> String {
-        switch background {
-        case .blur: "Фон: Размытие"
-        case .color: "Фон: Цвет"
-        }
     }
 
     private func fallbackBubbleRect(_ camera: CameraLayer, in size: CGSize) -> CGRect {
@@ -197,6 +206,137 @@ public struct PreviewPlayerView: View {
         case .circle: AnyShape(Circle())
         case .rounded: AnyShape(RoundedRectangle(cornerRadius: 16))
         case .square: AnyShape(Rectangle())
+        }
+    }
+}
+
+// MARK: - Camera bubble virtual-background effect (real rendering, not just a badge)
+
+/// Drives `EditorCameraBubbleCompositor.tick(...)` at the display's refresh rate via
+/// `TimelineView(.animation)` — a SwiftUI-native frame pump, no `CVDisplayLink`/`Timer`
+/// needed. Only actually pumps frames while `isVisible` (the bubble's own time-gating,
+/// see `PreviewPlayerView.cameraBubble`'s doc comment) — invisible-but-mounted (opacity 0,
+/// kept alive to preserve `AVPlayer` identity) must not burn CPU on Vision segmentation
+/// nobody can see.
+private struct CameraBubbleEffectView: View {
+    @ObservedObject var player: PlayerController
+    let background: CameraBackgroundEffect
+    let isVisible: Bool
+
+    @StateObject private var compositor = EditorCameraBubbleCompositor()
+
+    var body: some View {
+        // Qualified `SwiftUI.TimelineView` — this module has its own unrelated
+        // `TimelineView` (the editor's timeline strip, `Views/TimelineView.swift`), which
+        // would otherwise shadow SwiftUI's.
+        SwiftUI.TimelineView(.animation) { _ in
+            // `let _ = pump()` runs the frame pump as a side effect of evaluating this
+            // frame's content — `TimelineView`'s closure re-evaluates at the display's
+            // refresh rate regardless, so this is the frame-pump call the type's doc
+            // comment describes; `EditorCameraBubbleCompositor.tick` only ever mutates its
+            // `@Published cgImage` later, asynchronously, so this never triggers a SwiftUI
+            // "publishing changes from within view updates" warning.
+            let _ = pump()
+            Group {
+                if let cgImage = compositor.cgImage {
+                    Image(decorative: cgImage, scale: 1)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                } else {
+                    Color.black
+                }
+            }
+        }
+    }
+
+    private func pump() {
+        guard isVisible, let output = player.cameraVideoOutput, let cameraPlayer = player.cameraPlayer else { return }
+        compositor.tick(output: output, currentTime: cameraPlayer.currentTime(), background: background)
+    }
+}
+
+/// Composites one camera frame with a `CameraBackgroundEffect` for the editor's WYSIWYG
+/// preview bubble — the SAME `CameraEffectCompositor` (`RenderEngine`) + `PersonSegmentationLive`
+/// combination the live recording bubble (`CameraPreviewWindowController`) and the export
+/// pass (`RenderLoopLive`) both use, so preview/recording/export never visibly disagree
+/// about what an effect looks like. An `ObservableObject` (not a struct) so it survives
+/// across `PreviewPlayerView`'s frequent re-renders via `@StateObject` — `PersonSegmentationLive`
+/// and the mask cache both need to persist between ticks.
+///
+/// `Live`-ish: excluded from the coverage gate as thin AVFoundation/Vision/Core Image IO,
+/// same rationale as `CameraPreviewWindowController`'s own compositor (its closest
+/// relative — the two intentionally share almost the same shape).
+@MainActor
+final class EditorCameraBubbleCompositor: ObservableObject {
+    @Published private(set) var cgImage: CGImage?
+
+    private var isProcessing = false
+    private var lastMask: CIImage?
+    private var frameIndex = 0
+    private var lastBackground: CameraBackgroundEffect?
+    private var hasLoggedFirstFrame = false
+    private let processingQueue = DispatchQueue(label: "editor.camera.bubble.compositor")
+    private let ciContext: CIContext = {
+        if let device = MTLCreateSystemDefaultDevice() { return CIContext(mtlDevice: device) }
+        return CIContext()
+    }()
+    private let segmentation = PersonSegmentationLive()
+
+    /// Pulls the current frame from `output` (`nil` if none is available yet at
+    /// `currentTime` — a normal, silent no-op, not an error) and, if not already busy
+    /// compositing a previous frame, composites and publishes it. Mask recomputed every
+    /// other frame (matches the live bubble's own throttling), reused otherwise.
+    func tick(output: AVPlayerItemVideoOutput, currentTime: CMTime, background: CameraBackgroundEffect) {
+        guard !isProcessing else { return }
+        guard let pixelBuffer = output.copyPixelBuffer(forItemTime: currentTime, itemTimeForDisplay: nil) else { return }
+
+        if background != lastBackground {
+            FileLog.log("EditorCameraBubbleCompositor.tick: background changed to \(Self.describe(background))")
+            lastBackground = background
+            lastMask = nil
+            frameIndex = 0
+            hasLoggedFirstFrame = false
+        }
+
+        isProcessing = true
+        frameIndex += 1
+        let recomputeMask = lastMask == nil || frameIndex.isMultiple(of: 2)
+        let input = UncheckedSendableBox((pixelBuffer: pixelBuffer, background: background,
+                                          cachedMask: lastMask, seg: segmentation))
+        let context = ciContext
+
+        processingQueue.async { [weak self] in
+            let (pixelBuffer, background, cachedMask, seg) = input.value
+            var mask = cachedMask
+            if recomputeMask {
+                mask = seg.mask(for: pixelBuffer)
+                if mask == nil {
+                    FileLog.log("EditorCameraBubbleCompositor.tick: segmentation returned no mask (background=\(Self.describe(background)))")
+                }
+            }
+            let source = CIImage(cvPixelBuffer: pixelBuffer)
+            let composed = CameraEffectCompositor.apply(background, to: source, mask: mask)
+            let cgImage = context.createCGImage(composed, from: composed.extent)
+
+            Task { @MainActor in
+                guard let self else { return }
+                self.isProcessing = false
+                if let mask { self.lastMask = mask }
+                if let cgImage {
+                    self.cgImage = cgImage
+                    if !self.hasLoggedFirstFrame {
+                        self.hasLoggedFirstFrame = true
+                        FileLog.log("EditorCameraBubbleCompositor.tick: first composited frame displayed (background=\(Self.describe(background)))")
+                    }
+                }
+            }
+        }
+    }
+
+    private nonisolated static func describe(_ background: CameraBackgroundEffect) -> String {
+        switch background {
+        case .blur(let intensity): "blur(\(intensity))"
+        case .color(let hex): "color(\(hex))"
         }
     }
 }
