@@ -30,6 +30,11 @@ public final class RecordingSession {
     private let store: ProjectStore
     private let tracks: RecordingTracks
     private let configuration: RecordingConfiguration
+    /// Seeds `edit.json`'s `cameraLayer` on `stop()` — see `ProjectStore.create`'s doc
+    /// comment. Built by the caller (`SessionHandleLive`, from `configuration.cameraBackground`)
+    /// rather than derived here, so this type stays agnostic of the "sensible defaults"
+    /// (shape/position/size) a first camera layer should have.
+    private let initialCameraLayer: CameraLayer?
     private let clock: () -> Double
     private let now: () -> String
 
@@ -48,10 +53,12 @@ public final class RecordingSession {
 
     public init(store: ProjectStore, tracks: RecordingTracks,
                 configuration: RecordingConfiguration,
+                initialCameraLayer: CameraLayer? = nil,
                 clock: @escaping () -> Double = { CACurrentMediaTime() },
                 now: @escaping () -> String = { ISO8601DateFormatter().string(from: Date()) }) {
         self.store = store; self.tracks = tracks
-        self.configuration = configuration; self.clock = clock; self.now = now
+        self.configuration = configuration; self.initialCameraLayer = initialCameraLayer
+        self.clock = clock; self.now = now
     }
 
     /// Session time so far, excluding every paused interval (closed or currently open). A
@@ -135,7 +142,7 @@ public final class RecordingSession {
             cameraStartHostTime: tracks.camera?.startedAtHostTime,
             micStartHostTime: tracks.mic?.startedAtHostTime,
             sessionStartHostTime: startTime)
-        try store.create(at: projectURL, manifest: manifest)
+        try store.create(at: projectURL, manifest: manifest, initialCameraLayer: initialCameraLayer)
         try store.saveCursorTimeline(cursor.timeline, to: projectURL)
         if let firstError {
             throw firstError

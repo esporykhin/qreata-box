@@ -1,3 +1,4 @@
+import EditModel
 import XCTest
 @testable import Recorder
 
@@ -8,6 +9,12 @@ final class RecordingConfigurationTests: XCTestCase {
         XCTAssertEqual(c.fps, 30)
         XCTAssertFalse(c.captureCamera)
         XCTAssertFalse(c.captureMic)
+        XCTAssertNil(c.cameraBackground)
+    }
+
+    func testCameraBackgroundIsCarriedThrough() {
+        let c = RecordingConfiguration(captureCamera: true, cameraBackground: .color(hex: "#F43F5E"))
+        XCTAssertEqual(c.cameraBackground, .color(hex: "#F43F5E"))
     }
 
     func testFixedPresetFitsAspect() {

@@ -4,9 +4,17 @@ import QuartzCore
 
 /// Records the default camera to an `.mp4` via `AVCaptureSession` + `AVCaptureMovieFileOutput`.
 /// Thin IO wrapper — semantics only, exercised by the smoke CLI.
-public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFileOutputRecordingDelegate, @unchecked Sendable {
+public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFileOutputRecordingDelegate,
+                                             AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
     private let session = AVCaptureSession()
     private let output = AVCaptureMovieFileOutput()
+    /// Live BGRA frames for the camera-bubble preview compositor (Task 8) — a second,
+    /// non-file output on the SAME session as `output`, added in the same `configureSession`
+    /// pass (see that method's doc comment for why it must not be added later). Recording
+    /// itself always goes through `output`/`AVCaptureMovieFileOutput` untouched — this
+    /// output never writes to disk, it only feeds `previewFrameHandler`.
+    private let videoDataOutput = AVCaptureVideoDataOutput()
+    private let videoDataOutputQueue = DispatchQueue(label: "recorder.camera.videoData")
     private let sessionQueue = DispatchQueue(label: "recorder.camera.session")
     /// `nil` keeps the existing behavior of picking AVFoundation's default camera.
     private let deviceID: String?
@@ -68,6 +76,12 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
     /// Must be set before `start()` is called (`SessionHandleLive` sets it right after
     /// constructing this recorder). Invoked on the main actor.
     public var previewAttachment: ((AVCaptureSession) -> Void)?
+
+    /// Fed live BGRA frames from `videoDataOutput`'s delegate callback, on
+    /// `videoDataOutputQueue` — NOT the main actor/thread. Set by `SessionHandleLive`
+    /// before `start()` (mirrors `previewAttachment`), wired through to
+    /// `CameraPreviewWindowController`'s frame sink for the effect compositor.
+    public var previewFrameHandler: ((CVPixelBuffer) -> Void)?
 
     public init(deviceID: String? = nil) {
         self.deviceID = deviceID
@@ -173,6 +187,21 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
             throw RecordingError.deviceUnavailable("камера: не удалось добавить выход в сессию")
         }
         session.addOutput(output)
+
+        // Same configuration pass as `output` above — deliberately NOT added later via a
+        // separate `beginConfiguration`/`commitConfiguration` round, for the same reason
+        // `previewAttachment` must run before `output.startRecording` (see
+        // `attachPreviewIfNeeded`'s doc comment): reconfiguring an already-recording
+        // session's graph can silently finalize the movie output early.
+        videoDataOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        videoDataOutput.alwaysDiscardsLateVideoFrames = true
+        videoDataOutput.setSampleBufferDelegate(self, queue: videoDataOutputQueue)
+        guard session.canAddOutput(videoDataOutput) else {
+            session.commitConfiguration()
+            throw RecordingError.deviceUnavailable("камера: не удалось добавить видео-отвод превью в сессию")
+        }
+        session.addOutput(videoDataOutput)
+
         session.commitConfiguration()
     }
 
@@ -252,6 +281,9 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
         }
         if session.outputs.contains(where: { $0 === output }) {
             session.removeOutput(output)
+        }
+        if session.outputs.contains(where: { $0 === videoDataOutput }) {
+            session.removeOutput(videoDataOutput)
         }
         withLockedState { $0 = MutableState() }
         try? FileManager.default.removeItem(at: outputURL)
@@ -338,6 +370,16 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
                 FileLog.log("CameraTrackRecorderLive.fileOutput: finalize benign (successfully finished), файл полный")
             }
         }
+    }
+
+    /// `AVCaptureVideoDataOutputSampleBufferDelegate` callback — fires on
+    /// `videoDataOutputQueue` for every live frame `videoDataOutput` delivers, independent
+    /// of `output`'s file recording. `alwaysDiscardsLateVideoFrames = true` means a slow
+    /// consumer here just misses frames rather than backing up the capture pipeline.
+    public func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
+                               from connection: AVCaptureConnection) {
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        previewFrameHandler?(pixelBuffer)
     }
 
     /// `didFinishRecordingTo` can report a non-nil `error` even when the file is complete

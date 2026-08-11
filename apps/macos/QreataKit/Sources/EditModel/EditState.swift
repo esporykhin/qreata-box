@@ -201,7 +201,12 @@ public struct EditState: Codable, Equatable {
 }
 
 extension EditState {
-    public static func initial(duration: Double, now: String) -> EditState {
+    /// `cameraLayer` lets a caller (`ProjectStore.create`, from a just-finished recording
+    /// that had a virtual-background effect selected) seed the very first edit state with
+    /// that camera layer already in place, instead of the editor's default (no camera
+    /// layer until the user first touches the "Камера" section). `nil` (the default)
+    /// preserves the prior behavior exactly.
+    public static func initial(duration: Double, now: String, cameraLayer: CameraLayer? = nil) -> EditState {
         EditState(
             version: 1,
             segments: [EditSegment(id: "s1", start: 0, end: duration)],
@@ -211,7 +216,7 @@ extension EditState {
                                         gradientAngle: nil, blurAmount: nil, imageUrl: nil),
             videoPadding: 0,
             videoBorderRadius: 0,
-            cameraLayer: nil,
+            cameraLayer: cameraLayer,
             updatedAt: now)
     }
 }

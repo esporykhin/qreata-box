@@ -1,3 +1,4 @@
+import EditModel
 import Recorder
 import SwiftUI
 
@@ -40,6 +41,7 @@ public struct RecordSetupView: View {
                 if viewModel.cameraEnabled {
                     devicePicker(title: "Устройство камеры", devices: cameras,
                                 selection: $viewModel.selectedCameraID)
+                    cameraBackgroundControls
                 }
 
                 row("Микрофон") {
@@ -116,6 +118,119 @@ public struct RecordSetupView: View {
             .labelsHidden()
         }
         .padding(.leading, Theme.Spacing.md)
+    }
+
+    // MARK: - Camera background (Task 8)
+
+    /// Which of the "Фон камеры" picker's three options is selected — derived from
+    /// `RecorderViewModel.cameraBackground`, not stored itself. Mirrors `CameraSection`'s
+    /// own `BackgroundKind` (the post-recording editor picker) so the choice reads the
+    /// same way in both places.
+    private enum CameraBackgroundKind: Hashable {
+        case none, blur, color
+    }
+
+    /// Color swatch presets, a subset of `Theme`'s palette — same set `CameraSection` uses.
+    private static let cameraBackgroundColorPresets = [
+        "#141418", "#0F172A", "#F43F5E", "#FFFFFF", "#1E293B"
+    ]
+
+    private var cameraBackgroundControls: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            row("Фон камеры") {
+                Picker("", selection: cameraBackgroundKindBinding) {
+                    Text("Нет").tag(CameraBackgroundKind.none)
+                    Text("Размытие").tag(CameraBackgroundKind.blur)
+                    Text("Цвет").tag(CameraBackgroundKind.color)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 180)
+            }
+
+            switch cameraBackgroundKindBinding.wrappedValue {
+            case .none: EmptyView()
+            case .blur: cameraBlurControls
+            case .color: cameraColorControls
+            }
+        }
+        .padding(.leading, Theme.Spacing.md)
+    }
+
+    private var cameraBlurControls: some View {
+        HStack {
+            Text("Интенсивность")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Slider(value: cameraBlurIntensityBinding, in: 0.3...1.0, step: 0.05)
+            Text(String(format: "%.2f", cameraBlurIntensityBinding.wrappedValue))
+                .monospacedDigit()
+                .frame(width: 36, alignment: .trailing)
+        }
+    }
+
+    private var cameraColorControls: some View {
+        HStack(spacing: 6) {
+            ForEach(Self.cameraBackgroundColorPresets, id: \.self) { hex in
+                cameraBackgroundColorSwatch(hex)
+            }
+        }
+    }
+
+    private func cameraBackgroundColorSwatch(_ hex: String) -> some View {
+        let selected = cameraBackgroundColorHex.caseInsensitiveCompare(hex) == .orderedSame
+        return Button {
+            viewModel.cameraBackground = .color(hex: hex)
+        } label: {
+            RoundedRectangle(cornerRadius: Theme.Radius.swatch, style: .continuous)
+                .fill(Color(hex: hex))
+                .frame(width: 18, height: 18)
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Radius.swatch, style: .continuous)
+                        .stroke(selected ? Theme.accent : .clear, lineWidth: 2)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// The color swatch currently highlighted for `.color` — the layer's stored hex when
+    /// the effect is already `.color`, otherwise the first preset (used as the picker's
+    /// starting point right after switching from "Нет"/"Размытие").
+    private var cameraBackgroundColorHex: String {
+        if case .color(let hex) = viewModel.cameraBackground { return hex }
+        return Self.cameraBackgroundColorPresets[0]
+    }
+
+    private var cameraBackgroundKindBinding: Binding<CameraBackgroundKind> {
+        Binding(
+            get: {
+                switch viewModel.cameraBackground {
+                case .none: return .none
+                case .blur: return .blur
+                case .color: return .color
+                }
+            },
+            set: { kind in
+                switch kind {
+                case .none:
+                    viewModel.cameraBackground = nil
+                case .blur:
+                    viewModel.cameraBackground = .blur(intensity: 0.7)
+                case .color:
+                    viewModel.cameraBackground = .color(hex: cameraBackgroundColorHex)
+                }
+            }
+        )
+    }
+
+    private var cameraBlurIntensityBinding: Binding<Double> {
+        Binding(
+            get: {
+                if case .blur(let intensity) = viewModel.cameraBackground { return intensity }
+                return 0.7
+            },
+            set: { intensity in viewModel.cameraBackground = .blur(intensity: intensity) }
+        )
     }
 
     private func presetLabel(_ preset: QualityPreset) -> String {

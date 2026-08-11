@@ -21,11 +21,16 @@ public struct ProjectStore {
 
     /// Creates the project directory and writes `project.json` (the manifest) and
     /// `edit.json` (the initial edit state derived from the manifest's duration/createdAt).
-    public func create(at url: URL, manifest: ProjectManifest) throws {
+    /// `initialCameraLayer`, when non-nil (a camera virtual-background effect was chosen
+    /// before recording — see `RecorderViewModel.cameraBackground`), seeds `edit.json`'s
+    /// `cameraLayer` directly instead of leaving it `nil` until the user first opens the
+    /// editor's "Камера" section.
+    public func create(at url: URL, manifest: ProjectManifest, initialCameraLayer: CameraLayer? = nil) throws {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         try encoder.encode(manifest).write(to: url.appendingPathComponent("project.json"))
         let state = EditState.initial(duration: manifest.durationSeconds,
-                                      now: manifest.createdAt)
+                                      now: manifest.createdAt,
+                                      cameraLayer: initialCameraLayer)
         try saveEditState(state, to: url)
     }
 

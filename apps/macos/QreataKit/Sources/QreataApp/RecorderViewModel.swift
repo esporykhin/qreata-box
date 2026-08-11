@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreGraphics
+import EditModel
 import Foundation
 import Recorder
 
@@ -53,6 +54,13 @@ public final class RecorderViewModel: ObservableObject {
     @Published public var micEnabled = false
     @Published public var selectedCameraID: String?
     @Published public var selectedMicID: String?
+    /// Virtual-background effect for the camera bubble, chosen in `RecordSetupView`
+    /// before recording starts. `nil` (the default) means the raw camera feed. Read by
+    /// `startRecording()` when building the session's `RecordingConfiguration` (drives the
+    /// live bubble compositor and the recorded project's initial `cameraLayer.background`
+    /// — see that struct's doc comment) and by `CameraPreviewWindowController` at
+    /// show-time.
+    @Published public var cameraBackground: CameraBackgroundEffect?
     /// `nil` means the main display.
     @Published public var selectedDisplayID: CGDirectDisplayID?
     @Published public private(set) var lastProjectURL: URL?
@@ -85,6 +93,13 @@ public final class RecorderViewModel: ObservableObject {
     /// `CameraPreviewWindowController.presentHUD`) to skip showing it when the camera
     /// bubble (with its own hover pill) is already up, so the two don't stack.
     public var recordingHUDPresenter: ((Bool) -> Void)?
+
+    /// Feeds live BGRA camera frames (from `CameraTrackRecorderLive.previewFrameHandler`,
+    /// via `SessionHandleLive`) to the bubble's effect compositor. Injected the same way
+    /// as `cameraPreviewPresenter`/`recordingHUDPresenter` — `QreataApp` wires this to
+    /// `CameraPreviewWindowController.updateFrame(_:)` and hands the SAME closure through
+    /// to `SessionHandleLive`'s initializer.
+    public var cameraFrameSink: ((CVPixelBuffer) -> Void)?
 
     /// Lets AppKit-side controls (the camera bubble's hover pill, the camera-off HUD
     /// pill) trigger the same "stop, then open the finished project" flow the menu bar's
@@ -133,7 +148,11 @@ public final class RecorderViewModel: ObservableObject {
         phase = .preparing
         let configuration = RecordingConfiguration(preset: preset, fps: 30,
                                                     captureCamera: cameraEnabled,
-                                                    captureMic: micEnabled)
+                                                    captureMic: micEnabled,
+                                                    // Only meaningful with a camera track — no point carrying an
+                                                    // effect selection into a project that will have no camera
+                                                    // layer to apply it to.
+                                                    cameraBackground: cameraEnabled ? cameraBackground : nil)
         do {
             try FileManager.default.createDirectory(at: projectDirectory,
                                                      withIntermediateDirectories: true)

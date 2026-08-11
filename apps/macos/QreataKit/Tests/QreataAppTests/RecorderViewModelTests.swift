@@ -1,4 +1,5 @@
 import AVFoundation
+import EditModel
 import XCTest
 import Recorder
 @testable import QreataApp
@@ -327,6 +328,55 @@ final class RecorderViewModelTests: XCTestCase {
 
         XCTAssertEqual(presentedCount, 0,
             "the view model must not present the preview itself — that's SessionHandleLive's job now")
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_cameraBackground_defaultsToNil() {
+        let tempDir = makeTempDirectory()
+        let sut = RecorderViewModel(sessionFactory: { _ in FakeSessionHandle() },
+                                    projectDirectory: tempDir)
+
+        XCTAssertNil(sut.cameraBackground)
+    }
+
+    /// The chosen effect rides along in `RecordingConfiguration.cameraBackground` — this
+    /// is the only channel `SessionHandleLive` (built fresh per-recording by
+    /// `sessionFactory`) has to learn about it, since it doesn't otherwise see the view
+    /// model. Only meaningful with a camera track: no effect should leak into the
+    /// configuration when the camera itself isn't being recorded.
+    func test_startRecording_passesCameraBackgroundThroughToSessionFactoryConfiguration() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        var capturedConfiguration: RecordingConfiguration?
+        let sut = RecorderViewModel(sessionFactory: { configuration in
+            capturedConfiguration = configuration
+            return fake
+        }, projectDirectory: tempDir)
+        sut.cameraEnabled = true
+        sut.cameraBackground = .blur(intensity: 0.7)
+
+        await sut.startRecording()
+
+        XCTAssertEqual(capturedConfiguration?.cameraBackground, .blur(intensity: 0.7))
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_startRecording_whenCameraDisabled_doesNotPassCameraBackgroundThroughEvenIfSet() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        var capturedConfiguration: RecordingConfiguration?
+        let sut = RecorderViewModel(sessionFactory: { configuration in
+            capturedConfiguration = configuration
+            return fake
+        }, projectDirectory: tempDir)
+        sut.cameraEnabled = false
+        sut.cameraBackground = .color(hex: "#F43F5E")
+
+        await sut.startRecording()
+
+        XCTAssertNil(capturedConfiguration?.cameraBackground)
 
         try? FileManager.default.removeItem(at: tempDir)
     }

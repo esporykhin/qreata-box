@@ -449,7 +449,8 @@ private enum FrameCompositor {
                                      maskCache: inout MaskCache) -> CIImage {
         var source = CIImage(cvPixelBuffer: pixelBuffer)
         if let cameraBackground {
-            source = VirtualBackground.apply(cameraBackground, to: source, pixelBuffer: pixelBuffer, segmentation: segmentation)
+            let mask = segmentation.mask(for: pixelBuffer)
+            source = CameraEffectCompositor.apply(cameraBackground, to: source, mask: mask)
         }
         let filled = aspectFill(source, into: rect)
         let mask = maskCache.bubbleMask(forRect: rect, shape: shape)
@@ -478,75 +479,5 @@ private enum FrameCompositor {
         let offsetX = rect.midX - scaledExtent.midX
         let offsetY = rect.midY - scaledExtent.midY
         return scaled.transformed(by: CGAffineTransform(translationX: offsetX, y: offsetY)).cropped(to: rect)
-    }
-}
-
-// MARK: - Virtual background
-
-/// Applies a `CameraBackgroundEffect` to one camera frame using Vision person
-/// segmentation: the person stays in front of either a blurred version of the same frame
-/// or a solid color, composited via the segmentation mask. Any failure along the way
-/// (Vision finds no person, the request errors) degrades to the untouched frame — a
-/// missing effect never fails the export, per this file's error-resilience policy.
-private enum VirtualBackground {
-    static func apply(_ effect: CameraBackgroundEffect, to source: CIImage,
-                       pixelBuffer: CVPixelBuffer, segmentation: PersonSegmentationLive) -> CIImage {
-        guard let personMask = segmentation.mask(for: pixelBuffer) else { return source }
-        let background = backgroundImage(for: effect, source: source)
-        return source.applyingFilter("CIBlendWithMask", parameters: [
-            kCIInputBackgroundImageKey: background,
-            kCIInputMaskImageKey: personMask
-        ])
-    }
-
-    private static func backgroundImage(for effect: CameraBackgroundEffect, source: CIImage) -> CIImage {
-        switch effect {
-        case .blur(let intensity):
-            return blurredImage(source, intensity: intensity)
-        case .color(let hex):
-            return CIImage(color: ciColor(hex: hex)).cropped(to: source.extent)
-        }
-    }
-
-    private static func blurredImage(_ source: CIImage, intensity: Double) -> CIImage {
-        source
-            .clampedToExtent()
-            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: intensity * 20])
-            .cropped(to: source.extent)
-    }
-
-    /// Parses a `#RGB`/`#RRGGBB` hex string; malformed input falls back to opaque black
-    /// rather than failing the render.
-    private static func ciColor(hex raw: String) -> CIColor {
-        var hex = raw
-        if hex.hasPrefix("#") { hex.removeFirst() }
-        hex = hex.lowercased()
-
-        let components: (r: Int, g: Int, b: Int)?
-        switch hex.count {
-        case 3:
-            components = shortHexDigits(hex).map { (r: $0.r * 17, g: $0.g * 17, b: $0.b * 17) }
-        case 6:
-            if let value = UInt32(hex, radix: 16) {
-                components = (Int((value >> 16) & 0xFF), Int((value >> 8) & 0xFF), Int(value & 0xFF))
-            } else {
-                components = nil
-            }
-        default:
-            components = nil
-        }
-
-        guard let components else { return CIColor.black }
-        return CIColor(red: Double(components.r) / 255, green: Double(components.g) / 255,
-                        blue: Double(components.b) / 255, alpha: 1)
-    }
-
-    private static func shortHexDigits(_ hex: String) -> (r: Int, g: Int, b: Int)? {
-        let chars = Array(hex)
-        guard chars.count == 3,
-              let r = chars[0].hexDigitValue, let g = chars[1].hexDigitValue, let b = chars[2].hexDigitValue else {
-            return nil
-        }
-        return (r, g, b)
     }
 }

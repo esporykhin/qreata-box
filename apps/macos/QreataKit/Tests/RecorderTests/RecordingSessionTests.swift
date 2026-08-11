@@ -48,13 +48,15 @@ final class RecordingSessionTests: XCTestCase {
 
     func makeSession(camera: FakeRecorder? = nil, mic: FakeRecorder? = nil,
                      screen: FakeRecorder = FakeRecorder(),
-                     clockValues: [Double] = [100, 130]) -> RecordingSession {
+                     clockValues: [Double] = [100, 130],
+                     initialCameraLayer: CameraLayer? = nil) -> RecordingSession {
         var values = clockValues
         return RecordingSession(
             store: ProjectStore(),
             tracks: RecordingTracks(screen: screen, camera: camera, mic: mic),
             configuration: RecordingConfiguration(captureCamera: camera != nil,
                                                   captureMic: mic != nil),
+            initialCameraLayer: initialCameraLayer,
             clock: { values.isEmpty ? 0 : values.removeFirst() },
             now: { "2026-08-09T10:00:00.000Z" })
     }
@@ -165,6 +167,36 @@ final class RecordingSessionTests: XCTestCase {
         XCTAssertEqual(manifest.durationSeconds, 30)
         XCTAssertTrue(FileManager.default.fileExists(
             atPath: dir.appendingPathComponent("cursor.json").path))
+    }
+
+    /// Task 8: a virtual-background effect chosen before recording (`RecorderViewModel
+    /// .cameraBackground`) becomes the recorded project's initial `cameraLayer` — plumbed
+    /// through as `RecordingSession`'s `initialCameraLayer` init parameter (built by
+    /// `SessionHandleLive` from `RecordingConfiguration.cameraBackground`, not this type's
+    /// concern) and written into `edit.json` by `ProjectStore.create` on `stop()`.
+    func testStopWritesInitialCameraLayerIntoEditState() async throws {
+        let camera = FakeRecorder()
+        let layer = CameraLayer(enabled: true, shape: .circle, x: 85, y: 85, size: 20,
+                                hiddenRanges: [], background: .blur(intensity: 0.7))
+        let s = makeSession(camera: camera, initialCameraLayer: layer)
+        try await s.start(projectURL: dir, dimensions: Dimensions(width: 1920, height: 1080))
+
+        let url = try await s.stop()
+
+        let state = try ProjectStore().loadEditState(from: url)
+        XCTAssertEqual(state.cameraLayer, layer)
+    }
+
+    /// Default (`nil`) leaves `edit.json`'s `cameraLayer` unset, exactly like before this
+    /// parameter existed — no camera recorded, or no effect chosen.
+    func testStopWithoutInitialCameraLayerLeavesEditStateCameraLayerNil() async throws {
+        let s = makeSession()
+        try await s.start(projectURL: dir, dimensions: Dimensions(width: 1920, height: 1080))
+
+        let url = try await s.stop()
+
+        let state = try ProjectStore().loadEditState(from: url)
+        XCTAssertNil(state.cameraLayer)
     }
 
     func testCursorEventsLandInSavedTimeline() async throws {
