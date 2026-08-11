@@ -276,6 +276,15 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         _pauseBeganHost = nil
     }
 
+    /// Synchronous, like `markPaused()`/`markResumed()` above — `stop()` (an `async` func)
+    /// calls this rather than taking `stateLock` inline, for the same Swift 6 reason.
+    private func resetPauseState() {
+        stateLock.lock(); defer { stateLock.unlock() }
+        _paused = false
+        _pauseBeganHost = nil
+        _ptsOffset = .zero
+    }
+
     private var isPaused: Bool {
         stateLock.lock(); defer { stateLock.unlock() }
         return _paused
@@ -314,6 +323,11 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
             writer.cancelWriting()
             throw RecordingError.writerFailed("screen finalize timeout")
         }
+
+        // Defensive: this instance isn't reused across recordings, but leaving stale pause
+        // state behind after finalize invites exactly the kind of "worked in the repro I
+        // tested, silently wrong the next time" bug this whole feature is about.
+        resetPauseState()
 
         if writer.status == .failed {
             throw RecordingError.writerFailed(writer.error?.localizedDescription ?? "finishWriting failed")
@@ -370,10 +384,18 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         guard isCompleteVideoFrame(sampleBuffer) else { return }
         guard let videoInput, videoInput.isReadyForMoreMediaData else { return }
         guard !isPaused else { return }
+        let offset = ptsOffset
+        guard let shiftedBuffer = shifted(sampleBuffer, by: offset) else { return }
         if !sessionStarted {
-            // The anchor for the writer session is unaffected by pausing: the first frame
-            // always predates any pause, so `ptsOffset` is still `.zero` here.
-            writer?.startSession(atSourceTime: sampleBuffer.presentationTimeStamp)
+            // The first frame does NOT necessarily predate every pause: `awaitFirstFrame()`'s
+            // grace period lets `start()` return before any frame has arrived (a static
+            // screen may legitimately produce none for a while), so a pause/resume cycle can
+            // complete — growing `ptsOffset` off zero — before this branch ever runs. The
+            // session must be anchored at the SAME shifted PTS this frame is appended at
+            // (`anchorAndAppendTimes` below), or the first appended sample would land before
+            // the writer's anchor and `AVAssetWriter` would silently drop it.
+            let times = anchorAndAppendTimes(samplePTS: sampleBuffer.presentationTimeStamp, offset: offset)
+            writer?.startSession(atSourceTime: times.anchor)
             sessionStarted = true
             let hostTime = CACurrentMediaTime()
             stateLock.lock()
@@ -381,8 +403,7 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
             stateLock.unlock()
             resumeFirstFrameContinuation(with: .success(()))
         }
-        guard let shifted = shifted(sampleBuffer, by: ptsOffset) else { return }
-        videoInput.append(shifted)
+        videoInput.append(shiftedBuffer)
     }
 
     private func handleAudio(_ sampleBuffer: CMSampleBuffer) {
@@ -439,6 +460,18 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
 /// frame yet" (not an error — caught and swallowed there) from a genuine stream failure
 /// (propagated as-is). Never crosses `awaitFirstFrame()`'s own `do`/`catch`.
 private struct FirstFrameGracePeriodElapsed: Error {}
+
+/// Pure PTS math extracted out of `handleVideo` so the "the writer session must be anchored
+/// at the SAME shifted timestamp the first sample is appended at" invariant is unit-testable
+/// without a real `CMSampleBuffer`/`AVAssetWriter`. Both halves of the pair are identical by
+/// construction (there is only one shifted PTS for a given sample); returning them as a
+/// named pair documents at the call site that these two values must never diverge, rather
+/// than leaving it as an easy-to-break "compute it twice, hope they match" convention.
+/// Not `private` — exercised directly from `RecorderTests` via `@testable import Recorder`.
+func anchorAndAppendTimes(samplePTS: CMTime, offset: CMTime) -> (anchor: CMTime, append: CMTime) {
+    let shiftedPTS = CMTimeSubtract(samplePTS, offset)
+    return (anchor: shiftedPTS, append: shiftedPTS)
+}
 
 private func makeWriter(outputURL: URL) throws -> AVAssetWriter {
     do {
