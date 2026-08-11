@@ -45,6 +45,7 @@ public enum RenderLoopLive {
         var screenCursor = SegmentFrameCursor(url: screenURL, ranges: plan.screenRanges)
         var cameraCursor = cameraURL.map { SegmentFrameCursor(url: $0, ranges: plan.cameraRanges) }
         var maskCache = MaskCache()
+        let segmentation = PersonSegmentationLive()
 
         let totalFrames = plan.frames.count
         let progressStep = max(1, totalFrames / 33) // ~every 3%
@@ -75,6 +76,8 @@ public enum RenderLoopLive {
                 let composed = FrameCompositor.compose(background: backgroundImage,
                                                          screenPixelBuffer: screenPixelBuffer,
                                                          cameraPixelBuffer: cameraPixelBuffer,
+                                                         cameraBackground: state.cameraLayer?.background,
+                                                         segmentation: segmentation,
                                                          layout: layout,
                                                          maskCache: &maskCache,
                                                          outputWidth: plan.width,
@@ -388,6 +391,8 @@ private enum FrameCompositor {
     static func compose(background: CIImage,
                          screenPixelBuffer: CVPixelBuffer?,
                          cameraPixelBuffer: CVPixelBuffer?,
+                         cameraBackground: CameraBackgroundEffect?,
+                         segmentation: PersonSegmentationLive,
                          layout: FrameLayout,
                          maskCache: inout MaskCache,
                          outputWidth: Int,
@@ -407,7 +412,9 @@ private enum FrameCompositor {
 
         if let cameraPixelBuffer, let bubbleRect = layout.bubbleRect, let bubbleShape = layout.bubbleShape {
             let ciBubbleRect = CoordinateFlip.ciRect(bubbleRect, inHeight: CGFloat(outputHeight))
-            let bubbleImage = bubbleLayer(from: cameraPixelBuffer, rect: ciBubbleRect, shape: bubbleShape, maskCache: &maskCache)
+            let bubbleImage = bubbleLayer(from: cameraPixelBuffer, rect: ciBubbleRect, shape: bubbleShape,
+                                           cameraBackground: cameraBackground, segmentation: segmentation,
+                                           maskCache: &maskCache)
             composed = bubbleImage.composited(over: composed)
         }
 
@@ -437,8 +444,14 @@ private enum FrameCompositor {
         ])
     }
 
-    private static func bubbleLayer(from pixelBuffer: CVPixelBuffer, rect: CGRect, shape: CameraShape, maskCache: inout MaskCache) -> CIImage {
-        let source = CIImage(cvPixelBuffer: pixelBuffer)
+    private static func bubbleLayer(from pixelBuffer: CVPixelBuffer, rect: CGRect, shape: CameraShape,
+                                     cameraBackground: CameraBackgroundEffect?, segmentation: PersonSegmentationLive,
+                                     maskCache: inout MaskCache) -> CIImage {
+        var source = CIImage(cvPixelBuffer: pixelBuffer)
+        if let cameraBackground {
+            let mask = segmentation.mask(for: pixelBuffer)
+            source = CameraEffectCompositor.apply(cameraBackground, to: source, mask: mask)
+        }
         let filled = aspectFill(source, into: rect)
         let mask = maskCache.bubbleMask(forRect: rect, shape: shape)
         return filled.applyingFilter("CIBlendWithMask", parameters: [

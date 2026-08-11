@@ -19,6 +19,13 @@ public final class EditorViewModel: ObservableObject {
     /// nothing. `PreviewPlayerView` reads this to decide whether taps mean anything;
     /// `handleZoomCreationTap` is the single place that consumes it.
     @Published public var isCreatingZoom: Bool = false
+    /// Human-readable (Russian) message set whenever a zoom operation is rejected —
+    /// overlap or too-short. `TimelineView`'s toast reads this to explain the no-op
+    /// instead of failing silently. `rejectionSeq` increments alongside it so a view can
+    /// distinguish two consecutive identical rejections (SwiftUI's `onChange` doesn't
+    /// fire when a `Published` value is reassigned to an equal value).
+    @Published public var lastRejection: String?
+    @Published public var rejectionSeq: Int = 0
 
     public let manifest: ProjectManifest
     /// The project's `.qreataproj` directory — exposed for `ExportViewModel`, which needs
@@ -83,13 +90,38 @@ public final class EditorViewModel: ObservableObject {
         let endTime = min(t + Self.defaultZoomRegionLength, manifest.durationSeconds)
         guard let regions = ZoomOperations.add(state.zoomRegions, startTime: t, endTime: endTime,
                                                 x: x, y: y, id: idGenerator())
-        else { return }
+        else {
+            reject(startTime: t, endTime: endTime)
+            return
+        }
         commit(zoomRegions: regions)
     }
 
+    /// Drag-to-create entry point: adds a region spanning `sourceStart..sourceEnd` with a
+    /// centered focus point (50, 50) — the effects panel's per-region focus drag then
+    /// repositions it like any other region. Returns whether the region was actually
+    /// added, so `TimelineView` can decide whether to keep it selected.
+    @discardableResult
+    public func createZoomRegion(sourceStart: Double, sourceEnd: Double) -> Bool {
+        guard let regions = ZoomOperations.add(state.zoomRegions, startTime: sourceStart, endTime: sourceEnd,
+                                                x: 50, y: 50, id: idGenerator())
+        else {
+            reject(startTime: sourceStart, endTime: sourceEnd)
+            return false
+        }
+        commit(zoomRegions: regions)
+        return true
+    }
+
     public func updateZoomRegion(id: String, mutate: (inout ZoomRegion) -> Void) {
-        guard let regions = ZoomOperations.update(state.zoomRegions, id: id, mutate: mutate)
-        else { return }
+        guard let regions = ZoomOperations.update(state.zoomRegions, id: id, mutate: mutate) else {
+            if let original = state.zoomRegions.first(where: { $0.id == id }) {
+                var attempted = original
+                mutate(&attempted)
+                reject(startTime: attempted.startTime, endTime: attempted.endTime)
+            }
+            return
+        }
         commit(zoomRegions: regions)
     }
 
@@ -130,6 +162,14 @@ public final class EditorViewModel: ObservableObject {
         var next = state
         next.cameraLayer = layer
         commit(next)
+    }
+
+    /// Sets the camera bubble's virtual-background effect (`nil` = none), leaving the
+    /// rest of the camera layer untouched. No-ops when there is no camera layer yet.
+    public func setCameraBackground(_ effect: CameraBackgroundEffect?) {
+        guard var layer = state.cameraLayer else { return }
+        layer.background = effect
+        setCameraLayer(layer)
     }
 
     // MARK: - Undo / redo
@@ -182,6 +222,18 @@ public final class EditorViewModel: ObservableObject {
         var next = state
         next.zoomRegions = zoomRegions
         commit(next)
+    }
+
+    /// Records a zoom-operation rejection for the UI toast. Duration is checked first —
+    /// an interval below `Timeline.minSegmentLength` is reported as "too short" even if it
+    /// would also have overlapped; anything else that reached `ZoomOperations` and still
+    /// failed is necessarily an overlap. `rejectionSeq` always increments (even for a
+    /// repeated identical message) so a view driving a toast off it re-fires reliably.
+    private func reject(startTime: Double, endTime: Double) {
+        lastRejection = (endTime - startTime) < Timeline.minSegmentLength
+            ? "Слишком короткий интервал"
+            : "Зумы не могут пересекаться"
+        rejectionSeq += 1
     }
 
     private func commit(_ next: EditState) {

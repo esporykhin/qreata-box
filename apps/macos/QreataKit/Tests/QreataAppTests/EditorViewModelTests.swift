@@ -201,6 +201,86 @@ final class EditorViewModelTests: XCTestCase {
         XCTAssertFalse(vm.isDirty)
     }
 
+    // MARK: - Drag-to-create zoom regions
+
+    func testCreateZoomRegionSucceedsWithCenteredFocus() throws {
+        let vm = try makeVM(duration: 10)
+        let created = vm.createZoomRegion(sourceStart: 1, sourceEnd: 3)
+        XCTAssertTrue(created)
+        XCTAssertEqual(vm.state.zoomRegions.count, 1)
+        XCTAssertEqual(vm.state.zoomRegions[0].startTime, 1)
+        XCTAssertEqual(vm.state.zoomRegions[0].endTime, 3)
+        XCTAssertEqual(vm.state.zoomRegions[0].x, 50)
+        XCTAssertEqual(vm.state.zoomRegions[0].y, 50)
+        XCTAssertTrue(vm.isDirty)
+        XCTAssertNil(vm.lastRejection)
+    }
+
+    func testCreateZoomRegionTooShortSetsRejectionMessage() throws {
+        let vm = try makeVM(duration: 10)
+        let created = vm.createZoomRegion(sourceStart: 1, sourceEnd: 1.2)
+        XCTAssertFalse(created)
+        XCTAssertEqual(vm.state.zoomRegions.count, 0)
+        XCTAssertEqual(vm.lastRejection, "Слишком короткий интервал")
+        XCTAssertEqual(vm.rejectionSeq, 1)
+    }
+
+    func testCreateZoomRegionOverlapSetsRejectionMessage() throws {
+        let vm = try makeVM(duration: 10)
+        XCTAssertTrue(vm.createZoomRegion(sourceStart: 0, sourceEnd: 2))
+        let created = vm.createZoomRegion(sourceStart: 1, sourceEnd: 3)
+        XCTAssertFalse(created)
+        XCTAssertEqual(vm.state.zoomRegions.count, 1)
+        XCTAssertEqual(vm.lastRejection, "Зумы не могут пересекаться")
+        XCTAssertEqual(vm.rejectionSeq, 1)
+    }
+
+    // MARK: - Zoom rejection feedback
+
+    func testAddZoomRegionRejectionSetsLastRejectionMessage() throws {
+        let vm = try makeVM(duration: 10)
+        vm.addZoomRegion(atSource: 0, x: 50, y: 50)
+        vm.addZoomRegion(atSource: 1, x: 10, y: 10) // overlaps
+        XCTAssertEqual(vm.lastRejection, "Зумы не могут пересекаться")
+        XCTAssertEqual(vm.rejectionSeq, 1)
+    }
+
+    func testUpdateZoomRegionRejectionSetsLastRejectionMessage() throws {
+        let vm = try makeVM(duration: 10)
+        vm.addZoomRegion(atSource: 0, x: 50, y: 50) // [0, 2]
+        vm.addZoomRegion(atSource: 3, x: 50, y: 50) // [3, 5]
+        let id = vm.state.zoomRegions[0].id
+        vm.updateZoomRegion(id: id) { $0.endTime = 4 } // now overlaps the second region
+        XCTAssertEqual(vm.lastRejection, "Зумы не могут пересекаться")
+        XCTAssertEqual(vm.rejectionSeq, 1)
+        XCTAssertEqual(vm.state.zoomRegions[0].endTime, 2) // unchanged
+    }
+
+    func testUpdateZoomRegionTooShortRejectionMessage() throws {
+        let vm = try makeVM(duration: 10)
+        vm.addZoomRegion(atSource: 0, x: 50, y: 50) // [0, 2]
+        let id = vm.state.zoomRegions[0].id
+        vm.updateZoomRegion(id: id) { $0.endTime = 0.2 }
+        XCTAssertEqual(vm.lastRejection, "Слишком короткий интервал")
+        XCTAssertEqual(vm.rejectionSeq, 1)
+    }
+
+    func testUpdateZoomRegionUnknownIdDoesNotSetRejection() throws {
+        let vm = try makeVM(duration: 10)
+        vm.updateZoomRegion(id: "missing") { $0.zoom = 3 }
+        XCTAssertNil(vm.lastRejection)
+        XCTAssertEqual(vm.rejectionSeq, 0)
+    }
+
+    func testRepeatedRejectionsIncrementSeqEachTime() throws {
+        let vm = try makeVM(duration: 10)
+        vm.addZoomRegion(atSource: 0, x: 50, y: 50)
+        vm.addZoomRegion(atSource: 1, x: 10, y: 10) // overlaps
+        vm.addZoomRegion(atSource: 1, x: 10, y: 10) // overlaps again, same message
+        XCTAssertEqual(vm.lastRejection, "Зумы не могут пересекаться")
+        XCTAssertEqual(vm.rejectionSeq, 2)
+    }
+
     // MARK: - Zoom creation mode
 
     func testHandleZoomCreationTapIgnoredWhenNotArmed() throws {
@@ -228,6 +308,7 @@ final class EditorViewModelTests: XCTestCase {
         vm.handleZoomCreationTap(x: 10, y: 10) // overlaps the existing region
         XCTAssertEqual(vm.state.zoomRegions.count, 1)
         XCTAssertFalse(vm.isCreatingZoom)
+        XCTAssertEqual(vm.lastRejection, "Зумы не могут пересекаться")
     }
 
     // MARK: - Background / padding / radius / camera
@@ -254,6 +335,31 @@ final class EditorViewModelTests: XCTestCase {
         vm.setCameraLayer(layer)
         XCTAssertEqual(vm.state.cameraLayer, layer)
         XCTAssertTrue(vm.isDirty)
+    }
+
+    func testSetCameraBackgroundUpdatesExistingLayer() throws {
+        let vm = try makeVM()
+        let layer = CameraLayer(enabled: true, shape: .circle, x: 50, y: 50, size: 20, hiddenRanges: [])
+        vm.setCameraLayer(layer)
+
+        vm.setCameraBackground(.blur(intensity: 0.8))
+        XCTAssertEqual(vm.state.cameraLayer?.background, .blur(intensity: 0.8))
+        // Rest of the layer is untouched.
+        XCTAssertEqual(vm.state.cameraLayer?.enabled, true)
+        XCTAssertEqual(vm.state.cameraLayer?.x, 50)
+
+        vm.setCameraBackground(.color(hex: "#141418"))
+        XCTAssertEqual(vm.state.cameraLayer?.background, .color(hex: "#141418"))
+
+        vm.setCameraBackground(nil)
+        XCTAssertNil(vm.state.cameraLayer?.background)
+    }
+
+    func testSetCameraBackgroundNoOpWithoutCameraLayer() throws {
+        let vm = try makeVM()
+        XCTAssertNil(vm.state.cameraLayer)
+        vm.setCameraBackground(.blur(intensity: 0.5))
+        XCTAssertNil(vm.state.cameraLayer)
     }
 
     // MARK: - Playhead / preview helpers

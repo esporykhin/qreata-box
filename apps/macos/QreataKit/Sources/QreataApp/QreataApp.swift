@@ -20,11 +20,24 @@ struct QreataApp: App {
                               cameraID: vm.selectedCameraID,
                               micID: vm.selectedMicID,
                               displayID: vm.selectedDisplayID,
-                              cameraPreviewPresenter: vm.cameraPreviewPresenter)
+                              cameraPreviewPresenter: vm.cameraPreviewPresenter,
+                              cameraFrameSink: vm.cameraFrameSink)
         })
         vm.cameraPreviewPresenter = { session in
             previewController.present(session: session)
         }
+        vm.recordingHUDPresenter = { show in
+            previewController.presentHUD(show)
+        }
+        // `updateFrame` is `@MainActor`-isolated (the whole controller is), but frames
+        // arrive on `CameraTrackRecorderLive`'s own delegate queue — hop back explicitly,
+        // same pattern as `PlayerController`'s seek completion handlers.
+        vm.cameraFrameSink = { pixelBuffer in
+            Task { @MainActor in
+                previewController.updateFrame(pixelBuffer)
+            }
+        }
+        previewController.viewModel = vm
         _recorderViewModel = StateObject(wrappedValue: vm)
     }
 

@@ -1,3 +1,4 @@
+import EditModel
 import Foundation
 
 public struct Dimensions: Equatable {
@@ -24,13 +25,21 @@ public struct RecordingConfiguration: Equatable {
     public var fps: Int
     public var captureCamera: Bool
     public var captureMic: Bool
+    /// Virtual-background effect chosen for the camera bubble before recording started
+    /// (`RecorderViewModel.cameraBackground`), or `nil` for the raw camera feed. Drives
+    /// the live bubble compositor and becomes the recorded project's initial
+    /// `cameraLayer.background` — see `SessionHandleLive.start()`. Meaningless when
+    /// `captureCamera` is `false`.
+    public var cameraBackground: CameraBackgroundEffect?
 
     public static let audioBitrate = 128_000
 
     public init(preset: QualityPreset = .p1080, fps: Int = 30,
-                captureCamera: Bool = false, captureMic: Bool = false) {
+                captureCamera: Bool = false, captureMic: Bool = false,
+                cameraBackground: CameraBackgroundEffect? = nil) {
         self.preset = preset; self.fps = fps
         self.captureCamera = captureCamera; self.captureMic = captureMic
+        self.cameraBackground = cameraBackground
     }
 
     public var videoBitrate: Int {

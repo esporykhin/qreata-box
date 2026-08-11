@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import AVFoundation
 import CoreGraphics
+import EditModel
 import Foundation
 import os
 @preconcurrency import Recorder
@@ -34,6 +35,10 @@ public final class SessionHandleLive: SessionHandle {
     /// `start()` returns; `RecorderViewModel` still calls it directly with `nil` on
     /// stop/cancel to hide.
     private let cameraPreviewPresenter: ((AVCaptureSession?) -> Void)?
+    /// The SAME closure instance `RecorderViewModel` owns as `cameraFrameSink` — wired to
+    /// `CameraTrackRecorderLive.previewFrameHandler` in `start()`, exactly like
+    /// `cameraPreviewPresenter` is wired to `previewAttachment`.
+    private let cameraFrameSink: ((CVPixelBuffer) -> Void)?
     private let store = ProjectStore()
 
     private var session: RecordingSession?
@@ -46,12 +51,14 @@ public final class SessionHandleLive: SessionHandle {
 
     public init(configuration: RecordingConfiguration, cameraID: String? = nil, micID: String? = nil,
                 displayID: CGDirectDisplayID? = nil,
-                cameraPreviewPresenter: ((AVCaptureSession?) -> Void)? = nil) {
+                cameraPreviewPresenter: ((AVCaptureSession?) -> Void)? = nil,
+                cameraFrameSink: ((CVPixelBuffer) -> Void)? = nil) {
         self.configuration = configuration
         self.cameraID = cameraID
         self.micID = micID
         self.displayID = displayID
         self.cameraPreviewPresenter = cameraPreviewPresenter
+        self.cameraFrameSink = cameraFrameSink
     }
 
     /// Ignores the passed-in `dimensions` — the real capture size depends on the live
@@ -100,12 +107,27 @@ public final class SessionHandleLive: SessionHandle {
                 cameraPreviewPresenter(session)
             }
         }
+        if let camera, let cameraFrameSink {
+            camera.previewFrameHandler = cameraFrameSink
+        }
 
         let mic = configuration.captureMic ? MicTrackRecorderLive(deviceID: micID) : nil
         FileLog.log("SessionHandleLive.start: mic track \(mic == nil ? "skipped" : "initialized") deviceID=\(micID ?? "default")")
 
+        // Sensible defaults for a camera layer nobody has customized yet: centered-ish
+        // bottom-right circle (mirrors `CameraSection`'s own default in the editor),
+        // already enabled and carrying whatever effect was chosen before recording.
+        // `nil` whenever there's no camera track or no effect was chosen — leaves the
+        // editor's own default (`cameraLayer == nil` until first touched) untouched.
+        let initialCameraLayer: CameraLayer? = {
+            guard configuration.captureCamera, let background = configuration.cameraBackground else { return nil }
+            return CameraLayer(enabled: true, shape: .circle, x: 85, y: 85, size: 20,
+                               hiddenRanges: [], background: background)
+        }()
+
         let tracks = RecordingTracks(screen: screen, camera: camera, mic: mic)
-        let session = RecordingSession(store: store, tracks: tracks, configuration: configuration)
+        let session = RecordingSession(store: store, tracks: tracks, configuration: configuration,
+                                       initialCameraLayer: initialCameraLayer)
         self.session = session
 
         do {
@@ -197,6 +219,18 @@ public final class SessionHandleLive: SessionHandle {
 
     public func elapsed() -> Double {
         session?.elapsed() ?? 0
+    }
+
+    public func pause() async {
+        await session?.pause()
+    }
+
+    public func resume() async {
+        await session?.resume()
+    }
+
+    public var isPaused: Bool {
+        session?.isPaused ?? false
     }
 
     public func feedCursorMove(t: Double, x: Double, y: Double) {
