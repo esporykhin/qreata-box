@@ -135,24 +135,53 @@ public struct PreviewPlayerView: View {
         let rect = layout.bubbleRect ?? fallbackBubbleRect(camera, in: size)
         let shape = layout.bubbleShape ?? camera.shape
 
-        return PlayerLayerView(player: cameraPlayer)
-            .frame(width: rect.width, height: rect.height)
-            .clipShape(cameraShape(shape))
-            .position(x: rect.midX, y: rect.midY)
-            .gesture(
-                DragGesture()
-                    .onChanged { value in
-                        let start = cameraDragStartPercent ?? CGPoint(x: camera.x, y: camera.y)
-                        if cameraDragStartPercent == nil { cameraDragStartPercent = start }
-                        var updated = camera
-                        updated.x = start.x + value.translation.width / size.width * 100
-                        updated.y = start.y + value.translation.height / size.height * 100
-                        viewModel.setCameraLayer(CameraLayerLogic.clamp(updated))
-                    }
-                    .onEnded { _ in
-                        cameraDragStartPercent = nil
-                    }
-            )
+        return ZStack(alignment: .bottom) {
+            PlayerLayerView(player: cameraPlayer)
+                .frame(width: rect.width, height: rect.height)
+                .clipShape(cameraShape(shape))
+
+            if let background = camera.background {
+                cameraBackgroundBadge(background)
+            }
+        }
+        .frame(width: rect.width, height: rect.height)
+        .position(x: rect.midX, y: rect.midY)
+        .gesture(
+            DragGesture()
+                .onChanged { value in
+                    let start = cameraDragStartPercent ?? CGPoint(x: camera.x, y: camera.y)
+                    if cameraDragStartPercent == nil { cameraDragStartPercent = start }
+                    var updated = camera
+                    updated.x = start.x + value.translation.width / size.width * 100
+                    updated.y = start.y + value.translation.height / size.height * 100
+                    viewModel.setCameraLayer(CameraLayerLogic.clamp(updated))
+                }
+                .onEnded { _ in
+                    cameraDragStartPercent = nil
+                }
+        )
+    }
+
+    /// The WYSIWYG preview doesn't render the virtual-background effect itself in v1 (only
+    /// the export pass does — see `CameraEffectCompositor`/`RenderLoopLive`), so this badge
+    /// is the only cue the user gets that a background IS selected and WILL apply at
+    /// export. Non-interactive — it must never eat the bubble's own drag gesture.
+    private func cameraBackgroundBadge(_ background: CameraBackgroundEffect) -> some View {
+        Label(cameraBackgroundBadgeText(background), systemImage: "person.and.background.dotted")
+            .font(.caption2)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(Color.black.opacity(0.78)))
+            .padding(.bottom, 6)
+            .allowsHitTesting(false)
+    }
+
+    private func cameraBackgroundBadgeText(_ background: CameraBackgroundEffect) -> String {
+        switch background {
+        case .blur: "Фон: Размытие"
+        case .color: "Фон: Цвет"
+        }
     }
 
     private func fallbackBubbleRect(_ camera: CameraLayer, in size: CGSize) -> CGRect {
