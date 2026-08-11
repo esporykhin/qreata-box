@@ -57,13 +57,23 @@ public struct LauncherView: View {
         // project" flow — see `CameraPreviewWindowController.performStop`.
         .onAppear {
             viewModel.openEditorAfterStop = { url in openWindow(value: url) }
+            // The CRITICAL ordering (self-preview's camera fully released before a real
+            // recording tries to claim it) goes through this awaited handoff, not the
+            // reactive `onChange(of: viewModel.phase)` below — that one is only a backup
+            // for every other way the panel can leave the idle state (closing the
+            // popover, toggling the camera off, switching devices), where nothing is
+            // racing to grab the same device a moment later.
+            viewModel.preRecordingHandoff = { await selfPreview.stop() }
             updateSelfPreview()
         }
-        // The self-preview session must never run while a real recording could also want
-        // the camera (or after the popover's gone) — see `SelfPreviewController`'s doc
-        // comment. Re-evaluated on every relevant state change; `start`/`stop` are cheap,
-        // idempotent no-ops when already in the requested state.
-        .onDisappear { selfPreview.stop() }
+        // Backup path: self-preview must never run once the panel isn't showing idle
+        // (camera toggled off, popover closed, or — redundantly with `preRecordingHandoff`
+        // above — a recording starting). Fire-and-forget is fine here: by the time any of
+        // these fire during an actual recording start, `preRecordingHandoff` has already
+        // awaited the SAME teardown to completion; this is just cleanup for every other
+        // case (`stop()` on an already-stopped controller resolves immediately — see its
+        // doc comment).
+        .onDisappear { Task { await selfPreview.stop() } }
         .onChange(of: viewModel.phase) { _, _ in updateSelfPreview() }
         .onChange(of: viewModel.cameraEnabled) { _, _ in updateSelfPreview() }
         .onChange(of: viewModel.selectedCameraID) { _, _ in updateSelfPreview() }
@@ -118,7 +128,7 @@ public struct LauncherView: View {
     /// all, for a preview nobody asked to see).
     private func updateSelfPreview() {
         guard case .idle = viewModel.phase, viewModel.cameraEnabled else {
-            selfPreview.stop()
+            Task { await selfPreview.stop() }
             return
         }
         selfPreview.start(deviceID: viewModel.selectedCameraID)

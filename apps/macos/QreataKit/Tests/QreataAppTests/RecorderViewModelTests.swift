@@ -365,6 +365,53 @@ final class RecorderViewModelTests: XCTestCase {
         try? FileManager.default.removeItem(at: tempDir)
     }
 
+    /// Root-cause fix for a live repro: `SelfPreviewController.stop()` (torn down by
+    /// `LauncherView` via `preRecordingHandoff`) is asynchronous — the camera device
+    /// isn't actually released until its `sessionQueue` work finishes. If `startRecording`
+    /// called `sessionFactory` without awaiting the handoff first, `CameraTrackRecorderLive
+    /// .configureSession()` could try to open the SAME device while the self-preview
+    /// session still held it, surfacing as `deviceUnavailable` right when the user clicks
+    /// "Записать". Asserted here via an ordering log, not just "was called" — a handoff
+    /// that fires but isn't awaited to completion before the factory runs would pass a
+    /// weaker assertion while still reproducing the bug.
+    func test_startRecording_awaitsPreRecordingHandoffBeforeCallingSessionFactory() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        var events: [String] = []
+        let sut = RecorderViewModel(sessionFactory: { _ in
+            events.append("factory")
+            return fake
+        }, projectDirectory: tempDir)
+        sut.preRecordingHandoff = {
+            events.append("handoff:begin")
+            // A real await boundary (not just a synchronous closure call) — if
+            // `startRecording` didn't actually `await` this, `"factory"` could land
+            // before `"handoff:end"` ever gets appended.
+            try? await Task.sleep(nanoseconds: 1_000_000)
+            events.append("handoff:end")
+        }
+
+        await sut.startRecording()
+
+        XCTAssertEqual(events, ["handoff:begin", "handoff:end", "factory"])
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_startRecording_withNoPreRecordingHandoff_stillCallsSessionFactory() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+
+        await sut.startRecording()
+
+        guard case .recording = sut.phase else {
+            return XCTFail("expected .recording, got \(sut.phase)")
+        }
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
     /// The chosen effect rides along in `RecordingConfiguration.cameraBackground` — this
     /// is the only channel `SessionHandleLive` (built fresh per-recording by
     /// `sessionFactory`) has to learn about it, since it doesn't otherwise see the view

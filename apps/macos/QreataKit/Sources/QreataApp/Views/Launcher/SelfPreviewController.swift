@@ -35,7 +35,14 @@ final class SelfPreviewController: ObservableObject {
     /// running against the SAME device — cheap to call on every SwiftUI `onChange`.
     func start(deviceID: String?) {
         if isRunning, currentDeviceID == deviceID { return }
-        stop()
+        // Fire-and-forget teardown of whatever was running before — NOT awaited (`start`
+        // itself stays synchronous, matching every call site's expectations), but still
+        // correctly ordered ahead of the new session config below: both are enqueued onto
+        // the same serial `sessionQueue`, which runs them in enqueue order regardless of
+        // whether this teardown's own completion has been observed yet. The AWAITABLE
+        // teardown callers actually need to block on (`preRecordingHandoff`, before a real
+        // recording claims the camera) goes through the public `stop()` below instead.
+        teardown(resume: nil)
         guard let device = resolveDevice(deviceID) else {
             FileLog.log("SelfPreviewController.start: no camera device resolved for id=\(deviceID ?? "default")")
             return
@@ -66,8 +73,29 @@ final class SelfPreviewController: ObservableObject {
         }
     }
 
-    func stop() {
+    /// Stops the preview session and only returns once the teardown (`stopRunning` +
+    /// `removeInput`, on `sessionQueue`) has actually finished — critical for
+    /// `RecorderViewModel.preRecordingHandoff`, which needs the camera device fully
+    /// released before a real recording tries to open it (see that property's doc
+    /// comment). A second `stop()` call while the first is still in flight resolves
+    /// immediately without waiting: `isRunning` flips to `false` synchronously, before
+    /// the async teardown work is even enqueued, so the guard below catches it — no
+    /// double-teardown, no deadlock.
+    func stop() async {
         guard isRunning else { return }
+        await withCheckedContinuation { continuation in
+            teardown { continuation.resume() }
+        }
+    }
+
+    /// Shared by `start()` (fire-and-forget, ordering-only via the serial queue) and
+    /// `stop()` (awaited via `resume`). A no-op (immediately invoking `resume`, if given)
+    /// when not currently running.
+    private func teardown(resume: (@Sendable () -> Void)?) {
+        guard isRunning else {
+            resume?()
+            return
+        }
         isRunning = false
         let input = currentInput
         currentInput = nil
@@ -76,10 +104,12 @@ final class SelfPreviewController: ObservableObject {
         sessionQueue.async {
             let (session, input) = box.value
             session.stopRunning()
-            guard let input else { return }
-            session.beginConfiguration()
-            session.removeInput(input)
-            session.commitConfiguration()
+            if let input {
+                session.beginConfiguration()
+                session.removeInput(input)
+                session.commitConfiguration()
+            }
+            resume?()
         }
     }
 

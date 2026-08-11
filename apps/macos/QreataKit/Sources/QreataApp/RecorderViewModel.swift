@@ -129,6 +129,18 @@ public final class RecorderViewModel: ObservableObject {
     /// appear.
     public var openEditorAfterStop: ((URL) -> Void)?
 
+    /// Awaited right before `sessionFactory` is called, at the start of every recording —
+    /// lets a caller release something that might otherwise compete with the real
+    /// recording for a resource. Concretely: `LauncherView` wires this to
+    /// `SelfPreviewController.stop()`, so the launcher panel's own (recording-independent)
+    /// camera preview session is FULLY torn down — not just asked to stop, actually
+    /// confirmed stopped — before `CameraTrackRecorderLive.configureSession()` tries to
+    /// open the same device. Without awaiting this, the self-preview's asynchronous
+    /// teardown could still be holding the camera when the recording session grabs it,
+    /// surfacing as a `deviceUnavailable` error right when the user clicks "Записать".
+    /// `nil` (tests, and any caller with nothing to hand off) is a no-op.
+    public var preRecordingHandoff: (() async -> Void)?
+
     private let sessionFactory: (RecordingConfiguration) throws -> SessionHandle
     private let projectDirectory: URL
     private let now: () -> Date
@@ -178,6 +190,9 @@ public final class RecorderViewModel: ObservableObject {
         do {
             try FileManager.default.createDirectory(at: projectDirectory,
                                                      withIntermediateDirectories: true)
+            // Must fully complete before `sessionFactory` — see `preRecordingHandoff`'s
+            // doc comment for the device-contention bug this ordering fixes.
+            await preRecordingHandoff?()
             let handle = try sessionFactory(configuration)
             let projectURL = projectDirectory.appendingPathComponent(projectFileName())
             // The live handle resolves the real capture dimensions itself (it needs
