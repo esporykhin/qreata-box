@@ -34,6 +34,13 @@ public protocol SessionHandle: AnyObject {
     /// The live camera capture session while recording, for driving a preview bubble.
     /// `nil` when no camera track is active (or before/after recording).
     var cameraPreviewSession: AVCaptureSession? { get }
+    /// Opens a pause on the underlying `RecordingSession` (all tracks). No-op if already
+    /// paused or nothing is recording.
+    func pause() async
+    /// Closes the currently-open pause and resumes every track. No-op if not paused.
+    func resume() async
+    /// Mirrors the underlying `RecordingSession.isPaused`.
+    var isPaused: Bool { get }
 }
 
 /// Drives the menu-bar recording flow: owns the current phase and recording options,
@@ -51,6 +58,8 @@ public final class RecorderViewModel: ObservableObject {
     @Published public private(set) var lastProjectURL: URL?
     /// Set alongside `phase = .error(...)`; `nil` whenever `phase` isn't `.error`.
     @Published public private(set) var lastErrorKind: RecordingErrorKind?
+    /// Mirrors the active session's pause state; always `false` outside `.recording`.
+    @Published public private(set) var isPaused = false
 
     /// Shows/hides the floating camera preview bubble. Injected rather than called
     /// directly so the view model stays testable without AppKit; `QreataApp` wires the
@@ -68,6 +77,21 @@ public final class RecorderViewModel: ObservableObject {
     /// before the movie file starts) avoids disrupting an in-progress recording — because
     /// there isn't one yet.
     public var cameraPreviewPresenter: ((AVCaptureSession?) -> Void)?
+
+    /// Shows/hides a standalone floating controls pill for the "camera OFF" case, where
+    /// there's no video to bubble but the same pause/stop/cancel controls should still
+    /// float above every window. Called on every start/stop/cancel regardless of
+    /// `cameraEnabled` — it's up to whoever wires this (`QreataApp`, via
+    /// `CameraPreviewWindowController.presentHUD`) to skip showing it when the camera
+    /// bubble (with its own hover pill) is already up, so the two don't stack.
+    public var recordingHUDPresenter: ((Bool) -> Void)?
+
+    /// Lets AppKit-side controls (the camera bubble's hover pill, the camera-off HUD
+    /// pill) trigger the same "stop, then open the finished project" flow the menu bar's
+    /// "Стоп" button does, without those controllers needing their own `openWindow`
+    /// environment access. Wired by `MenuBarView` (which already has `openWindow`) on
+    /// appear.
+    public var openEditorAfterStop: ((URL) -> Void)?
 
     private let sessionFactory: (RecordingConfiguration) throws -> SessionHandle
     private let projectDirectory: URL
@@ -121,7 +145,9 @@ public final class RecorderViewModel: ObservableObject {
             try await handle.start(projectURL: projectURL, dimensions: Dimensions(width: 0, height: 0))
             session = handle
             lastErrorKind = nil
+            isPaused = false
             phase = .recording(started: now())
+            recordingHUDPresenter?(true)
             // Deliberately NOT calling `cameraPreviewPresenter?(handle.cameraPreviewSession)`
             // here anymore — see `cameraPreviewPresenter`'s doc comment for why. Showing the
             // bubble is now `SessionHandleLive`'s responsibility, from inside `start()`
@@ -145,10 +171,12 @@ public final class RecorderViewModel: ObservableObject {
         // before the camera track's own `stop()` runs, to rule out the preview layer keeping
         // the session's capture graph busy during a stop-hang repro.
         cameraPreviewPresenter?(nil)
+        recordingHUDPresenter?(false)
         do {
             let url = try await session.stop()
             lastProjectURL = url
             lastErrorKind = nil
+            isPaused = false
             phase = .idle
             return url
         } catch {
@@ -167,9 +195,33 @@ public final class RecorderViewModel: ObservableObject {
         // Same ordering requirement as `stopRecording()` above — detach the preview layer
         // before awaiting the session's own teardown.
         cameraPreviewPresenter?(nil)
+        recordingHUDPresenter?(false)
         await session.cancel()
         lastErrorKind = nil
+        isPaused = false
         phase = .idle
+    }
+
+    /// Opens a pause on the active session. A no-op outside `.recording` (including while
+    /// `.preparing`, where there's no session yet) or when already paused.
+    public func pauseRecording() async {
+        guard case .recording = phase, let session else { return }
+        await session.pause()
+        isPaused = session.isPaused
+    }
+
+    /// Closes the currently-open pause. A no-op outside `.recording` or when not paused.
+    public func resumeRecording() async {
+        guard case .recording = phase, let session else { return }
+        await session.resume()
+        isPaused = session.isPaused
+    }
+
+    /// Elapsed recording time (frozen while paused), sourced from the session's own clock
+    /// rather than wall-clock math against `phase`'s `started: Date` — so timer views built
+    /// on this keep reading correctly across a pause/resume instead of just counting up.
+    public func currentElapsed() -> Double {
+        session?.elapsed() ?? 0
     }
 
     private func projectFileName() -> String {

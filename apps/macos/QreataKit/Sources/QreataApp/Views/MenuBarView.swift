@@ -36,8 +36,8 @@ public struct MenuBarView: View {
                     case .preparing:
                         Text("Подготовка…")
                             .foregroundStyle(.secondary)
-                    case .recording(let started):
-                        recordingControls(started: started)
+                    case .recording:
+                        recordingControls
                     case .error(let message):
                         errorControls(message: message)
                     }
@@ -45,6 +45,12 @@ public struct MenuBarView: View {
                 .padding(Theme.Spacing.md)
                 .frame(width: Self.popoverWidth, alignment: .leading)
             }
+        }
+        // Lets the camera bubble's hover pill and the camera-off HUD pill (both AppKit,
+        // no `openWindow` environment of their own) reuse this exact "open the finished
+        // project" flow — see `CameraPreviewWindowController.performStop`.
+        .onAppear {
+            viewModel.openEditorAfterStop = { url in openWindow(value: url) }
         }
     }
 
@@ -74,11 +80,11 @@ public struct MenuBarView: View {
     }
 
     @ViewBuilder
-    private func recordingControls(started: Date) -> some View {
+    private var recordingControls: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.md) {
             HStack(spacing: 8) {
-                PulsingDot()
-                RecordingTimerView(started: started)
+                PulsingDot(isPaused: viewModel.isPaused)
+                RecordingTimerView(viewModel: viewModel)
                     .font(.system(size: 20, weight: .semibold))
             }
 
@@ -97,6 +103,17 @@ public struct MenuBarView: View {
                 }
                 .buttonStyle(.qreataSecondary)
             }
+
+            Button(viewModel.isPaused ? "Продолжить" : "Пауза") {
+                Task {
+                    if viewModel.isPaused {
+                        await viewModel.resumeRecording()
+                    } else {
+                        await viewModel.pauseRecording()
+                    }
+                }
+            }
+            .buttonStyle(.qreataSecondary)
         }
     }
 
@@ -151,37 +168,41 @@ public struct MenuBarView: View {
     }
 }
 
-/// Renders elapsed time as `mm:ss`, refreshing itself once a second off `started` — no
-/// dependency on the recorder's own clock, so it keeps ticking even while the view model
-/// is otherwise idle between renders.
+/// Renders elapsed time as `mm:ss`, polling `viewModel.currentElapsed()` once a second
+/// instead of doing wall-clock math against `phase`'s `started: Date` — the latter would
+/// keep counting up through a pause, since it has no idea the session froze its own clock.
 private struct RecordingTimerView: View {
-    let started: Date
-    @State private var now = Date()
+    @ObservedObject var viewModel: RecorderViewModel
+    @State private var elapsed: Double = 0
 
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
         Text(formatted)
             .monospacedDigit()
-            .onReceive(timer) { now = $0 }
+            .onReceive(timer) { _ in elapsed = viewModel.currentElapsed() }
+            .onAppear { elapsed = viewModel.currentElapsed() }
     }
 
     private var formatted: String {
-        let total = max(0, Int(now.timeIntervalSince(started)))
+        let total = max(0, Int(elapsed))
         return String(format: "%02d:%02d", total / 60, total % 60)
     }
 }
 
-/// Small pulsing red dot next to the recording timer.
+/// Small pulsing red dot next to the recording timer — stops pulsing (holds solid) while
+/// paused, so its animation doesn't read as "still actively recording".
 private struct PulsingDot: View {
+    let isPaused: Bool
     @State private var isPulsing = false
 
     var body: some View {
         Circle()
             .fill(Theme.danger)
             .frame(width: 8, height: 8)
-            .opacity(isPulsing ? 0.35 : 1)
-            .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: isPulsing)
+            .opacity(isPaused ? 1 : (isPulsing ? 0.35 : 1))
+            .animation(isPaused ? nil : .easeInOut(duration: 0.9).repeatForever(autoreverses: true),
+                       value: isPulsing)
             .onAppear { isPulsing = true }
     }
 }

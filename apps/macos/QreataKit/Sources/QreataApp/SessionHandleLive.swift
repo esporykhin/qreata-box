@@ -199,6 +199,18 @@ public final class SessionHandleLive: SessionHandle {
         session?.elapsed() ?? 0
     }
 
+    public func pause() async {
+        await session?.pause()
+    }
+
+    public func resume() async {
+        await session?.resume()
+    }
+
+    public var isPaused: Bool {
+        session?.isPaused ?? false
+    }
+
     public func feedCursorMove(t: Double, x: Double, y: Double) {
         session?.cursor.recordMove(t: t, x: x, y: y)
     }

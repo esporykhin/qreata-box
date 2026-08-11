@@ -25,6 +25,10 @@ struct QreataApp: App {
         vm.cameraPreviewPresenter = { session in
             previewController.present(session: session)
         }
+        vm.recordingHUDPresenter = { show in
+            previewController.presentHUD(show)
+        }
+        previewController.viewModel = vm
         _recorderViewModel = StateObject(wrappedValue: vm)
     }
 

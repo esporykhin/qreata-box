@@ -38,6 +38,20 @@ private final class FakeSessionHandle: SessionHandle {
     func feedCursorMove(t: Double, x: Double, y: Double) {}
     func feedCursorClick(t: Double, x: Double, y: Double, down: Bool) {}
     var cameraPreviewSession: AVCaptureSession?
+
+    var isPaused = false
+    var pauseCallCount = 0
+    var resumeCallCount = 0
+
+    func pause() async {
+        pauseCallCount += 1
+        isPaused = true
+    }
+
+    func resume() async {
+        resumeCallCount += 1
+        isPaused = false
+    }
 }
 
 @MainActor
@@ -423,6 +437,134 @@ final class RecorderViewModelTests: XCTestCase {
         await sut.cancelRecording()
 
         XCTAssertEqual(events, ["presenter:nil", "session:cancel"])
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_pauseRecording_whileRecording_callsThroughAndTogglesIsPaused() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        await sut.startRecording()
+        XCTAssertFalse(sut.isPaused)
+
+        await sut.pauseRecording()
+
+        XCTAssertEqual(fake.pauseCallCount, 1)
+        XCTAssertTrue(sut.isPaused)
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_resumeRecording_whilePaused_callsThroughAndTogglesIsPaused() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        await sut.startRecording()
+        await sut.pauseRecording()
+
+        await sut.resumeRecording()
+
+        XCTAssertEqual(fake.resumeCallCount, 1)
+        XCTAssertFalse(sut.isPaused)
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    /// Outside `.recording` (including `.preparing`, where there's no session yet), pause
+    /// must be a no-op — asserted via the fake's call count, not just `isPaused` staying
+    /// `false` (which could also happen if the guard fired the call but the fake ignored it).
+    func test_pauseRecording_whenNotRecording_isANoOp() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+
+        await sut.pauseRecording()
+
+        XCTAssertEqual(fake.pauseCallCount, 0)
+        XCTAssertFalse(sut.isPaused)
+    }
+
+    func test_resumeRecording_whenNotRecording_isANoOp() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+
+        await sut.resumeRecording()
+
+        XCTAssertEqual(fake.resumeCallCount, 0)
+        XCTAssertFalse(sut.isPaused)
+    }
+
+    func test_stopRecording_resetsIsPausedToFalse() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        await sut.startRecording()
+        await sut.pauseRecording()
+
+        _ = await sut.stopRecording()
+
+        XCTAssertFalse(sut.isPaused)
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_currentElapsed_passesThroughToSessionElapsed() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        fake.elapsedValue = 42.5
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+
+        XCTAssertEqual(sut.currentElapsed(), 0, "no session yet")
+
+        await sut.startRecording()
+
+        XCTAssertEqual(sut.currentElapsed(), 42.5)
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_startRecording_callsRecordingHUDPresenterWithTrue() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        var presented: [Bool] = []
+        sut.recordingHUDPresenter = { presented.append($0) }
+
+        await sut.startRecording()
+
+        XCTAssertEqual(presented, [true])
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_stopRecording_callsRecordingHUDPresenterWithFalse() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        var presented: [Bool] = []
+        sut.recordingHUDPresenter = { presented.append($0) }
+        await sut.startRecording()
+
+        _ = await sut.stopRecording()
+
+        XCTAssertEqual(presented, [true, false])
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_cancelRecording_callsRecordingHUDPresenterWithFalse() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        var presented: [Bool] = []
+        sut.recordingHUDPresenter = { presented.append($0) }
+        await sut.startRecording()
+
+        await sut.cancelRecording()
+
+        XCTAssertEqual(presented, [true, false])
 
         try? FileManager.default.removeItem(at: tempDir)
     }
