@@ -37,6 +37,11 @@ public final class RecordingSession {
     /// live bubble's background-switcher control (see `updateCameraBackground(_:)`) can
     /// change the effect mid-recording, after this was first built at `start()` time.
     private var initialCameraLayer: CameraLayer?
+    /// Seeds `edit.json`'s `cursorLayer` on `stop()`, the same way `initialCameraLayer`
+    /// seeds `cameraLayer` — `nil` (the common case: `RecorderViewModel.cursorEnabled`
+    /// defaults `true`, which needs no explicit layer) leaves the editor's own default
+    /// untouched.
+    private let initialCursorLayer: CursorLayer?
     private let clock: () -> Double
     private let now: () -> String
 
@@ -56,10 +61,12 @@ public final class RecordingSession {
     public init(store: ProjectStore, tracks: RecordingTracks,
                 configuration: RecordingConfiguration,
                 initialCameraLayer: CameraLayer? = nil,
+                initialCursorLayer: CursorLayer? = nil,
                 clock: @escaping () -> Double = { CACurrentMediaTime() },
                 now: @escaping () -> String = { ISO8601DateFormatter().string(from: Date()) }) {
         self.store = store; self.tracks = tracks
         self.configuration = configuration; self.initialCameraLayer = initialCameraLayer
+        self.initialCursorLayer = initialCursorLayer
         self.clock = clock; self.now = now
     }
 
@@ -161,7 +168,8 @@ public final class RecordingSession {
             cameraStartHostTime: tracks.camera?.startedAtHostTime,
             micStartHostTime: tracks.mic?.startedAtHostTime,
             sessionStartHostTime: startTime)
-        try store.create(at: projectURL, manifest: manifest, initialCameraLayer: initialCameraLayer)
+        try store.create(at: projectURL, manifest: manifest, initialCameraLayer: initialCameraLayer,
+                         initialCursorLayer: initialCursorLayer)
         try store.saveCursorTimeline(cursor.timeline, to: projectURL)
         if let firstError {
             throw firstError

@@ -67,13 +67,19 @@ public final class RecorderViewModel: ObservableObject {
     @Published public var micEnabled = false
     @Published public var selectedCameraID: String?
     @Published public var selectedMicID: String?
-    /// Virtual-background effect for the camera bubble, chosen in `RecordSetupView`
+    /// Virtual-background effect for the camera bubble, chosen in `LauncherIdleView`
     /// before recording starts. `nil` (the default) means the raw camera feed. Read by
     /// `startRecording()` when building the session's `RecordingConfiguration` (drives the
     /// live bubble compositor and the recorded project's initial `cameraLayer.background`
     /// — see that struct's doc comment) and by `CameraPreviewWindowController` at
     /// show-time.
     @Published public var cameraBackground: CameraBackgroundEffect?
+    /// Whether the recorded project should start with its cursor overlay enabled —
+    /// plumbed the same way as `cameraBackground` (read by `startRecording()` into
+    /// `RecordingConfiguration.cursorEnabled`, which `SessionHandleLive` seeds
+    /// `edit.json`'s initial `cursorLayer` from). Default `true`, matching
+    /// `CursorLayerLogic.effective(nil)`'s own "shown by default" contract.
+    @Published public var cursorEnabled: Bool = true
     /// `nil` means the main display.
     @Published public var selectedDisplayID: CGDirectDisplayID?
     @Published public private(set) var lastProjectURL: URL?
@@ -108,16 +114,18 @@ public final class RecorderViewModel: ObservableObject {
     public var recordingHUDPresenter: ((Bool) -> Void)?
 
     /// Feeds live BGRA camera frames (from `CameraTrackRecorderLive.previewFrameHandler`,
-    /// via `SessionHandleLive`) to the bubble's effect compositor. Injected the same way
-    /// as `cameraPreviewPresenter`/`recordingHUDPresenter` — `QreataApp` wires this to
-    /// `CameraPreviewWindowController.updateFrame(_:)` and hands the SAME closure through
-    /// to `SessionHandleLive`'s initializer.
+    /// via `SessionHandleLive`) onward. Injected the same way as
+    /// `cameraPreviewPresenter`/`recordingHUDPresenter` — `QreataApp` wires this to
+    /// broadcast through its `Multicast<CVPixelBuffer>` (fanning out to both the floating
+    /// bubble's effect compositor and the launcher popover's recording-state preview,
+    /// `LauncherRecordingView`) and hands the SAME closure through to `SessionHandleLive`'s
+    /// initializer.
     public var cameraFrameSink: ((CVPixelBuffer) -> Void)?
 
     /// Lets AppKit-side controls (the camera bubble's hover pill, the camera-off HUD
     /// pill) trigger the same "stop, then open the finished project" flow the menu bar's
     /// "Стоп" button does, without those controllers needing their own `openWindow`
-    /// environment access. Wired by `MenuBarView` (which already has `openWindow`) on
+    /// environment access. Wired by `LauncherView` (which already has `openWindow`) on
     /// appear.
     public var openEditorAfterStop: ((URL) -> Void)?
 
@@ -165,7 +173,8 @@ public final class RecorderViewModel: ObservableObject {
                                                     // Only meaningful with a camera track — no point carrying an
                                                     // effect selection into a project that will have no camera
                                                     // layer to apply it to.
-                                                    cameraBackground: cameraEnabled ? cameraBackground : nil)
+                                                    cameraBackground: cameraEnabled ? cameraBackground : nil,
+                                                    cursorEnabled: cursorEnabled)
         do {
             try FileManager.default.createDirectory(at: projectDirectory,
                                                      withIntermediateDirectories: true)
@@ -256,7 +265,7 @@ public final class RecorderViewModel: ObservableObject {
         session?.elapsed() ?? 0
     }
 
-    /// Sets `cameraBackground` — used both before recording (`RecordSetupView`'s picker,
+    /// Sets `cameraBackground` — used both before recording (`LauncherIdleView`'s picker,
     /// which could just assign the `@Published` property directly since there's no
     /// session yet) and, more importantly, DURING recording by the live bubble's
     /// background-switcher control (`CameraPreviewWindowController`'s hover pill). Setting

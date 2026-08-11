@@ -114,8 +114,14 @@ public final class SessionHandleLive: SessionHandle {
         let mic = configuration.captureMic ? MicTrackRecorderLive(deviceID: micID) : nil
         FileLog.log("SessionHandleLive.start: mic track \(mic == nil ? "skipped" : "initialized") deviceID=\(micID ?? "default")")
 
+        // `nil` (the common case — `cursorEnabled` defaults `true`) leaves the editor's
+        // own default untouched; only an explicit opt-out needs a concrete layer, since
+        // `CursorLayerLogic.effective(nil)` already reads as enabled.
+        let initialCursorLayer: CursorLayer? = configuration.cursorEnabled ? nil : CursorLayer(enabled: false)
+
         let tracks = RecordingTracks(screen: screen, camera: camera, mic: mic)
-        let session = RecordingSession(store: store, tracks: tracks, configuration: configuration)
+        let session = RecordingSession(store: store, tracks: tracks, configuration: configuration,
+                                       initialCursorLayer: initialCursorLayer)
         // Seeds `edit.json`'s initial camera layer with whatever effect was chosen before
         // recording started (sensible defaults — centered-ish bottom-right circle, mirrors
         // `CameraSection`'s own default in the editor — see `RecordingSession

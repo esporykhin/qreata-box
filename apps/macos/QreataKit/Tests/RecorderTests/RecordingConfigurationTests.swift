@@ -10,11 +10,17 @@ final class RecordingConfigurationTests: XCTestCase {
         XCTAssertFalse(c.captureCamera)
         XCTAssertFalse(c.captureMic)
         XCTAssertNil(c.cameraBackground)
+        XCTAssertTrue(c.cursorEnabled)
     }
 
     func testCameraBackgroundIsCarriedThrough() {
         let c = RecordingConfiguration(captureCamera: true, cameraBackground: .color(hex: "#F43F5E"))
         XCTAssertEqual(c.cameraBackground, .color(hex: "#F43F5E"))
+    }
+
+    func testCursorEnabledIsCarriedThrough() {
+        let c = RecordingConfiguration(cursorEnabled: false)
+        XCTAssertFalse(c.cursorEnabled)
     }
 
     func testFixedPresetFitsAspect() {

@@ -30,6 +30,13 @@ final class ProjectStoreTests: XCTestCase {
         XCTAssertEqual(state.updatedAt, "2026-08-09T10:00:00.000Z")
     }
 
+    func testCreateWritesInitialCursorLayer() throws {
+        let layer = CursorLayer(enabled: false)
+        try store.create(at: dir, manifest: makeManifest(), initialCursorLayer: layer)
+        let state = try store.loadEditState(from: dir)
+        XCTAssertEqual(state.cursorLayer, layer)
+    }
+
     func testEditStateRoundTrip() throws {
         try store.create(at: dir, manifest: makeManifest())
         var state = try store.loadEditState(from: dir)

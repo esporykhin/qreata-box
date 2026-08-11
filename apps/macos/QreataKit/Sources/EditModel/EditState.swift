@@ -229,7 +229,11 @@ extension EditState {
     /// that camera layer already in place, instead of the editor's default (no camera
     /// layer until the user first touches the "Камера" section). `nil` (the default)
     /// preserves the prior behavior exactly.
-    public static func initial(duration: Double, now: String, cameraLayer: CameraLayer? = nil) -> EditState {
+    /// `cursorLayer` mirrors `cameraLayer`'s seeding contract — `nil` (the default)
+    /// preserves the editor's own default (opt-out cursor visibility via
+    /// `CursorLayerLogic.effective`, not a stored layer) exactly.
+    public static func initial(duration: Double, now: String, cameraLayer: CameraLayer? = nil,
+                               cursorLayer: CursorLayer? = nil) -> EditState {
         EditState(
             version: 1,
             segments: [EditSegment(id: "s1", start: 0, end: duration)],
@@ -240,6 +244,7 @@ extension EditState {
             videoPadding: 0,
             videoBorderRadius: 0,
             cameraLayer: cameraLayer,
+            cursorLayer: cursorLayer,
             updatedAt: now)
     }
 }

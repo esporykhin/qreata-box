@@ -6,6 +6,11 @@ struct QreataApp: App {
     /// Owns the floating camera preview bubble's lifecycle; retained for the app's
     /// lifetime alongside the view model that drives it.
     private let cameraPreviewController: CameraPreviewWindowController
+    /// Fans live camera frames out to every current consumer — the floating bubble
+    /// (always subscribed) and the launcher popover's recording-state preview
+    /// (`LauncherRecordingView`, subscribed only while shown). See `Multicast`'s doc
+    /// comment.
+    private let cameraFrameMulticast = Multicast<CVPixelBuffer>()
 
     init() {
         // Two-phase construction: `sessionFactory` needs to read the view model's current
@@ -13,6 +18,7 @@ struct QreataApp: App {
         // to be constructed first. `vm` is captured by the closure and assigned right after.
         let previewController = CameraPreviewWindowController()
         cameraPreviewController = previewController
+        let multicast = cameraFrameMulticast
 
         var vm: RecorderViewModel!
         vm = RecorderViewModel(sessionFactory: { configuration in
@@ -29,12 +35,19 @@ struct QreataApp: App {
         vm.recordingHUDPresenter = { show in
             previewController.presentHUD(show)
         }
-        // `updateFrame` is `@MainActor`-isolated (the whole controller is), but frames
+        // The bubble is always subscribed (it no-ops internally when not currently
+        // shown/no effect active — see `CameraPreviewWindowController.updateFrame`); the
+        // launcher's recording-state preview subscribes/unsubscribes itself on
+        // appear/disappear (`LauncherRecordingView`).
+        multicast.subscribe("bubble") { pixelBuffer in
+            previewController.updateFrame(pixelBuffer)
+        }
+        // `broadcast` is `@MainActor`-isolated (the whole `Multicast` is), but frames
         // arrive on `CameraTrackRecorderLive`'s own delegate queue — hop back explicitly,
         // same pattern as `PlayerController`'s seek completion handlers.
         vm.cameraFrameSink = { pixelBuffer in
             Task { @MainActor in
-                previewController.updateFrame(pixelBuffer)
+                multicast.broadcast(pixelBuffer)
             }
         }
         previewController.viewModel = vm
@@ -47,7 +60,7 @@ struct QreataApp: App {
         // whereas a single SF Symbol always fits. Filled while recording so there's a
         // visible cue without needing to open the popover.
         MenuBarExtra {
-            MenuBarView(viewModel: recorderViewModel)
+            LauncherView(viewModel: recorderViewModel, cameraFrameMulticast: cameraFrameMulticast)
         } label: {
             Image(systemName: menuBarIconName)
         }

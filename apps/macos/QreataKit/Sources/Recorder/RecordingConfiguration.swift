@@ -31,15 +31,22 @@ public struct RecordingConfiguration: Equatable {
     /// `cameraLayer.background` — see `SessionHandleLive.start()`. Meaningless when
     /// `captureCamera` is `false`.
     public var cameraBackground: CameraBackgroundEffect?
+    /// Whether the recorded-cursor overlay should start enabled on the resulting project
+    /// (`RecorderViewModel.cursorEnabled`, default `true`) — plumbed the same way as
+    /// `cameraBackground`: `SessionHandleLive.start()` seeds `edit.json`'s initial
+    /// `cursorLayer` from this, only when it's `false` (the default `true` needs no
+    /// explicit layer — `CursorLayerLogic.effective(nil)` already reads as enabled).
+    public var cursorEnabled: Bool
 
     public static let audioBitrate = 128_000
 
     public init(preset: QualityPreset = .p1080, fps: Int = 30,
                 captureCamera: Bool = false, captureMic: Bool = false,
-                cameraBackground: CameraBackgroundEffect? = nil) {
+                cameraBackground: CameraBackgroundEffect? = nil, cursorEnabled: Bool = true) {
         self.preset = preset; self.fps = fps
         self.captureCamera = captureCamera; self.captureMic = captureMic
         self.cameraBackground = cameraBackground
+        self.cursorEnabled = cursorEnabled
     }
 
     public var videoBitrate: Int {

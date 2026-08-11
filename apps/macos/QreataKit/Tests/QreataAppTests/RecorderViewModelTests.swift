@@ -340,6 +340,31 @@ final class RecorderViewModelTests: XCTestCase {
         XCTAssertNil(sut.cameraBackground)
     }
 
+    func test_cursorEnabled_defaultsToTrue() {
+        let tempDir = makeTempDirectory()
+        let sut = RecorderViewModel(sessionFactory: { _ in FakeSessionHandle() },
+                                    projectDirectory: tempDir)
+
+        XCTAssertTrue(sut.cursorEnabled)
+    }
+
+    func test_startRecording_passesCursorEnabledThroughToSessionFactoryConfiguration() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        var capturedConfiguration: RecordingConfiguration?
+        let sut = RecorderViewModel(sessionFactory: { configuration in
+            capturedConfiguration = configuration
+            return fake
+        }, projectDirectory: tempDir)
+        sut.cursorEnabled = false
+
+        await sut.startRecording()
+
+        XCTAssertEqual(capturedConfiguration?.cursorEnabled, false)
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
     /// The chosen effect rides along in `RecordingConfiguration.cameraBackground` — this
     /// is the only channel `SessionHandleLive` (built fresh per-recording by
     /// `sessionFactory`) has to learn about it, since it doesn't otherwise see the view

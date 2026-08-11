@@ -374,7 +374,7 @@ final class CameraPreviewWindowController {
     }
 
     /// Same "stop, then open the finished project" flow as the menu bar's "Стоп" button —
-    /// routed through `viewModel.openEditorAfterStop` (wired by `MenuBarView`, which owns
+    /// routed through `viewModel.openEditorAfterStop` (wired by `LauncherView`, which owns
     /// the `openWindow` environment action this controller has no access to).
     private func performStop() {
         guard let viewModel else { return }

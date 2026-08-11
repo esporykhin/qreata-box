@@ -24,13 +24,16 @@ public struct ProjectStore {
     /// `initialCameraLayer`, when non-nil (a camera virtual-background effect was chosen
     /// before recording — see `RecorderViewModel.cameraBackground`), seeds `edit.json`'s
     /// `cameraLayer` directly instead of leaving it `nil` until the user first opens the
-    /// editor's "Камера" section.
-    public func create(at url: URL, manifest: ProjectManifest, initialCameraLayer: CameraLayer? = nil) throws {
+    /// editor's "Камера" section. `initialCursorLayer` does the same for `cursorLayer`
+    /// (see `RecorderViewModel.cursorEnabled`).
+    public func create(at url: URL, manifest: ProjectManifest, initialCameraLayer: CameraLayer? = nil,
+                       initialCursorLayer: CursorLayer? = nil) throws {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         try encoder.encode(manifest).write(to: url.appendingPathComponent("project.json"))
         let state = EditState.initial(duration: manifest.durationSeconds,
                                       now: manifest.createdAt,
-                                      cameraLayer: initialCameraLayer)
+                                      cameraLayer: initialCameraLayer,
+                                      cursorLayer: initialCursorLayer)
         try saveEditState(state, to: url)
     }
 
