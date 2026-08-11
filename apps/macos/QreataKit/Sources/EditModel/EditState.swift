@@ -175,6 +175,22 @@ extension CameraLayer: Codable {
     }
 }
 
+/// Settings for the recorded-cursor overlay (drawn from `cursor.json`'s `CursorTimeline`,
+/// which has always been recorded — see `SessionHandleLive`'s 60Hz polling — but never
+/// rendered until now). `nil` on `EditState.cursorLayer` means "not customized yet", NOT
+/// "hidden" — see `CursorLayerLogic.effective(_:)` for the opt-out default this drives.
+public struct CursorLayer: Codable, Equatable {
+    public var enabled: Bool
+    public var size: Double
+    public var clickHighlight: Bool
+
+    public init(enabled: Bool = true, size: Double = 1.0, clickHighlight: Bool = true) {
+        self.enabled = enabled
+        self.size = size
+        self.clickHighlight = clickHighlight
+    }
+}
+
 public struct EditState: Codable, Equatable {
     public var version: Int
     public var segments: [EditSegment]
@@ -183,11 +199,17 @@ public struct EditState: Codable, Equatable {
     public var videoPadding: Double
     public var videoBorderRadius: Double
     public var cameraLayer: CameraLayer?
+    /// Additive/optional exactly like `cameraLayer` — old project files (written before
+    /// this field existed) decode it as `nil` for free via `Codable`'s synthesized
+    /// `init(from:)` (no custom `CodingKeys`/decoder needed here, unlike `CameraLayer`,
+    /// since `CursorLayer` has no similarly-tricky nested tagged-union field).
+    public var cursorLayer: CursorLayer?
     public var updatedAt: String
 
     public init(version: Int, segments: [EditSegment], zoomRegions: [ZoomRegion],
                 background: BackgroundState, videoPadding: Double,
                 videoBorderRadius: Double, cameraLayer: CameraLayer? = nil,
+                cursorLayer: CursorLayer? = nil,
                 updatedAt: String) {
         self.version = version
         self.segments = segments
@@ -196,6 +218,7 @@ public struct EditState: Codable, Equatable {
         self.videoPadding = videoPadding
         self.videoBorderRadius = videoBorderRadius
         self.cameraLayer = cameraLayer
+        self.cursorLayer = cursorLayer
         self.updatedAt = updatedAt
     }
 }
@@ -206,7 +229,11 @@ extension EditState {
     /// that camera layer already in place, instead of the editor's default (no camera
     /// layer until the user first touches the "Камера" section). `nil` (the default)
     /// preserves the prior behavior exactly.
-    public static func initial(duration: Double, now: String, cameraLayer: CameraLayer? = nil) -> EditState {
+    /// `cursorLayer` mirrors `cameraLayer`'s seeding contract — `nil` (the default)
+    /// preserves the editor's own default (opt-out cursor visibility via
+    /// `CursorLayerLogic.effective`, not a stored layer) exactly.
+    public static func initial(duration: Double, now: String, cameraLayer: CameraLayer? = nil,
+                               cursorLayer: CursorLayer? = nil) -> EditState {
         EditState(
             version: 1,
             segments: [EditSegment(id: "s1", start: 0, end: duration)],
@@ -217,6 +244,7 @@ extension EditState {
             videoPadding: 0,
             videoBorderRadius: 0,
             cameraLayer: cameraLayer,
+            cursorLayer: cursorLayer,
             updatedAt: now)
     }
 }

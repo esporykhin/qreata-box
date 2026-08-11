@@ -33,6 +33,7 @@ public enum RenderLoopLive {
                                background: BackgroundSpec,
                                screenURL: URL,
                                cameraURL: URL?,
+                               cursorTimeline: CursorTimeline = CursorTimeline(events: []),
                                outputURL: URL,
                                progress: @escaping (Double) -> Void,
                                isCancelled: @escaping () -> Bool) async throws {
@@ -46,6 +47,19 @@ public enum RenderLoopLive {
         var cameraCursor = cameraURL.map { SegmentFrameCursor(url: $0, ranges: plan.cameraRanges) }
         var maskCache = MaskCache()
         let segmentation = PersonSegmentationLive()
+
+        // Built once, outside the per-frame loop, and reused for every frame — the
+        // arrow's PIXEL size (cursor-layer `size` × output-resolution scale) is constant
+        // for the whole export, only its on-screen POSITION changes frame to frame.
+        // `nil` whenever there's nothing to ever draw (disabled, or an empty timeline —
+        // e.g. a project recorded before cursor tracking existed).
+        let effectiveCursorLayer = CursorLayerLogic.effective(state.cursorLayer)
+        let cursorArrowAsset: CursorOverlayRenderer.ArrowAsset? = {
+            guard effectiveCursorLayer.enabled, !cursorTimeline.events.isEmpty else { return nil }
+            let pixelSize = CGFloat(CursorArrow.baseHeight) * CGFloat(effectiveCursorLayer.size)
+                * (CGFloat(plan.height) / 1080)
+            return CursorOverlayRenderer.makeArrowAsset(size: pixelSize)
+        }()
 
         let totalFrames = plan.frames.count
         let progressStep = max(1, totalFrames / 33) // ~every 3%
@@ -73,7 +87,7 @@ public enum RenderLoopLive {
                 let layout = LayoutMath.frameLayout(atSource: frame.sourceTime, state: state,
                                                      outputWidth: plan.width, outputHeight: plan.height)
 
-                let composed = FrameCompositor.compose(background: backgroundImage,
+                var composed = FrameCompositor.compose(background: backgroundImage,
                                                          screenPixelBuffer: screenPixelBuffer,
                                                          cameraPixelBuffer: cameraPixelBuffer,
                                                          cameraBackground: state.cameraLayer?.background,
@@ -82,6 +96,18 @@ public enum RenderLoopLive {
                                                          maskCache: &maskCache,
                                                          outputWidth: plan.width,
                                                          outputHeight: plan.height)
+
+                // After the camera bubble (per spec — the cursor overlays everything,
+                // including the bubble, matching what actually recording the screen with
+                // the system cursor visible would look like).
+                if let cursorArrowAsset {
+                    composed = CursorOverlayRenderer.compose(over: composed, timeline: cursorTimeline,
+                                                              sourceTime: frame.sourceTime,
+                                                              arrowAsset: cursorArrowAsset,
+                                                              clickHighlight: effectiveCursorLayer.clickHighlight,
+                                                              size: effectiveCursorLayer.size,
+                                                              outputWidth: plan.width, outputHeight: plan.height)
+                }
 
                 try appendFrame(composed, outputTime: frame.outputTime, context: writerContext, ciContext: ciContext)
 
@@ -479,5 +505,127 @@ private enum FrameCompositor {
         let offsetX = rect.midX - scaledExtent.midX
         let offsetY = rect.midY - scaledExtent.midY
         return scaled.transformed(by: CGAffineTransform(translationX: offsetX, y: offsetY)).cropped(to: rect)
+    }
+}
+
+// MARK: - Cursor overlay
+
+/// Draws the recorded-cursor overlay (`CursorArrow`'s shared shape, plus an optional
+/// click-highlight ring per `CursorClickHighlight`) on top of an already-composited
+/// frame. `CursorArrow`/`CursorClickHighlight` (both in `EditModel`) own the actual
+/// shape/animation math — this type is just the Core Image plumbing that turns that pure
+/// geometry into pixels, mirroring `MaskFactory`'s own CGContext-rasterize-once approach.
+enum CursorOverlayRenderer {
+    /// The arrow's rasterized shape (white fill, black outline) plus its "hotspot" — the
+    /// pixel, within `image`'s own bottom-left-origin space, that corresponds to
+    /// `CursorArrow.path`'s tip (its `(0, 0)`). Positioning the arrow at on-screen point
+    /// `p` means translating `image` by `p - hotspot`, not just `p` — the tip is inset
+    /// from the image's own origin by however much headroom the stroke width and the
+    /// path's own bounding box needed.
+    struct ArrowAsset {
+        let image: CIImage
+        let hotspot: CGPoint
+    }
+
+    /// Brand accent (`#F43F5E` — mirrors `QreataApp.Theme.accent`; `RenderEngine` has no
+    /// dependency on `QreataApp` to reference that directly) used for the click-highlight
+    /// ring.
+    private static let accentColor = CGColor(red: 244.0 / 255, green: 63.0 / 255, blue: 94.0 / 255, alpha: 1)
+
+    /// Rasterizes `CursorArrow.path(size:)` once via `CGContext` — called once per export
+    /// (the arrow's pixel size is constant for the whole render), not per frame.
+    ///
+    /// `CursorArrow.path` is authored y-DOWN (SwiftUI's convention — its point `(0, 18)`
+    /// sits visually BELOW the tip `(0, 0)`, matching how the editor preview consumes it
+    /// directly with no flip). `CGContext`'s own drawing space is y-UP, so the path's
+    /// points are flipped (`y → -y`, a pure vector flip about the tip, no translation —
+    /// the SAME rule `RenderLoopLive`'s `ciZoomOffset` already uses to carry a y-down pan
+    /// offset into CI space) before rasterizing, so the resulting image's visual
+    /// orientation matches the path's own y-down authoring once composited.
+    static func makeArrowAsset(size: CGFloat) -> ArrowAsset {
+        var flip = CGAffineTransform(scaleX: 1, y: -1)
+        guard let cgPath = CursorArrow.path(size: size).copy(using: &flip) else {
+            return ArrowAsset(image: .clear, hotspot: .zero)
+        }
+        let bbox = cgPath.boundingBoxOfPath
+        let strokeWidth = max(1, size * 0.06)
+        let padding = strokeWidth
+        let width = max(1, Int((bbox.width + padding * 2).rounded(.up)))
+        let height = max(1, Int((bbox.height + padding * 2).rounded(.up)))
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                       space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            return ArrowAsset(image: .clear, hotspot: .zero)
+        }
+        // The tip `(0, 0)` of `cgPath` lands at this pixel, in the context's own
+        // bottom-left-origin space — that's the hotspot callers translate against.
+        let hotspot = CGPoint(x: padding - bbox.minX, y: padding - bbox.minY)
+        context.translateBy(x: hotspot.x, y: hotspot.y)
+        context.addPath(cgPath)
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.setStrokeColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+        context.setLineJoin(.round)
+        context.setLineWidth(strokeWidth)
+        context.drawPath(using: .fillStroke)
+
+        guard let cgImage = context.makeImage() else { return ArrowAsset(image: .clear, hotspot: .zero) }
+        return ArrowAsset(image: CIImage(cgImage: cgImage), hotspot: hotspot)
+    }
+
+    /// Composites the cursor (and, if `clickHighlight`, any still-fading click rings) at
+    /// `sourceTime` over `composed`. A no-op (returns `composed` unchanged) when the
+    /// timeline has no position for `sourceTime` — an empty/all-`.key` timeline, or a
+    /// `sourceTime` outside its recorded range would still normally clamp to the nearest
+    /// endpoint per `CursorTimeline.position(at:)`, so this really only guards a
+    /// genuinely-empty timeline.
+    static func compose(over composed: CIImage, timeline: CursorTimeline, sourceTime: Double,
+                         arrowAsset: ArrowAsset, clickHighlight: Bool, size: Double,
+                         outputWidth: Int, outputHeight: Int) -> CIImage {
+        guard let position = timeline.position(at: sourceTime) else { return composed }
+        let extent = CGRect(x: 0, y: 0, width: outputWidth, height: outputHeight)
+        var result = composed
+
+        if clickHighlight {
+            let window = TimeRange(start: sourceTime - CursorClickHighlight.duration, end: sourceTime)
+            for click in timeline.clicks(in: window) {
+                let elapsed = sourceTime - click.t
+                guard let ring = CursorClickHighlight.state(elapsedSinceClick: elapsed, size: size) else { continue }
+                let pixel = pixelPoint(x: click.x, y: click.y, outputWidth: outputWidth, outputHeight: outputHeight)
+                let highlight = highlightImage(radius: CGFloat(ring.radius), alpha: CGFloat(ring.alpha), atPixel: pixel)
+                result = highlight.composited(over: result)
+            }
+        }
+
+        let pixel = pixelPoint(x: position.x, y: position.y, outputWidth: outputWidth, outputHeight: outputHeight)
+        let translation = CGAffineTransform(translationX: pixel.x - arrowAsset.hotspot.x,
+                                            y: pixel.y - arrowAsset.hotspot.y)
+        result = arrowAsset.image.transformed(by: translation).composited(over: result)
+
+        return result.cropped(to: extent)
+    }
+
+    /// `cursor.json`'s `x`/`y` are normalized `0...1`, top-left-origin (see
+    /// `SessionHandleLive.normalizedScreenPoint`'s doc comment) — same convention
+    /// `LayoutMath` uses, so this is just a scale-by-output-size followed by the same
+    /// `CoordinateFlip` every other layer already goes through at the CI boundary.
+    private static func pixelPoint(x: Double, y: Double, outputWidth: Int, outputHeight: Int) -> CGPoint {
+        let topLeft = CGPoint(x: x * Double(outputWidth), y: y * Double(outputHeight))
+        return CoordinateFlip.ciPoint(topLeft, inHeight: CGFloat(outputHeight))
+    }
+
+    private static func highlightImage(radius: CGFloat, alpha: CGFloat, atPixel point: CGPoint) -> CIImage {
+        guard radius > 0, alpha > 0 else { return .clear }
+        let diameter = radius * 2
+        let dimension = max(1, Int(diameter.rounded(.up)))
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(data: nil, width: dimension, height: dimension, bitsPerComponent: 8, bytesPerRow: 0,
+                                       space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            return .clear
+        }
+        context.setFillColor(accentColor.copy(alpha: alpha) ?? accentColor)
+        context.fillEllipse(in: CGRect(x: 0, y: 0, width: diameter, height: diameter))
+        guard let cgImage = context.makeImage() else { return .clear }
+        return CIImage(cgImage: cgImage).transformed(by: CGAffineTransform(translationX: point.x - radius, y: point.y - radius))
     }
 }

@@ -49,7 +49,8 @@ final class RecordingSessionTests: XCTestCase {
     func makeSession(camera: FakeRecorder? = nil, mic: FakeRecorder? = nil,
                      screen: FakeRecorder = FakeRecorder(),
                      clockValues: [Double] = [100, 130],
-                     initialCameraLayer: CameraLayer? = nil) -> RecordingSession {
+                     initialCameraLayer: CameraLayer? = nil,
+                     initialCursorLayer: CursorLayer? = nil) -> RecordingSession {
         var values = clockValues
         return RecordingSession(
             store: ProjectStore(),
@@ -57,6 +58,7 @@ final class RecordingSessionTests: XCTestCase {
             configuration: RecordingConfiguration(captureCamera: camera != nil,
                                                   captureMic: mic != nil),
             initialCameraLayer: initialCameraLayer,
+            initialCursorLayer: initialCursorLayer,
             clock: { values.isEmpty ? 0 : values.removeFirst() },
             now: { "2026-08-09T10:00:00.000Z" })
     }
@@ -185,6 +187,17 @@ final class RecordingSessionTests: XCTestCase {
 
         let state = try ProjectStore().loadEditState(from: url)
         XCTAssertEqual(state.cameraLayer, layer)
+    }
+
+    func testStopWritesInitialCursorLayerIntoEditState() async throws {
+        let layer = CursorLayer(enabled: false)
+        let s = makeSession(initialCursorLayer: layer)
+        try await s.start(projectURL: dir, dimensions: Dimensions(width: 1920, height: 1080))
+
+        let url = try await s.stop()
+
+        let state = try ProjectStore().loadEditState(from: url)
+        XCTAssertEqual(state.cursorLayer, layer)
     }
 
     /// Default (`nil`) leaves `edit.json`'s `cameraLayer` unset, exactly like before this

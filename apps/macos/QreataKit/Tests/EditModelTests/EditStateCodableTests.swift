@@ -18,6 +18,31 @@ final class EditStateCodableTests: XCTestCase {
         XCTAssertEqual(state.zoomRegions.first?.zoom, 2.0)
         XCTAssertEqual(state.background.type, .gradient)
         XCTAssertNil(state.cameraLayer) // web-JSON без cameraLayer валиден
+        XCTAssertNil(state.cursorLayer) // старый JSON без cursorLayer тоже валиден
+    }
+
+    // MARK: - CursorLayer
+
+    func testCursorLayerRoundTrips() throws {
+        var state = EditState.initial(duration: 10, now: "2026-08-09T10:00:00.000Z")
+        state.cursorLayer = CursorLayer(enabled: false, size: 1.8, clickHighlight: false)
+        let data = try JSONEncoder().encode(state)
+        let decoded = try JSONDecoder().decode(EditState.self, from: data)
+        XCTAssertEqual(decoded, state)
+        XCTAssertEqual(decoded.cursorLayer, CursorLayer(enabled: false, size: 1.8, clickHighlight: false))
+    }
+
+    func testOldJSONWithoutCursorLayerDecodesToNil() throws {
+        let json = """
+        {"version":1,
+         "segments":[{"id":"s1","start":0,"end":10}],
+         "zoomRegions":[],
+         "background":{"type":"solid","color":"#0f172a"},
+         "videoPadding":0,"videoBorderRadius":0,
+         "updatedAt":"2026-08-09T10:00:00.000Z"}
+        """.data(using: .utf8)!
+        let state = try JSONDecoder().decode(EditState.self, from: json)
+        XCTAssertNil(state.cursorLayer)
     }
 
     func testRoundTripPreservesState() throws {

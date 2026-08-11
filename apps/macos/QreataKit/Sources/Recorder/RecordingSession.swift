@@ -33,8 +33,15 @@ public final class RecordingSession {
     /// Seeds `edit.json`'s `cameraLayer` on `stop()` — see `ProjectStore.create`'s doc
     /// comment. Built by the caller (`SessionHandleLive`, from `configuration.cameraBackground`)
     /// rather than derived here, so this type stays agnostic of the "sensible defaults"
-    /// (shape/position/size) a first camera layer should have.
-    private let initialCameraLayer: CameraLayer?
+    /// (shape/position/size) a first camera layer should have. `var` (not `let`): the
+    /// live bubble's background-switcher control (see `updateCameraBackground(_:)`) can
+    /// change the effect mid-recording, after this was first built at `start()` time.
+    private var initialCameraLayer: CameraLayer?
+    /// Seeds `edit.json`'s `cursorLayer` on `stop()`, the same way `initialCameraLayer`
+    /// seeds `cameraLayer` — `nil` (the common case: `RecorderViewModel.cursorEnabled`
+    /// defaults `true`, which needs no explicit layer) leaves the editor's own default
+    /// untouched.
+    private let initialCursorLayer: CursorLayer?
     private let clock: () -> Double
     private let now: () -> String
 
@@ -54,10 +61,12 @@ public final class RecordingSession {
     public init(store: ProjectStore, tracks: RecordingTracks,
                 configuration: RecordingConfiguration,
                 initialCameraLayer: CameraLayer? = nil,
+                initialCursorLayer: CursorLayer? = nil,
                 clock: @escaping () -> Double = { CACurrentMediaTime() },
                 now: @escaping () -> String = { ISO8601DateFormatter().string(from: Date()) }) {
         self.store = store; self.tracks = tracks
         self.configuration = configuration; self.initialCameraLayer = initialCameraLayer
+        self.initialCursorLayer = initialCursorLayer
         self.clock = clock; self.now = now
     }
 
@@ -92,6 +101,23 @@ public final class RecordingSession {
         self.pauseStartedAt = nil
         isPaused = false
         await forEachTrack { await $0.resume() }
+    }
+
+    /// Updates the recorded project's initial camera-layer background, mid-recording — the
+    /// live bubble's background-switcher control (`CameraPreviewWindowController`'s hover
+    /// pill) calls through `SessionHandleLive.updateCameraBackground(_:)` to here whenever
+    /// the user cycles the effect while recording, so whatever's selected when `stop()`
+    /// runs (not just what was chosen before `start()`) is what lands in `edit.json`. A
+    /// no-op when there's no camera track — nothing to seed a layer for.
+    public func updateCameraBackground(_ effect: CameraBackgroundEffect?) {
+        guard tracks.camera != nil else { return }
+        if var layer = initialCameraLayer {
+            layer.background = effect
+            initialCameraLayer = layer
+        } else if let effect {
+            initialCameraLayer = CameraLayer(enabled: true, shape: .circle, x: 85, y: 85, size: 20,
+                                             hiddenRanges: [], background: effect)
+        }
     }
 
     private func forEachTrack(_ action: (TrackRecorder) async -> Void) async {
@@ -142,7 +168,8 @@ public final class RecordingSession {
             cameraStartHostTime: tracks.camera?.startedAtHostTime,
             micStartHostTime: tracks.mic?.startedAtHostTime,
             sessionStartHostTime: startTime)
-        try store.create(at: projectURL, manifest: manifest, initialCameraLayer: initialCameraLayer)
+        try store.create(at: projectURL, manifest: manifest, initialCameraLayer: initialCameraLayer,
+                         initialCursorLayer: initialCursorLayer)
         try store.saveCursorTimeline(cursor.timeline, to: projectURL)
         if let firstError {
             throw firstError

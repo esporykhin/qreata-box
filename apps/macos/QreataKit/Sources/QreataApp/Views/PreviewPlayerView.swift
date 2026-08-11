@@ -1,6 +1,8 @@
 import AVFoundation
 import AppKit
+import CoreImage
 import EditModel
+import Recorder
 import RenderEngine
 import SwiftUI
 
@@ -23,16 +25,29 @@ public struct PreviewPlayerView: View {
 
     public var body: some View {
         GeometryReader { proxy in
-            // Canonical export geometry (`RenderEngine.LayoutMath`), resolved against the
-            // preview's own point size instead of output pixels. `LayoutMath`'s coordinate
-            // space is already top-left/SwiftUI-native (no flip needed here) — that's the
-            // whole point of routing the preview through it: this view stops carrying its
-            // own copy of the padding/radius/zoom-offset/bubble formulas, so preview and
-            // export can never drift apart.
+            // The GeometryReader's canvas has an ARBITRARY aspect (whatever the editor
+            // window happens to be sized to) while the recorded video has the MANIFEST's
+            // aspect — the two agree only by coincidence. `outputFrame` is the
+            // manifest-aspect rect, letterboxed (aspect-fit + centered) inside the canvas;
+            // every export-canon layout computation below is resolved against ITS size,
+            // not the canvas's, and then positioned at its origin. Getting this wrong
+            // (resolving `LayoutMath` against the canvas directly, as an earlier version
+            // did) is what caused the "padding crops instead of scaling" bug: `videoRect`
+            // inherited the canvas's aspect while the video itself keeps the manifest's,
+            // so the player layer's `.resizeAspectFill` gravity cropped instead of
+            // scaling. Export itself was never affected (its output size already equals
+            // the manifest size) — only this preview mapping was wrong.
+            let outputFrame = Self.outputFrame(manifestWidth: viewModel.manifest.width,
+                                                manifestHeight: viewModel.manifest.height,
+                                                in: proxy.size)
+
+            // Canonical export geometry (`RenderEngine.LayoutMath`), resolved against
+            // `outputFrame`'s point size instead of output pixels — `LayoutMath`'s
+            // coordinate space is already top-left/SwiftUI-native (no flip needed here).
             let layout = LayoutMath.frameLayout(atSource: viewModel.playheadSource,
                                                  state: viewModel.state,
-                                                 outputWidth: Int(proxy.size.width),
-                                                 outputHeight: Int(proxy.size.height))
+                                                 outputWidth: Int(outputFrame.width.rounded()),
+                                                 outputHeight: Int(outputFrame.height.rounded()))
 
             ZStack {
                 backgroundLayer
@@ -55,21 +70,66 @@ public struct PreviewPlayerView: View {
                 if let camera = viewModel.state.cameraLayer, let cameraPlayer = player.cameraPlayer,
                    camera.enabled {
                     let visible = layout.bubbleRect != nil
-                    cameraBubble(camera, cameraPlayer: cameraPlayer, layout: layout, in: proxy.size)
+                    cameraBubble(camera, cameraPlayer: cameraPlayer, layout: layout, in: outputFrame.size)
                         .opacity(visible ? 1 : 0)
                         .allowsHitTesting(visible)
                 }
+
+                // On top of everything, including the camera bubble — matches export
+                // ordering (`RenderLoopLive` draws the cursor after bubble compositing).
+                if viewModel.effectiveCursorLayer.enabled {
+                    cursorOverlay
+                }
             }
+            // Everything above is laid out in `outputFrame`-LOCAL coordinates (same
+            // convention `LayoutMath`/export use); sizing the `ZStack` to `outputFrame`
+            // and positioning it at its center converts that once, here, instead of every
+            // layer separately. Nothing paints outside this frame — the canvas area around
+            // it (the letterbox bars) shows whatever's behind `PreviewPlayerView` itself
+            // (the editor window's own canvas color, `Theme.canvasBackground` in
+            // `EditorWindowView`), per spec: the project background belongs INSIDE the
+            // output frame, not the window chrome around it.
+            .frame(width: outputFrame.width, height: outputFrame.height)
+            .position(x: outputFrame.midX, y: outputFrame.midY)
             .frame(width: proxy.size.width, height: proxy.size.height)
             .contentShape(Rectangle())
             .onTapGesture { location in
                 guard viewModel.isCreatingZoom else { return }
-                let x = min(100, max(0, location.x / proxy.size.width * 100))
-                let y = min(100, max(0, location.y / proxy.size.height * 100))
+                let localX = location.x - outputFrame.minX
+                let localY = location.y - outputFrame.minY
+                let x = min(100, max(0, localX / outputFrame.width * 100))
+                let y = min(100, max(0, localY / outputFrame.height * 100))
                 viewModel.handleZoomCreationTap(x: x, y: y)
             }
         }
         .clipped()
+    }
+
+    /// Aspect-fits a `manifestWidth`×`manifestHeight` rect into `canvasSize`, centered
+    /// (classic letterbox/pillarbox math). Falls back to filling the whole canvas when
+    /// either size is degenerate (zero manifest dimensions, or a not-yet-laid-out
+    /// `GeometryReader` reporting a zero canvas) rather than dividing by zero.
+    private static func outputFrame(manifestWidth: Int, manifestHeight: Int, in canvasSize: CGSize) -> CGRect {
+        guard manifestWidth > 0, manifestHeight > 0, canvasSize.width > 0, canvasSize.height > 0 else {
+            return CGRect(origin: .zero, size: canvasSize)
+        }
+        let manifestAspect = CGFloat(manifestWidth) / CGFloat(manifestHeight)
+        let canvasAspect = canvasSize.width / canvasSize.height
+
+        let size: CGSize
+        if manifestAspect > canvasAspect {
+            // Manifest is relatively wider than the canvas: width-constrained (letterbox
+            // bars top/bottom).
+            let width = canvasSize.width
+            size = CGSize(width: width, height: width / manifestAspect)
+        } else {
+            // Manifest is relatively taller (or equal): height-constrained (pillarbox
+            // bars left/right).
+            let height = canvasSize.height
+            size = CGSize(width: height * manifestAspect, height: height)
+        }
+        let origin = CGPoint(x: (canvasSize.width - size.width) / 2, y: (canvasSize.height - size.height) / 2)
+        return CGRect(origin: origin, size: size)
     }
 
     // MARK: - Background
@@ -112,7 +172,13 @@ public struct PreviewPlayerView: View {
     /// through at the edges). `cornerRadius` clips *after* the scale/offset so the radius
     /// itself never scales with the zoom — same ordering as the export compositor.
     private func videoLayer(layout: FrameLayout) -> some View {
-        PlayerLayerView(player: player.screenPlayer)
+        // `.resizeAspect`, not the default `.resizeAspectFill` (still used by the camera
+        // bubble below, where cropping-to-fill a circle/square IS the intended look): now
+        // that `videoRect` is resolved against `outputFrame` (manifest aspect), the video
+        // exactly fills it either way — this is defensive, so a future geometry change
+        // scales instead of silently cropping again rather than relying on the aspects
+        // happening to match.
+        PlayerLayerView(player: player.screenPlayer, videoGravity: .resizeAspect)
             .frame(width: layout.videoRect.width, height: layout.videoRect.height)
             .scaleEffect(layout.zoomScale, anchor: .center)
             .offset(x: layout.zoomOffset.x, y: layout.zoomOffset.y)
@@ -134,14 +200,28 @@ public struct PreviewPlayerView: View {
         // screen.
         let rect = layout.bubbleRect ?? fallbackBubbleRect(camera, in: size)
         let shape = layout.bubbleShape ?? camera.shape
+        // Same time-gating as `layout.bubbleRect` itself (see this method's doc comment) —
+        // `CameraBubbleEffectView` uses this to stop polling/compositing frames while the
+        // bubble is invisible (opacity-hidden by the caller) instead of burning CPU on
+        // Vision segmentation nobody can see the result of.
+        let isVisible = layout.bubbleRect != nil
 
         return ZStack(alignment: .bottom) {
-            PlayerLayerView(player: cameraPlayer)
-                .frame(width: rect.width, height: rect.height)
-                .clipShape(cameraShape(shape))
-
             if let background = camera.background {
-                cameraBackgroundBadge(background)
+                // Real effect rendering, not just a badge — mirrors the recorder's own
+                // live bubble (`CameraPreviewWindowController`) so what the user drags
+                // around here is what export will actually produce.
+                CameraBubbleEffectView(player: player, background: background, isVisible: isVisible)
+                    .frame(width: rect.width, height: rect.height)
+                    .clipShape(cameraShape(shape))
+            } else {
+                PlayerLayerView(player: cameraPlayer)
+                    .frame(width: rect.width, height: rect.height)
+                    .clipShape(cameraShape(shape))
+            }
+
+            if camera.background != nil {
+                cameraBackgroundBadge
             }
         }
         .frame(width: rect.width, height: rect.height)
@@ -162,26 +242,55 @@ public struct PreviewPlayerView: View {
         )
     }
 
-    /// The WYSIWYG preview doesn't render the virtual-background effect itself in v1 (only
-    /// the export pass does — see `CameraEffectCompositor`/`RenderLoopLive`), so this badge
-    /// is the only cue the user gets that a background IS selected and WILL apply at
-    /// export. Non-interactive — it must never eat the bubble's own drag gesture.
-    private func cameraBackgroundBadge(_ background: CameraBackgroundEffect) -> some View {
-        Label(cameraBackgroundBadgeText(background), systemImage: "person.and.background.dotted")
+    /// A tiny icon-only cue that a virtual-background effect is selected — now that
+    /// `CameraBubbleEffectView` renders the effect for real, this is just a hint of WHAT
+    /// kind of layer is under the cursor (rather than the v1 badge-only compromise's text
+    /// label, which explained a compositing gap that no longer exists). Non-interactive —
+    /// must never eat the bubble's own drag gesture.
+    private var cameraBackgroundBadge: some View {
+        Image(systemName: "person.and.background.dotted")
             .font(.caption2)
             .foregroundStyle(.white)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(Capsule().fill(Color.black.opacity(0.78)))
+            .padding(6)
+            .background(Circle().fill(Color.black.opacity(0.78)))
             .padding(.bottom, 6)
             .allowsHitTesting(false)
     }
 
-    private func cameraBackgroundBadgeText(_ background: CameraBackgroundEffect) -> String {
-        switch background {
-        case .blur: "Фон: Размытие"
-        case .color: "Фон: Цвет"
+    // MARK: - Cursor overlay
+
+    /// Draws the recorded-cursor overlay (arrow + optional click-highlight rings) at
+    /// `viewModel.playheadSource`, using the SAME `CursorArrow`/`CursorClickHighlight`
+    /// pure math `RenderLoopLive`'s export compositor draws with `CGContext` — here via a
+    /// SwiftUI `Canvas`/`Path` instead, since the preview is already y-down/top-left
+    /// (SwiftUI's own convention, which is exactly how `CursorArrow.path` is authored) so
+    /// no `CoordinateFlip` is needed, unlike the Core Image export path.
+    private var cursorOverlay: some View {
+        Canvas { context, size in
+            let cursorLayer = viewModel.effectiveCursorLayer
+            let sourceTime = viewModel.playheadSource
+            guard let position = viewModel.cursorTimeline.position(at: sourceTime) else { return }
+
+            if cursorLayer.clickHighlight {
+                let window = TimeRange(start: sourceTime - CursorClickHighlight.duration, end: sourceTime)
+                for click in viewModel.cursorTimeline.clicks(in: window) {
+                    let elapsed = sourceTime - click.t
+                    guard let ring = CursorClickHighlight.state(elapsedSinceClick: elapsed, size: cursorLayer.size) else { continue }
+                    let center = CGPoint(x: click.x * size.width, y: click.y * size.height)
+                    let rect = CGRect(x: center.x - ring.radius, y: center.y - ring.radius,
+                                      width: ring.radius * 2, height: ring.radius * 2)
+                    context.fill(Path(ellipseIn: rect), with: .color(Theme.accent.opacity(ring.alpha)))
+                }
+            }
+
+            let arrowHeight = CursorArrow.baseHeight * cursorLayer.size
+            let tip = CGPoint(x: position.x * size.width, y: position.y * size.height)
+            let arrowPath = Path(CursorArrow.path(size: arrowHeight))
+                .applying(CGAffineTransform(translationX: tip.x, y: tip.y))
+            context.fill(arrowPath, with: .color(.white))
+            context.stroke(arrowPath, with: .color(.black), lineWidth: max(1, arrowHeight * 0.06))
         }
+        .allowsHitTesting(false)
     }
 
     private func fallbackBubbleRect(_ camera: CameraLayer, in size: CGSize) -> CGRect {
@@ -197,6 +306,137 @@ public struct PreviewPlayerView: View {
         case .circle: AnyShape(Circle())
         case .rounded: AnyShape(RoundedRectangle(cornerRadius: 16))
         case .square: AnyShape(Rectangle())
+        }
+    }
+}
+
+// MARK: - Camera bubble virtual-background effect (real rendering, not just a badge)
+
+/// Drives `EditorCameraBubbleCompositor.tick(...)` at the display's refresh rate via
+/// `TimelineView(.animation)` — a SwiftUI-native frame pump, no `CVDisplayLink`/`Timer`
+/// needed. Only actually pumps frames while `isVisible` (the bubble's own time-gating,
+/// see `PreviewPlayerView.cameraBubble`'s doc comment) — invisible-but-mounted (opacity 0,
+/// kept alive to preserve `AVPlayer` identity) must not burn CPU on Vision segmentation
+/// nobody can see.
+private struct CameraBubbleEffectView: View {
+    @ObservedObject var player: PlayerController
+    let background: CameraBackgroundEffect
+    let isVisible: Bool
+
+    @StateObject private var compositor = EditorCameraBubbleCompositor()
+
+    var body: some View {
+        // Qualified `SwiftUI.TimelineView` — this module has its own unrelated
+        // `TimelineView` (the editor's timeline strip, `Views/TimelineView.swift`), which
+        // would otherwise shadow SwiftUI's.
+        SwiftUI.TimelineView(.animation) { _ in
+            // `let _ = pump()` runs the frame pump as a side effect of evaluating this
+            // frame's content — `TimelineView`'s closure re-evaluates at the display's
+            // refresh rate regardless, so this is the frame-pump call the type's doc
+            // comment describes; `EditorCameraBubbleCompositor.tick` only ever mutates its
+            // `@Published cgImage` later, asynchronously, so this never triggers a SwiftUI
+            // "publishing changes from within view updates" warning.
+            let _ = pump()
+            Group {
+                if let cgImage = compositor.cgImage {
+                    Image(decorative: cgImage, scale: 1)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                } else {
+                    Color.black
+                }
+            }
+        }
+    }
+
+    private func pump() {
+        guard isVisible, let output = player.cameraVideoOutput, let cameraPlayer = player.cameraPlayer else { return }
+        compositor.tick(output: output, currentTime: cameraPlayer.currentTime(), background: background)
+    }
+}
+
+/// Composites one camera frame with a `CameraBackgroundEffect` for the editor's WYSIWYG
+/// preview bubble — the SAME `CameraEffectCompositor` (`RenderEngine`) + `PersonSegmentationLive`
+/// combination the live recording bubble (`CameraPreviewWindowController`) and the export
+/// pass (`RenderLoopLive`) both use, so preview/recording/export never visibly disagree
+/// about what an effect looks like. An `ObservableObject` (not a struct) so it survives
+/// across `PreviewPlayerView`'s frequent re-renders via `@StateObject` — `PersonSegmentationLive`
+/// and the mask cache both need to persist between ticks.
+///
+/// `Live`-ish: excluded from the coverage gate as thin AVFoundation/Vision/Core Image IO,
+/// same rationale as `CameraPreviewWindowController`'s own compositor (its closest
+/// relative — the two intentionally share almost the same shape).
+@MainActor
+final class EditorCameraBubbleCompositor: ObservableObject {
+    @Published private(set) var cgImage: CGImage?
+
+    private var isProcessing = false
+    private var lastMask: CIImage?
+    private var frameIndex = 0
+    private var lastBackground: CameraBackgroundEffect?
+    private var hasLoggedFirstFrame = false
+    private let processingQueue = DispatchQueue(label: "editor.camera.bubble.compositor")
+    private let ciContext: CIContext = {
+        if let device = MTLCreateSystemDefaultDevice() { return CIContext(mtlDevice: device) }
+        return CIContext()
+    }()
+    private let segmentation = PersonSegmentationLive()
+
+    /// Pulls the current frame from `output` (`nil` if none is available yet at
+    /// `currentTime` — a normal, silent no-op, not an error) and, if not already busy
+    /// compositing a previous frame, composites and publishes it. Mask recomputed every
+    /// other frame (matches the live bubble's own throttling), reused otherwise.
+    func tick(output: AVPlayerItemVideoOutput, currentTime: CMTime, background: CameraBackgroundEffect) {
+        guard !isProcessing else { return }
+        guard let pixelBuffer = output.copyPixelBuffer(forItemTime: currentTime, itemTimeForDisplay: nil) else { return }
+
+        if background != lastBackground {
+            FileLog.log("EditorCameraBubbleCompositor.tick: background changed to \(Self.describe(background))")
+            lastBackground = background
+            lastMask = nil
+            frameIndex = 0
+            hasLoggedFirstFrame = false
+        }
+
+        isProcessing = true
+        frameIndex += 1
+        let recomputeMask = lastMask == nil || frameIndex.isMultiple(of: 2)
+        let input = UncheckedSendableBox((pixelBuffer: pixelBuffer, background: background,
+                                          cachedMask: lastMask, seg: segmentation))
+        let context = ciContext
+
+        processingQueue.async { [weak self] in
+            let (pixelBuffer, background, cachedMask, seg) = input.value
+            var mask = cachedMask
+            if recomputeMask {
+                mask = seg.mask(for: pixelBuffer)
+                if mask == nil {
+                    FileLog.log("EditorCameraBubbleCompositor.tick: segmentation returned no mask (background=\(Self.describe(background)))")
+                }
+            }
+            let source = CIImage(cvPixelBuffer: pixelBuffer)
+            let composed = CameraEffectCompositor.apply(background, to: source, mask: mask)
+            let cgImage = context.createCGImage(composed, from: composed.extent)
+
+            Task { @MainActor in
+                guard let self else { return }
+                self.isProcessing = false
+                if let mask { self.lastMask = mask }
+                if let cgImage {
+                    self.cgImage = cgImage
+                    if !self.hasLoggedFirstFrame {
+                        self.hasLoggedFirstFrame = true
+                        FileLog.log("EditorCameraBubbleCompositor.tick: first composited frame displayed (background=\(Self.describe(background)))")
+                    }
+                }
+            }
+        }
+    }
+
+    private nonisolated static func describe(_ background: CameraBackgroundEffect) -> String {
+        switch background {
+        case .blur(let intensity): "blur(\(intensity))"
+        case .color(let hex): "color(\(hex))"
         }
     }
 }
@@ -227,10 +467,16 @@ final class PlayerLayerHostView: NSView {
 
 struct PlayerLayerView: NSViewRepresentable {
     let player: AVPlayer
+    /// Defaults to `.resizeAspectFill` (the camera bubble's desired "crop to fill the
+    /// shape" look); `videoLayer(layout:)` overrides it to `.resizeAspect` for the screen
+    /// video, where the geometry is designed to make cropping unnecessary (and undesired
+    /// if it ever did happen — see `PreviewPlayerView.body`'s doc comment on `outputFrame`).
+    var videoGravity: AVLayerVideoGravity = .resizeAspectFill
 
     func makeNSView(context: Context) -> PlayerLayerHostView {
         let view = PlayerLayerHostView()
         view.playerLayer.player = player
+        view.playerLayer.videoGravity = videoGravity
         return view
     }
 
@@ -238,6 +484,7 @@ struct PlayerLayerView: NSViewRepresentable {
         if nsView.playerLayer.player !== player {
             nsView.playerLayer.player = player
         }
+        nsView.playerLayer.videoGravity = videoGravity
     }
 }
 

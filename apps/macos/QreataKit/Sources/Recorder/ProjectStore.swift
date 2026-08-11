@@ -24,13 +24,16 @@ public struct ProjectStore {
     /// `initialCameraLayer`, when non-nil (a camera virtual-background effect was chosen
     /// before recording — see `RecorderViewModel.cameraBackground`), seeds `edit.json`'s
     /// `cameraLayer` directly instead of leaving it `nil` until the user first opens the
-    /// editor's "Камера" section.
-    public func create(at url: URL, manifest: ProjectManifest, initialCameraLayer: CameraLayer? = nil) throws {
+    /// editor's "Камера" section. `initialCursorLayer` does the same for `cursorLayer`
+    /// (see `RecorderViewModel.cursorEnabled`).
+    public func create(at url: URL, manifest: ProjectManifest, initialCameraLayer: CameraLayer? = nil,
+                       initialCursorLayer: CursorLayer? = nil) throws {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         try encoder.encode(manifest).write(to: url.appendingPathComponent("project.json"))
         let state = EditState.initial(duration: manifest.durationSeconds,
                                       now: manifest.createdAt,
-                                      cameraLayer: initialCameraLayer)
+                                      cameraLayer: initialCameraLayer,
+                                      cursorLayer: initialCursorLayer)
         try saveEditState(state, to: url)
     }
 
@@ -56,6 +59,17 @@ public struct ProjectStore {
     /// Writes `cursor.json`.
     public func saveCursorTimeline(_ timeline: CursorTimeline, to url: URL) throws {
         try encoder.encode(timeline).write(to: url.appendingPathComponent("cursor.json"))
+    }
+
+    /// Reads `cursor.json` — the counterpart `saveCursorTimeline` has lacked until now
+    /// (cursor events have always been recorded, but nothing read them back for drawing).
+    /// Throws (rather than defaulting to an empty timeline) on a missing/corrupt file so
+    /// callers that care about the distinction can react to it; callers that just want
+    /// "cursor overlay, if any" (`EditorViewModel`) fall back to an empty timeline
+    /// themselves via `try?`.
+    public func loadCursorTimeline(from url: URL) throws -> CursorTimeline {
+        let data = try Data(contentsOf: url.appendingPathComponent("cursor.json"))
+        return try JSONDecoder().decode(CursorTimeline.self, from: data)
     }
 
     /// Resolves a media file's URL inside the project directory.
