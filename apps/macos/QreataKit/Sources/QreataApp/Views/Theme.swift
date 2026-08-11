@@ -19,6 +19,9 @@ enum Theme {
 
     /// Rich near-black editor window background.
     static let editorBackground = Color(hex: "#141418")
+    /// Preview canvas background — a touch lighter than the surrounding editor window,
+    /// so the preview area reads as a distinct surface (Screen Studio-style).
+    static let canvasBackground = Color(hex: "#1A1A20")
     /// Dark right-panel / timeline strip background, one step up from the editor bg.
     static let sidebarBackground = Color(hex: "#1C1C21")
     /// Slightly elevated surface for cards/pills sitting on top of the editor background.
@@ -42,6 +45,8 @@ enum Theme {
         static let card: CGFloat = 12
         static let swatch: CGFloat = 6
         static let segment: CGFloat = 8
+        /// Effects-panel section cards.
+        static let sectionCard: CGFloat = 10
     }
 
     // MARK: - Typography
@@ -52,6 +57,29 @@ enum Theme {
             .font(.system(size: 11, weight: .semibold))
             .tracking(0.6)
             .foregroundStyle(.tertiary)
+    }
+
+    /// Section header with a leading SF Symbol, used by the effects-panel section cards.
+    static func sectionHeader(_ title: String, icon: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .semibold))
+            sectionHeader(title)
+        }
+        .foregroundStyle(.tertiary)
+    }
+}
+
+// MARK: - Section card container
+
+extension View {
+    /// Effects-panel section container: elevated card (#1C1C21), 10pt radius, 12pt
+    /// padding — purely a styling wrapper, no behavior.
+    func qreataSectionCard() -> some View {
+        self
+            .padding(12)
+            .background(Theme.sidebarBackground)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sectionCard, style: .continuous))
     }
 }
 

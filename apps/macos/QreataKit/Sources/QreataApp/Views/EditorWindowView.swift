@@ -23,32 +23,37 @@ public struct EditorWindowView: View {
     }
 
     public var body: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                ZStack {
-                    Theme.editorBackground
+        VStack(spacing: 0) {
+            EditorToolbar(viewModel: viewModel, exportViewModel: exportViewModel)
 
-                    PreviewPlayerView(viewModel: viewModel, player: player)
-                        .frame(minWidth: 480, minHeight: 270)
-                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-                                .stroke(Theme.hairline, lineWidth: 1)
-                        )
-                        .padding(28)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay(alignment: .bottom) {
-                    transportBar
-                        .padding(.bottom, Theme.Spacing.lg)
-                }
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    ZStack {
+                        Theme.canvasBackground
 
-                TimelineView(viewModel: viewModel, player: player)
+                        PreviewPlayerView(viewModel: viewModel, player: player)
+                            .frame(minWidth: 480, minHeight: 270)
+                            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                                    .stroke(Theme.hairline, lineWidth: 1)
+                            )
+                            .shadow(color: .black.opacity(0.35), radius: 20)
+                            .padding(28)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .bottom) {
+                        TransportBar(viewModel: viewModel, player: player)
+                            .padding(.bottom, Theme.Spacing.lg)
+                    }
+
+                    TimelineView(viewModel: viewModel, player: player)
+                }
+                .background(Theme.editorBackground)
+
+                EffectsPanelView(viewModel: viewModel)
+                    .frame(width: 320)
             }
-            .background(Theme.editorBackground)
-
-            EffectsPanelView(viewModel: viewModel, exportViewModel: exportViewModel)
-                .frame(width: 300)
         }
         .frame(minWidth: 900, minHeight: 600)
         .background(Theme.editorBackground)
@@ -72,42 +77,6 @@ public struct EditorWindowView: View {
             get: { exportViewModel.phase != .idle },
             set: { presented in if !presented { exportViewModel.dismiss() } }
         )
-    }
-
-    /// Floating pill transport control anchored under the preview: circular accent
-    /// play/pause button plus a monospaced elapsed/total time readout.
-    private var transportBar: some View {
-        HStack(spacing: 14) {
-            Button {
-                if player.isPlaying {
-                    player.pause()
-                } else {
-                    player.play()
-                }
-            } label: {
-                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-            }
-            .buttonStyle(.qreataCircularAccent)
-            .keyboardShortcut(.space, modifiers: [])
-
-            Text("\(formatTime(viewModel.playheadEdited)) / \(formatTime(viewModel.editedDuration))")
-                .font(.system(size: 12, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(
-            Capsule(style: .continuous)
-                .fill(Theme.elevatedSurface)
-                .overlay(Capsule(style: .continuous).stroke(Theme.hairline, lineWidth: 1))
-        )
-    }
-
-    private func formatTime(_ seconds: Double) -> String {
-        let clamped = max(0, seconds.isFinite ? seconds : 0)
-        let total = Int(clamped.rounded(.down))
-        return String(format: "%02d:%02d", total / 60, total % 60)
     }
 }
 
