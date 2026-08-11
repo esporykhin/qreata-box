@@ -25,16 +25,29 @@ public struct PreviewPlayerView: View {
 
     public var body: some View {
         GeometryReader { proxy in
-            // Canonical export geometry (`RenderEngine.LayoutMath`), resolved against the
-            // preview's own point size instead of output pixels. `LayoutMath`'s coordinate
-            // space is already top-left/SwiftUI-native (no flip needed here) — that's the
-            // whole point of routing the preview through it: this view stops carrying its
-            // own copy of the padding/radius/zoom-offset/bubble formulas, so preview and
-            // export can never drift apart.
+            // The GeometryReader's canvas has an ARBITRARY aspect (whatever the editor
+            // window happens to be sized to) while the recorded video has the MANIFEST's
+            // aspect — the two agree only by coincidence. `outputFrame` is the
+            // manifest-aspect rect, letterboxed (aspect-fit + centered) inside the canvas;
+            // every export-canon layout computation below is resolved against ITS size,
+            // not the canvas's, and then positioned at its origin. Getting this wrong
+            // (resolving `LayoutMath` against the canvas directly, as an earlier version
+            // did) is what caused the "padding crops instead of scaling" bug: `videoRect`
+            // inherited the canvas's aspect while the video itself keeps the manifest's,
+            // so the player layer's `.resizeAspectFill` gravity cropped instead of
+            // scaling. Export itself was never affected (its output size already equals
+            // the manifest size) — only this preview mapping was wrong.
+            let outputFrame = Self.outputFrame(manifestWidth: viewModel.manifest.width,
+                                                manifestHeight: viewModel.manifest.height,
+                                                in: proxy.size)
+
+            // Canonical export geometry (`RenderEngine.LayoutMath`), resolved against
+            // `outputFrame`'s point size instead of output pixels — `LayoutMath`'s
+            // coordinate space is already top-left/SwiftUI-native (no flip needed here).
             let layout = LayoutMath.frameLayout(atSource: viewModel.playheadSource,
                                                  state: viewModel.state,
-                                                 outputWidth: Int(proxy.size.width),
-                                                 outputHeight: Int(proxy.size.height))
+                                                 outputWidth: Int(outputFrame.width.rounded()),
+                                                 outputHeight: Int(outputFrame.height.rounded()))
 
             ZStack {
                 backgroundLayer
@@ -57,21 +70,60 @@ public struct PreviewPlayerView: View {
                 if let camera = viewModel.state.cameraLayer, let cameraPlayer = player.cameraPlayer,
                    camera.enabled {
                     let visible = layout.bubbleRect != nil
-                    cameraBubble(camera, cameraPlayer: cameraPlayer, layout: layout, in: proxy.size)
+                    cameraBubble(camera, cameraPlayer: cameraPlayer, layout: layout, in: outputFrame.size)
                         .opacity(visible ? 1 : 0)
                         .allowsHitTesting(visible)
                 }
             }
+            // Everything above is laid out in `outputFrame`-LOCAL coordinates (same
+            // convention `LayoutMath`/export use); sizing the `ZStack` to `outputFrame`
+            // and positioning it at its center converts that once, here, instead of every
+            // layer separately. Nothing paints outside this frame — the canvas area around
+            // it (the letterbox bars) shows whatever's behind `PreviewPlayerView` itself
+            // (the editor window's own canvas color, `Theme.canvasBackground` in
+            // `EditorWindowView`), per spec: the project background belongs INSIDE the
+            // output frame, not the window chrome around it.
+            .frame(width: outputFrame.width, height: outputFrame.height)
+            .position(x: outputFrame.midX, y: outputFrame.midY)
             .frame(width: proxy.size.width, height: proxy.size.height)
             .contentShape(Rectangle())
             .onTapGesture { location in
                 guard viewModel.isCreatingZoom else { return }
-                let x = min(100, max(0, location.x / proxy.size.width * 100))
-                let y = min(100, max(0, location.y / proxy.size.height * 100))
+                let localX = location.x - outputFrame.minX
+                let localY = location.y - outputFrame.minY
+                let x = min(100, max(0, localX / outputFrame.width * 100))
+                let y = min(100, max(0, localY / outputFrame.height * 100))
                 viewModel.handleZoomCreationTap(x: x, y: y)
             }
         }
         .clipped()
+    }
+
+    /// Aspect-fits a `manifestWidth`×`manifestHeight` rect into `canvasSize`, centered
+    /// (classic letterbox/pillarbox math). Falls back to filling the whole canvas when
+    /// either size is degenerate (zero manifest dimensions, or a not-yet-laid-out
+    /// `GeometryReader` reporting a zero canvas) rather than dividing by zero.
+    private static func outputFrame(manifestWidth: Int, manifestHeight: Int, in canvasSize: CGSize) -> CGRect {
+        guard manifestWidth > 0, manifestHeight > 0, canvasSize.width > 0, canvasSize.height > 0 else {
+            return CGRect(origin: .zero, size: canvasSize)
+        }
+        let manifestAspect = CGFloat(manifestWidth) / CGFloat(manifestHeight)
+        let canvasAspect = canvasSize.width / canvasSize.height
+
+        let size: CGSize
+        if manifestAspect > canvasAspect {
+            // Manifest is relatively wider than the canvas: width-constrained (letterbox
+            // bars top/bottom).
+            let width = canvasSize.width
+            size = CGSize(width: width, height: width / manifestAspect)
+        } else {
+            // Manifest is relatively taller (or equal): height-constrained (pillarbox
+            // bars left/right).
+            let height = canvasSize.height
+            size = CGSize(width: height * manifestAspect, height: height)
+        }
+        let origin = CGPoint(x: (canvasSize.width - size.width) / 2, y: (canvasSize.height - size.height) / 2)
+        return CGRect(origin: origin, size: size)
     }
 
     // MARK: - Background
@@ -114,7 +166,13 @@ public struct PreviewPlayerView: View {
     /// through at the edges). `cornerRadius` clips *after* the scale/offset so the radius
     /// itself never scales with the zoom — same ordering as the export compositor.
     private func videoLayer(layout: FrameLayout) -> some View {
-        PlayerLayerView(player: player.screenPlayer)
+        // `.resizeAspect`, not the default `.resizeAspectFill` (still used by the camera
+        // bubble below, where cropping-to-fill a circle/square IS the intended look): now
+        // that `videoRect` is resolved against `outputFrame` (manifest aspect), the video
+        // exactly fills it either way — this is defensive, so a future geometry change
+        // scales instead of silently cropping again rather than relying on the aspects
+        // happening to match.
+        PlayerLayerView(player: player.screenPlayer, videoGravity: .resizeAspect)
             .frame(width: layout.videoRect.width, height: layout.videoRect.height)
             .scaleEffect(layout.zoomScale, anchor: .center)
             .offset(x: layout.zoomOffset.x, y: layout.zoomOffset.y)
@@ -367,10 +425,16 @@ final class PlayerLayerHostView: NSView {
 
 struct PlayerLayerView: NSViewRepresentable {
     let player: AVPlayer
+    /// Defaults to `.resizeAspectFill` (the camera bubble's desired "crop to fill the
+    /// shape" look); `videoLayer(layout:)` overrides it to `.resizeAspect` for the screen
+    /// video, where the geometry is designed to make cropping unnecessary (and undesired
+    /// if it ever did happen — see `PreviewPlayerView.body`'s doc comment on `outputFrame`).
+    var videoGravity: AVLayerVideoGravity = .resizeAspectFill
 
     func makeNSView(context: Context) -> PlayerLayerHostView {
         let view = PlayerLayerHostView()
         view.playerLayer.player = player
+        view.playerLayer.videoGravity = videoGravity
         return view
     }
 
@@ -378,6 +442,7 @@ struct PlayerLayerView: NSViewRepresentable {
         if nsView.playerLayer.player !== player {
             nsView.playerLayer.player = player
         }
+        nsView.playerLayer.videoGravity = videoGravity
     }
 }
 
