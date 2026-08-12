@@ -47,11 +47,23 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <string>Qreata записывает звук с микрофона для дорожки голоса в видео.</string>
     <key>NSScreenCaptureDescription</key>
     <string>Qreata записывает содержимое экрана для создания видео.</string>
-    <key>NSSpeechRecognitionUsageDescription</key>
-    <string>Qreata расшифровывает дорожку микрофона в текст с таймкодами, полностью на устройстве.</string>
 </dict>
 </plist>
 PLIST
+
+# Bundle the WhisperKit model + tokenizer for fully offline transcription (see
+# Sources/Transcription/ModelLocation.swift). Vendor/Models/ is gitignored and populated
+# by `scripts/fetch-model.sh` — run that once before packaging a distributable build.
+RESOURCES_DIR="$CONTENTS_DIR/Resources"
+if [ -d "Vendor/Models" ]; then
+    mkdir -p "$RESOURCES_DIR/Models"
+    cp -R "Vendor/Models/." "$RESOURCES_DIR/Models/"
+    echo "Bundled model: $(du -sh "$RESOURCES_DIR/Models" | cut -f1)"
+else
+    echo "warning: Vendor/Models not found — Qreata.app will fall back to downloading the" >&2
+    echo "         transcription model on first use. Run './scripts/fetch-model.sh' first" >&2
+    echo "         to ship a fully offline build." >&2
+fi
 
 # Prefer the stable local "Qreata Dev" identity: TCC permissions are keyed to the
 # code signature, so ad-hoc signing (new random identity every build) makes macOS
