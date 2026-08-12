@@ -53,25 +53,58 @@ final class CameraPreviewWindowController {
     /// (`previewLayer`/`effectLayer`). `rebuildContentLayer()` swaps sublayers of THIS
     /// view's layer, never of `contentContainerView`'s — so it can never touch the pill.
     private var circleContainerView: NSView?
-    private var previewLayer: AVCaptureVideoPreviewLayer?
     private var pillHostingView: NSHostingView<RecordingPillView>?
     private var isBubbleVisible = false
-    /// The session the bubble is currently showing — kept around (not just consumed once
-    /// in `show(session:)`) so `setEffect(_:)` can rebuild the content layer later, when
-    /// the background-switcher pill control cycles the effect mid-recording, without the
-    /// caller having to hand the session back in again.
-    private var currentSession: AVCaptureSession?
 
     private var hudPanel: NSPanel?
 
-    // MARK: - Virtual-background compositor (Task 8)
+    // MARK: - Background picker (Bug: pill's background control unusable)
     //
-    // When `effect` is non-nil, frames come from `updateFrame(_:)` (fed by
+    // The hover pill's background-switcher control used to just cycle through Нет →
+    // Размытие → Цвет → Нет on every click, with no way to see or pick a specific option —
+    // user report: «в кружке, там где выбор фона - невозможно пользоваться. Ни кликнуть
+    // нормально, ни выбрать, все обрезается и т.д.». Root cause of the "обрезается" half:
+    // any expanded control here would have had to live INSIDE `contentContainerView`
+    // (the bubble panel's own content view), which is sized to exactly the circle+pill
+    // bounding box — anything wider/taller than that box would be clipped by the panel's
+    // own bounds, the same class of bug Defect B already fixed for the pill itself. Fixed
+    // by giving the picker its OWN small borderless `NSPanel`, anchored to the bubble panel
+    // but entirely independent of its bounds — it can be any size without ever being cut
+    // off by anything.
+    private var backgroundPickerPanel: NSPanel?
+    private var backgroundPickerHostingView: NSHostingView<BackgroundPickerView>?
+    private var isBackgroundPickerVisible = false
+    /// Closes the picker on any click outside it — the standard "popover" dismissal
+    /// behavior; installed only while the picker is showing (`showBackgroundPicker()`) and
+    /// removed the moment it hides, so it never leaks a global monitor for the rest of the
+    /// bubble's lifetime.
+    private var backgroundPickerClickMonitor: Any?
+
+    // MARK: - Virtual-background compositor
+    //
+    // Every frame — whether `effect` is set or `nil` — comes from `updateFrame(_:)` (fed by
     // `CameraTrackRecorderLive.previewFrameHandler` via `SessionHandleLive`/
-    // `RecorderViewModel.cameraFrameSink`) instead of `AVCaptureVideoPreviewLayer` —
+    // `RecorderViewModel.cameraFrameSink`, ultimately `CameraSessionHubLive`'s single
+    // always-attached `AVCaptureVideoDataOutput`). When `effect` is non-nil, the frame is
     // composited through the SAME `CameraEffectCompositor` math `RenderLoopLive` uses for
-    // export, so the live bubble and the exported video never visibly disagree. When
-    // `effect` is nil, `previewLayer` (the original path) is used untouched.
+    // export, so the live bubble and the exported video never visibly disagree; when `effect`
+    // is `nil`, the downscaled frame is displayed AS-IS (no mask, no Vision, no compositing
+    // cost) — see `updateFrame(_:)`'s doc comment.
+    //
+    // ROOT CAUSE this replaced (Bug: toggling the bubble background killed the recording):
+    // this used to switch between TWO capture-graph topologies — a plain
+    // `AVCaptureVideoPreviewLayer(session:)` for "no effect" and this compositor path for an
+    // active effect — and `rebuildContentLayer()` constructed/released that preview layer on
+    // every toggle, INCLUDING mid-recording. Attaching (or releasing) a preview layer
+    // reconfigures the capture graph exactly like `addOutput`/`removeOutput` does, and
+    // AVFoundation responds to an in-flight graph reconfiguration by finalizing whatever
+    // `AVCaptureMovieFileOutput` is currently writing — a live repro
+    // (`~/Library/Logs/Qreata/qreata.log`) caught `performCycleBackground: nil -> blur(0.7)`
+    // immediately followed by an unrequested `didFinishRecordingTo`, cutting a ~22s take to
+    // 6.96s. There is now exactly ONE render path, driven entirely off the hub's video-data
+    // output frames, so an effect toggle never touches `AVCaptureSession` at all — see
+    // `CaptureGraphLock` (Recorder module) for the structural backstop against a future
+    // regression here.
 
     /// The effect chosen for this bubble session — read once, at `show(session:)` time,
     /// from `viewModel.cameraBackground`; not re-read while showing (the setup screen
@@ -275,11 +308,17 @@ final class CameraPreviewWindowController {
         panel.orderFrontRegardless()
     }
 
+    /// `session` is accepted (and required by `present(session:)`'s public shape, which
+    /// `CameraTrackRecorderLive.previewAttachment` feeds a real session into) but
+    /// deliberately NOT stored — this bubble no longer builds anything off the
+    /// `AVCaptureSession` directly (no `AVCaptureVideoPreviewLayer`), only off frames handed
+    /// to `updateFrame(_:)`. Keeping the parameter (rather than dropping it) preserves the
+    /// "there IS a live session" signal in the call site even though this method has no use
+    /// for it itself.
     private func show(session: AVCaptureSession) {
         let panel = self.panel ?? makePanel()
         self.panel = panel
         isBubbleVisible = true
-        currentSession = session
         effect = viewModel?.cameraBackground
         resetEffectState()
         let scale = panel.screen?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
@@ -296,39 +335,16 @@ final class CameraPreviewWindowController {
         startStallWatchdog()
     }
 
-    /// Cycles the camera bubble's virtual-background effect (Нет → Размытие → Цвет →
-    /// Нет, fixed defaults: blur 0.7, color `#141418`) — called from the hover pill's
-    /// background-switcher button. Updates the live compositor immediately (rebuilds the
-    /// content layer if the nil/non-nil-ness of the effect changed) AND
-    /// `RecorderViewModel.cameraBackground` (so the recorded project's initial
-    /// `cameraLayer.background` carries the final choice — see `RecorderViewModel
-    /// .setCameraBackground(_:)`'s doc comment).
-    private func performCycleBackground() {
-        let next = Self.nextBackground(after: effect)
-        FileLog.log("CameraPreviewWindowController.performCycleBackground: \(Self.describe(effect)) -> \(Self.describe(next))")
-        setEffect(next)
-        viewModel?.setCameraBackground(next)
-    }
-
-    private static func nextBackground(after effect: CameraBackgroundEffect?) -> CameraBackgroundEffect? {
-        switch effect {
-        case .none: return .blur(intensity: 0.7)
-        case .blur: return .color(hex: "#141418")
-        case .color: return nil
-        }
-    }
-
-    /// Applies a new effect to the already-showing bubble: rebuilds the content layer
-    /// (switching between the plain `AVCaptureVideoPreviewLayer` path and the composited
-    /// `CALayer` path, or just resetting mask/frame state if both old and new are
-    /// non-nil-but-different) and resets throttling state so the next frame recomputes a
-    /// fresh mask rather than reusing one from the old effect. A no-op when the bubble
-    /// isn't currently shown, or the effect isn't actually changing.
+    /// Applies a new effect to the already-showing bubble: only resets compositor
+    /// throttling state (mask cache, frame counters) so the next frame recomputes a fresh
+    /// mask rather than reusing one from the old effect — see `rebuildContentLayer()`'s doc
+    /// comment for why this NO LONGER touches the content layer or the capture session at
+    /// all (that's the whole point of the fix). A no-op when the bubble isn't currently
+    /// shown, or the effect isn't actually changing.
     private func setEffect(_ newEffect: CameraBackgroundEffect?) {
         guard isBubbleVisible, effect != newEffect else { return }
         effect = newEffect
         resetEffectState()
-        rebuildContentLayer()
     }
 
     private func resetEffectState() {
@@ -339,42 +355,143 @@ final class CameraPreviewWindowController {
         hasLoggedFirstEffectFrame = false
     }
 
-    /// Builds whichever content layer the current `effect` needs and swaps it in — shared
-    /// by `show(session:)` (first display) and `setEffect(_:)` (mid-recording switch).
-    ///
-    /// Defect A fix: this used to wipe EVERY sublayer of the panel's content view (`panel
-    /// .contentView?.layer?.sublayers?.forEach { $0.removeFromSuperlayer() }`). Because
-    /// `pillHostingView` was a SUBVIEW of that same content view, AppKit backs it with its
-    /// own `CALayer` that becomes one of those sublayers too — so toggling the effect
-    /// silently detached the pill's backing layer from the layer tree, permanently, with no
-    /// code path that ever re-added it. The pill's NSView stayed in the view hierarchy
-    /// (hit-testing/tracking looked fine on paper) but nothing visible ever rendered again,
-    /// which is exactly "controls stop appearing after turning the background off" from the
-    /// bug report. Fixed by only ever touching the two layers THIS method owns
-    /// (`previewLayer`/`effectLayer`), added to a dedicated masked `circleContainerView`
-    /// that holds nothing else — never the shared container that also hosts the pill.
-    private func rebuildContentLayer() {
-        guard let circleContainerView, let currentSession else { return }
-        previewLayer?.removeFromSuperlayer()
-        effectLayer?.removeFromSuperlayer()
-        previewLayer = nil
-        effectLayer = nil
+    // MARK: - Background picker (implementation)
 
-        if effect != nil {
-            // Effect active: driven by `updateFrame(_:)` off `videoDataOutput`'s frames
-            // instead — see this type's "Virtual-background compositor" doc comment.
-            let layer = CALayer()
-            layer.frame = CGRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter)
-            layer.contentsGravity = .resizeAspectFill
-            circleContainerView.layer?.addSublayer(layer)
-            effectLayer = layer
+    /// Bound to the hover pill's background-switcher button — opens the picker if it's
+    /// closed, closes it if it's already open (a plain toggle, matching how the pill's own
+    /// pause/stop/etc. buttons behave).
+    private func performToggleBackgroundPicker() {
+        if isBackgroundPickerVisible {
+            hideBackgroundPicker()
         } else {
-            let layer = AVCaptureVideoPreviewLayer(session: currentSession)
-            layer.videoGravity = .resizeAspectFill
-            layer.frame = CGRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter)
-            circleContainerView.layer?.addSublayer(layer)
-            previewLayer = layer
+            showBackgroundPicker()
         }
+    }
+
+    /// Builds (or reuses) the picker's own small borderless panel and shows it anchored to
+    /// the bubble panel, sized to its SwiftUI content's natural fitting size — never clipped
+    /// by anything, since it's a top-level window of its own.
+    private func showBackgroundPicker() {
+        guard let bubblePanel = panel else { return }
+        let hosting: NSHostingView<BackgroundPickerView>
+        if let existing = backgroundPickerHostingView {
+            hosting = existing
+            hosting.rootView = makeBackgroundPickerView()
+        } else {
+            hosting = NSHostingView(rootView: makeBackgroundPickerView())
+            backgroundPickerHostingView = hosting
+        }
+
+        let pickerPanel = backgroundPickerPanel ?? makeBackgroundPickerPanel(hosting: hosting)
+        backgroundPickerPanel = pickerPanel
+
+        let size = hosting.fittingSize
+        hosting.frame = NSRect(origin: .zero, size: size)
+        pickerPanel.setContentSize(size)
+        positionBackgroundPicker(pickerPanel, anchorTo: bubblePanel, size: size)
+        pickerPanel.orderFrontRegardless()
+        isBackgroundPickerVisible = true
+        installBackgroundPickerClickMonitor()
+    }
+
+    private func hideBackgroundPicker() {
+        guard isBackgroundPickerVisible else { return }
+        backgroundPickerPanel?.orderOut(nil)
+        isBackgroundPickerVisible = false
+        removeBackgroundPickerClickMonitor()
+    }
+
+    private func makeBackgroundPickerView() -> BackgroundPickerView {
+        BackgroundPickerView(current: effect) { [weak self] newEffect in
+            self?.applyBackgroundSelection(newEffect)
+        }
+    }
+
+    /// Selecting an option in the picker applies it immediately (both the live compositor,
+    /// via `setEffect(_:)`, and `RecorderViewModel.cameraBackground` so the recorded
+    /// project's initial `cameraLayer.background` carries the final choice) and refreshes
+    /// the picker's own checkmark in place — the picker deliberately stays open after a
+    /// selection (closed only by clicking outside it, or the toggle button again) so
+    /// switching between a couple of options doesn't mean reopening the picker every time.
+    private func applyBackgroundSelection(_ newEffect: CameraBackgroundEffect?) {
+        FileLog.log("CameraPreviewWindowController.applyBackgroundSelection: \(Self.describe(effect)) -> \(Self.describe(newEffect))")
+        setEffect(newEffect)
+        viewModel?.setCameraBackground(newEffect)
+        backgroundPickerHostingView?.rootView = makeBackgroundPickerView()
+    }
+
+    /// Flat light panel per Theme.Launcher's web canon (`#F7F3EE` background, white cards,
+    /// `#191919` text, `#F43F5E` accent, 16pt radius, no gradients) — deliberately styled
+    /// like the rest of the launcher's flat UI, not the bubble's own dark hover pill, since
+    /// this is effectively a mini settings surface, not a video overlay control.
+    private func makeBackgroundPickerPanel(hosting: NSHostingView<BackgroundPickerView>) -> NSPanel {
+        let pickerPanel = NSPanel(contentRect: .zero,
+                                   styleMask: [.borderless, .nonactivatingPanel],
+                                   backing: .buffered,
+                                   defer: false)
+        pickerPanel.isOpaque = false
+        pickerPanel.backgroundColor = .clear
+        pickerPanel.hasShadow = true
+        pickerPanel.level = .floating
+        pickerPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        pickerPanel.contentView = hosting
+        return pickerPanel
+    }
+
+    /// Anchors the picker just above the bubble panel (the bubble itself defaults to the
+    /// bottom-right of the screen — see `positionBottomRight` — so "above" is almost always
+    /// the direction with room), horizontally aligned to the bubble's left edge, clamped to
+    /// stay fully on-screen either way. Being a separate window, nothing here can ever clip
+    /// its content — the clamping is purely about not drifting off the visible screen area.
+    private func positionBackgroundPicker(_ pickerPanel: NSPanel, anchorTo bubblePanel: NSPanel, size: NSSize) {
+        let bubbleFrame = bubblePanel.frame
+        let gap: CGFloat = 8
+        var origin = NSPoint(x: bubbleFrame.minX, y: bubbleFrame.maxY + gap)
+        if let screenFrame = bubblePanel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame {
+            origin.x = min(max(origin.x, screenFrame.minX + 8), screenFrame.maxX - size.width - 8)
+            if origin.y + size.height > screenFrame.maxY {
+                origin.y = screenFrame.maxY - size.height - 8
+            }
+            origin.y = max(origin.y, screenFrame.minY + 8)
+        }
+        pickerPanel.setFrameOrigin(origin)
+    }
+
+    private func installBackgroundPickerClickMonitor() {
+        removeBackgroundPickerClickMonitor()
+        backgroundPickerClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            self?.hideBackgroundPicker()
+        }
+    }
+
+    private func removeBackgroundPickerClickMonitor() {
+        if let backgroundPickerClickMonitor {
+            NSEvent.removeMonitor(backgroundPickerClickMonitor)
+        }
+        backgroundPickerClickMonitor = nil
+    }
+
+    /// Builds the bubble's ONE content layer, once — called by `show(session:)` (first
+    /// display) only. `setEffect(_:)` (mid-recording effect toggle) deliberately does NOT
+    /// call this anymore: it only needs to reset compositor state (`resetEffectState()`),
+    /// because the same `effectLayer` renders both "no effect" and an active effect (see
+    /// this type's "Virtual-background compositor" doc comment) — there is no longer a
+    /// second capture-graph-touching layer type to swap in.
+    ///
+    /// Defect A fix (still true, kept for the historical record): this used to wipe EVERY
+    /// sublayer of the panel's content view (`panel.contentView?.layer?.sublayers?.forEach
+    /// { $0.removeFromSuperlayer() }`), which silently detached the pill's own backing layer
+    /// (a subview of that same content view) with no code path that ever re-added it. Fixed
+    /// by only ever touching the one layer THIS method owns (`effectLayer`), added to a
+    /// dedicated masked `circleContainerView` that holds nothing else — never the shared
+    /// container that also hosts the pill.
+    private func rebuildContentLayer() {
+        guard let circleContainerView, effectLayer == nil else { return }
+        let layer = CALayer()
+        layer.frame = CGRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter)
+        layer.contentsGravity = .resizeAspectFill
+        circleContainerView.layer?.addSublayer(layer)
+        effectLayer = layer
     }
 
     private nonisolated static func describe(_ effect: CameraBackgroundEffect?) -> String {
@@ -425,15 +542,22 @@ final class CameraPreviewWindowController {
             return
         }
 
-        guard let effect, let layer = effectLayer, !isProcessingFrame else { return }
+        // No `let effect` unwrap here anymore — `effect == nil` ("no background") renders
+        // through this SAME path now, just without a mask/Vision cost (see below). Only
+        // `effectLayer` (built once by `rebuildContentLayer()` in `show(session:)`) and the
+        // backpressure flag gate whether a frame is accepted.
+        guard let layer = effectLayer, !isProcessingFrame else { return }
+        let effect = self.effect
         lastAcceptedFrameAt = now
         isProcessingFrame = true
         processingStartedAt = Date()
         frameIndex += 1
-        // Only kick a recompute if one isn't already in flight — Vision itself is the slow
-        // part, so an overlapping second call would just contend with the first, not
-        // produce a fresher mask any sooner.
-        let shouldRecomputeMask = !isMaskRecomputing
+        // Only kick a Vision recompute if an effect is actually active — "no background"
+        // never needs a person/background mask at all, so skip Vision entirely rather than
+        // computing a mask nothing will use. Also only if one isn't already in flight —
+        // Vision itself is the slow part, so an overlapping second call would just contend
+        // with the first, not produce a fresher mask any sooner.
+        let shouldRecomputeMask = effect != nil && !isMaskRecomputing
             && (lastMask == nil || frameIndex.isMultiple(of: Self.maskRecomputeFrameInterval))
         if shouldRecomputeMask { isMaskRecomputing = true }
         // None of `CVPixelBuffer`, `CameraBackgroundEffect`, `PersonSegmentationLive`, or
@@ -498,10 +622,12 @@ final class CameraPreviewWindowController {
 
             // Composite THIS frame immediately with whatever mask is already cached — never
             // wait on a fresh Vision pass (see this method's doc comment). `cachedMask` may
-            // be several frames stale; that's the intended trade.
+            // be several frames stale; that's the intended trade. When `effect` is `nil`
+            // ("no background"), skip the compositor entirely — the downscaled source frame
+            // IS the display frame, no mask/blend cost at all.
             let compositeStart = CFAbsoluteTimeGetCurrent()
             let source = CIImage(cvPixelBuffer: smallBuffer)
-            let composed = CameraEffectCompositor.apply(effect, to: source, mask: cachedMask)
+            let composed = effect.map { CameraEffectCompositor.apply($0, to: source, mask: cachedMask) } ?? source
             displayBuffer = renderer.renderForDisplay(composed, context: context)
             compositeMillis = (CFAbsoluteTimeGetCurrent() - compositeStart) * 1000
 
@@ -662,29 +788,21 @@ final class CameraPreviewWindowController {
         stallBadgeView = hosting
     }
 
-    /// Just hides the panel — deliberately does NOT touch `previewLayer.session`.
+    /// Just hides the panel — deliberately does NOT touch `CameraSessionHubLive`'s session
+    /// or its video-data output in any way.
     ///
-    /// An earlier version eagerly cleared it here (`previewLayer.session = nil`, then
-    /// removed the layer from its superlayer) to neutralize a stop-hang hypothesis: the
-    /// preview layer sharing `CameraTrackRecorderLive`'s `AVCaptureSession` might keep
-    /// that session's graph busy and make `AVCaptureMovieFileOutput.stopRecording()`'s
-    /// delegate callback behave differently. That hypothesis is now proven not just
-    /// unnecessary but actively harmful: detaching the layer from a session that's still
-    /// recording is itself a capture-graph reconfiguration event, and a live repro caught
-    /// it triggering exactly the kind of early `AVCaptureMovieFileOutput` finalize this
-    /// whole recorder has been chasing (in that repro the finalize happened to be benign —
-    /// a complete file — but the underlying mechanism is exactly the "reconfiguring an
-    /// active session's graph can finalize the movie output" class of bug that motivated
-    /// `CameraTrackRecorderLive.attachPreviewIfNeeded`'s reordering in the first place, so
-    /// there is no reason to court it here too). The layer is simply replaced wholesale
-    /// the next time `show(session:)` runs (which already clears old sublayers first) —
-    /// or, if the camera track itself is being torn down, dies along with the session/app
-    /// state naturally. No explicit detach needed.
+    /// This bubble no longer owns any `AVCaptureVideoPreviewLayer`/session-graph state at
+    /// all (see this type's "Virtual-background compositor" doc comment for why) — hiding
+    /// is purely a panel/watchdog concern. `effectLayer` is left alone; either the camera
+    /// track is still recording (in which case the graph must stay untouched — see
+    /// `CaptureGraphLock`) or it's tearing down on its own, naturally, with no explicit
+    /// detach needed here.
     private func hide() {
         isBubbleVisible = false
         panel?.orderOut(nil)
         setPillVisible(false, animated: false)
         stopStallWatchdog()
+        hideBackgroundPicker()
     }
 
     /// Builds the panel's permanent view scaffold: a top-level, UNCLIPPED container
@@ -743,7 +861,7 @@ final class CameraPreviewWindowController {
             onRestart: { [weak self] in self?.performRestartWithConfirm() },
             // `nil` on the camera-OFF standalone HUD pill (`makeHUDPanel`) — there's no
             // camera video for a background effect to apply to there.
-            onCycleBackground: { [weak self] in self?.performCycleBackground() })
+            onOpenBackgroundPicker: { [weak self] in self?.performToggleBackgroundPicker() })
         let hosting = NSHostingView(rootView: pill)
         hosting.alphaValue = 0
         container.addSubview(hosting)
@@ -936,16 +1054,13 @@ private struct RecordingPillView: View {
     /// panel stopped rendering recording-state UI at all (see `LauncherWindowController`'s
     /// auto-hide-on-recording behavior).
     let onRestart: () -> Void
-    /// Cycles the camera bubble's virtual-background effect. `nil` hides the control
-    /// entirely — the camera-OFF standalone HUD pill (`CameraPreviewWindowController
+    /// Opens (or closes) the anchored background-picker panel — see
+    /// `CameraPreviewWindowController`'s "Background picker" section. `nil` hides the
+    /// control entirely — the camera-OFF standalone HUD pill (`CameraPreviewWindowController
     /// .makeHUDPanel`) has no camera video for an effect to apply to.
-    var onCycleBackground: (() -> Void)?
+    var onOpenBackgroundPicker: (() -> Void)?
 
     @State private var elapsed: Double = 0
-    /// Briefly shows the new mode's label next to the background-switcher icon after it's
-    /// tapped, then fades it back out — the icon alone doesn't say WHICH of the three
-    /// modes is now active.
-    @State private var backgroundFlashVisible = false
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     /// Defect B: this used to be drawn INSIDE the circular bubble, so its ~6 tiny glyphs
@@ -984,14 +1099,8 @@ private struct RecordingPillView: View {
             .buttonStyle(.plain)
             .help("Отмена")
 
-            if let onCycleBackground {
-                if backgroundFlashVisible {
-                    Text(backgroundLabelText)
-                        .font(.system(size: 10, weight: .medium))
-                        .transition(.opacity)
-                }
-
-                Button(action: { cycleBackground(onCycleBackground) }) {
+            if let onOpenBackgroundPicker {
+                Button(action: onOpenBackgroundPicker) {
                     iconTapTarget(systemName: "person.and.background.dotted")
                 }
                 .buttonStyle(.plain)
@@ -1070,13 +1179,125 @@ private struct RecordingPillView: View {
         }
     }
 
-    private func cycleBackground(_ action: () -> Void) {
-        action()
-        withAnimation { backgroundFlashVisible = true }
-        Task {
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
-            withAnimation { backgroundFlashVisible = false }
+}
+
+/// The bubble's background picker — flat light card per Theme.Launcher's web canon (`#F7F3EE`
+/// background, white option rows, `#191919` text, `#F43F5E` accent, 16pt radius, no
+/// gradients/glows anywhere). Shown in its own anchored `NSPanel`
+/// (`CameraPreviewWindowController.showBackgroundPicker()`) rather than inside the bubble's
+/// own circular/pill panel, so nothing here is ever clipped — the whole point of this
+/// picker existing (see that section's doc comment for the "обрезается" root cause).
+///
+/// Every row is a real, individually-hit-testable SwiftUI `Button` — real color swatches
+/// (filled `Circle`s, not a monochrome `NSMenu` glyph — see `LauncherIdleView.colorSwatchRow`'s
+/// doc comment for why an `NSMenu` item specifically can't tint icons), an obvious hover
+/// highlight on every option, and a checkmark on whichever one is currently active.
+private struct BackgroundPickerView: View {
+    let current: CameraBackgroundEffect?
+    let onSelect: (CameraBackgroundEffect?) -> Void
+
+    /// Same five presets `LauncherIdleView.cameraBackgroundColorPresets` offers on the
+    /// pre-recording setup screen — one shared palette across both pickers.
+    private static let colorPresets = ["#191919", "#0F172A", "#F43F5E", "#FFFFFF", "#1E293B"]
+    /// Fixed default intensity, matching the bubble's old cycle-button default.
+    private static let defaultBlurIntensity = 0.7
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Фон камеры")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.Launcher.textMuted)
+
+            VStack(spacing: 6) {
+                PickerOptionRow(title: "Без фона", isSelected: current == nil) {
+                    onSelect(nil)
+                }
+                PickerOptionRow(title: "Размытие", isSelected: isBlur) {
+                    onSelect(.blur(intensity: Self.defaultBlurIntensity))
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Цвет")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.Launcher.textMuted)
+                HStack(spacing: 10) {
+                    ForEach(Self.colorPresets, id: \.self) { hex in
+                        colorSwatch(hex: hex)
+                    }
+                }
+            }
         }
+        .padding(16)
+        .frame(width: 224, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Theme.Launcher.background)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Theme.Launcher.line, lineWidth: 1)
+        )
+    }
+
+    private var isBlur: Bool {
+        if case .blur = current { return true }
+        return false
+    }
+
+    private func colorSwatch(hex: String) -> some View {
+        let isSelected: Bool = {
+            if case .color(let currentHex) = current { return currentHex.caseInsensitiveCompare(hex) == .orderedSame }
+            return false
+        }()
+        return Button {
+            onSelect(.color(hex: hex))
+        } label: {
+            Circle()
+                .fill(Color(hex: hex))
+                .frame(width: 28, height: 28)
+                .overlay(
+                    Circle().stroke(isSelected ? Theme.Launcher.accent : Theme.Launcher.line,
+                                    lineWidth: isSelected ? 2 : 1)
+                )
+        }
+        .buttonStyle(.plain)
+        .help(hex)
+    }
+}
+
+/// One clickable row inside `BackgroundPickerView` — full-width hit target (not just the
+/// text glyphs), an obvious hover background, and a checkmark when it's the active option.
+private struct PickerOptionRow: View {
+    let title: String
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Theme.Launcher.textPrimary)
+                Spacer()
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Theme.Launcher.accent)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(isHovering ? Theme.Launcher.accentSoft : Theme.Launcher.surface)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
     }
 }
 

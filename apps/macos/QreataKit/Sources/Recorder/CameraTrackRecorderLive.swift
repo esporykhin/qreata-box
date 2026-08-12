@@ -50,6 +50,15 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
         /// that still produced a complete file). `stop()` surfaces a non-nil value here as
         /// `writerFailed`.
         var unexpectedFinishError: Error?
+        /// The URL `start()` was originally asked to record into — kept around (not just
+        /// consumed once) so an unexpected mid-recording finalize (`didFinishRecordingTo`
+        /// firing with `stopWasRequested == false`) can attempt to restart recording into a
+        /// CONTINUATION file rather than just losing everything after that point.
+        var originalOutputURL: URL?
+        /// How many continuation files have been started so far after an anomaly — feeds
+        /// `RecordingContinuation.continuationURL(for:attempt:)` so repeated anomalies don't
+        /// collide on the same filename.
+        var continuationAttempt = 0
     }
 
     private let stateLock = NSLock()
@@ -153,7 +162,12 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
         // launcher preview (or the next recording) picks it right back up with no fresh
         // device negotiation. This is the crux of the warm-start fix.
         await CameraSessionHubLive.shared.detachMovieOutput()
-        await MainActor.run { CameraSessionHubLive.shared.frameHandler = nil }
+        await MainActor.run {
+            CameraSessionHubLive.shared.frameHandler = nil
+            // Structural immutability guard: the graph is free to mutate again now that
+            // recording has actually stopped. Idempotent — safe even if never locked.
+            CameraSessionHubLive.shared.unlockGraphForRecording()
+        }
         self.movieOutput = nil
         if let unexpectedFinishError = withLockedState({ $0.unexpectedFinishError }) {
             FileLog.log("CameraTrackRecorderLive.stop: surfacing earlier unexpected finalize as failure: \(String(describing: unexpectedFinishError))")
@@ -179,6 +193,14 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
             }
         }
         let startCallAt = CACurrentMediaTime()
+        // Structural immutability guard (Bug: background-toggle-kills-recording): lock the
+        // shared hub's session graph exactly here, right before AVFoundation actually begins
+        // writing — `CameraSessionHubLive.reconfigure`/`stop` refuse any further graph
+        // mutation until `unlockGraphForRecording()` in `stop()`/`cleanUpAfterStartFailure`
+        // below. See `CaptureGraphLock`'s doc comment for the confirmed root cause this
+        // closes off.
+        await MainActor.run { CameraSessionHubLive.shared.lockGraphForRecording() }
+        withLockedState { $0.originalOutputURL = outputURL }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             withLockedState {
                 $0.startContinuation = continuation
@@ -218,6 +240,7 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
     /// (the launcher preview) might still be using.
     private func cleanUpAfterStartFailure(outputURL: URL) async {
         await CameraSessionHubLive.shared.detachMovieOutput()
+        await MainActor.run { CameraSessionHubLive.shared.unlockGraphForRecording() }
         movieOutput = nil
         withLockedState { $0 = MutableState() }
         try? FileManager.default.removeItem(at: outputURL)
@@ -287,22 +310,72 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
         }
 
         // Neither continuation was set: the movie output finalized entirely on its own,
-        // without `stop()` ever being called. This alone is not proof anything went
-        // wrong — a live repro showed this firing with a full-length, fully-written
-        // `camera.mp4` and `error` set to AVFoundation's documented benign case (see
-        // `isSuccessfulFinish`'s doc comment) — a graph reconfiguration event can
-        // legitimately finalize a *complete* file this way. Only a finalize that ISN'T the
-        // documented benign case remains a stored error.
+        // without `stop()` ever being called. Confirmed root cause of the
+        // background-toggle-kills-recording bug: a live repro showed THIS firing right after
+        // `performCycleBackground`, `stopWasRequested=false`, with
+        // `AVErrorRecordingSuccessfullyFinishedKey == true` (AVFoundation's documented
+        // "benign" case) — the file itself was complete, but the RECORDING the user asked
+        // for was NOT: it lost everything from that point on. An unrequested finalize is
+        // ALWAYS an anomaly worth surfacing loudly, even when AVFoundation calls it
+        // "successful" — this no longer swallows that case as silent success. Every branch
+        // below also tries to keep the take alive by restarting into a continuation file.
         if !stopWasRequested {
             if let error, !isSuccessfulFinish(error) {
-                FileLog.log("CameraTrackRecorderLive.fileOutput: camera recording ended unexpectedly: \(String(describing: error))")
+                FileLog.log("CameraTrackRecorderLive.fileOutput: ANOMALY — camera recording ended unexpectedly: \(String(describing: error))")
                 withLockedState { $0.unexpectedFinishError = error }
             } else if error == nil {
-                FileLog.log("CameraTrackRecorderLive.fileOutput: camera recording ended unexpectedly with no error — treating as failure")
+                FileLog.log("CameraTrackRecorderLive.fileOutput: ANOMALY — camera recording ended unexpectedly with no error — treating as failure")
                 withLockedState { $0.unexpectedFinishError = RecordingError.writerFailed("recording ended unexpectedly") }
             } else {
-                FileLog.log("CameraTrackRecorderLive.fileOutput: finalize benign (successfully finished), файл полный")
+                FileLog.log("""
+                    CameraTrackRecorderLive.fileOutput: ANOMALY — recording finalized itself \
+                    without stop() being called (AVFoundation reports this file as complete, \
+                    but the take was cut short); attempting a continuation recording
+                    """)
             }
+            attemptAnomalyRestart()
+        }
+    }
+
+    /// Best-effort self-heal for an unrequested mid-recording finalize (see
+    /// `fileOutput(_:didFinishRecordingTo:...)`'s doc comment): if the shared hub session is
+    /// still running, ask it for its (still-attached, reusable) movie output and start a
+    /// FRESH `startRecording(to:)` into a continuation file, so the take keeps capturing
+    /// rather than silently ending. This does not (and cannot) recover the gap between the
+    /// unexpected finalize and this restart, and does not stitch the continuation file back
+    /// together with the original — that stitching is left to the editor/export pipeline,
+    /// which already has to reason about multiple clips. If the hub isn't running, or
+    /// re-attaching fails, this just logs loudly and gives up — `stop()` still surfaces
+    /// `unexpectedFinishError` (when set) as a thrown error either way.
+    private func attemptAnomalyRestart() {
+        guard let originalOutputURL = withLockedState({ $0.originalOutputURL }) else {
+            FileLog.log("CameraTrackRecorderLive.attemptAnomalyRestart: no original output URL recorded, cannot continue")
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard CameraSessionHubLive.shared.isRunning else {
+                FileLog.log("CameraTrackRecorderLive.attemptAnomalyRestart: hub session no longer running, giving up")
+                return
+            }
+            guard let output = await CameraSessionHubLive.shared.attachMovieOutput() else {
+                FileLog.log("CameraTrackRecorderLive.attemptAnomalyRestart: no movie output available, giving up")
+                return
+            }
+            guard !output.isRecording else {
+                // Already recording again (e.g. a legitimate `stop()`/restart raced this) —
+                // nothing to do.
+                return
+            }
+            let attempt = self.withLockedState { state -> Int in
+                state.continuationAttempt += 1
+                return state.continuationAttempt
+            }
+            let continuationURL = RecordingContinuation.continuationURL(for: originalOutputURL, attempt: attempt)
+            try? FileManager.default.removeItem(at: continuationURL)
+            self.movieOutput = output
+            FileLog.log("CameraTrackRecorderLive.attemptAnomalyRestart: restarting into \(continuationURL.lastPathComponent)")
+            output.startRecording(to: continuationURL, recordingDelegate: self)
         }
     }
 
@@ -313,5 +386,19 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
     private func isSuccessfulFinish(_ error: Error) -> Bool {
         let nsError = error as NSError
         return (nsError.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool) ?? false
+    }
+}
+
+/// Pure filename math for `CameraTrackRecorderLive.attemptAnomalyRestart` — no I/O, no
+/// AVFoundation, so it's unit-testable on its own. `camera.mp4` + attempt 1 →
+/// `camera-continued-1.mp4`, attempt 2 → `camera-continued-2.mp4`, etc., so repeated
+/// anomalies in the same take never collide on the same filename.
+enum RecordingContinuation {
+    static func continuationURL(for baseURL: URL, attempt: Int) -> URL {
+        let ext = baseURL.pathExtension
+        let base = baseURL.deletingPathExtension().lastPathComponent
+        let dir = baseURL.deletingLastPathComponent()
+        let name = ext.isEmpty ? "\(base)-continued-\(attempt)" : "\(base)-continued-\(attempt).\(ext)"
+        return dir.appendingPathComponent(name)
     }
 }
