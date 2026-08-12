@@ -64,4 +64,26 @@ final class SegmentPostProcessingTests: XCTestCase {
         let raw = [TranscriptSegment(start: 0, end: 0.1, text: "hi")]
         XCTAssertEqual(SegmentPostProcessing.process(raw), raw)
     }
+
+    func testStripsWhisperControlMarkersFromText() {
+        let raw = "<|startoftranscript|><|ru|><|transcribe|><|0.00|> Раз, два, три.<|7.00|><|endoftext|>"
+        XCTAssertEqual(SegmentPostProcessing.stripSpecialTokens(raw), " Раз, два, три.")
+    }
+
+    func testStripKeepsPlainTextUntouched() {
+        XCTAssertEqual(SegmentPostProcessing.stripSpecialTokens("Раз, два, три."), "Раз, два, три.")
+    }
+
+    func testStripKeepsLoneAngleAndPipeCharacters() {
+        XCTAssertEqual(SegmentPostProcessing.stripSpecialTokens("a < b | c |> d"), "a < b | c |> d")
+    }
+
+    func testProcessStripsMarkersBeforeMerging() {
+        let raw = [
+            TranscriptSegment(start: 0, end: 1.0, text: "<|ru|>привет<|0.00|>"),
+            TranscriptSegment(start: 1.0, end: 2.0, text: "<|endoftext|>")
+        ]
+        XCTAssertEqual(SegmentPostProcessing.process(raw),
+                       [TranscriptSegment(start: 0, end: 1.0, text: "привет")])
+    }
 }

@@ -16,7 +16,7 @@ public enum SegmentPostProcessing {
     /// merging happens, so they never "absorb" a neighbor's duration.
     public static func process(_ raw: [TranscriptSegment]) -> [TranscriptSegment] {
         let trimmed: [TranscriptSegment] = raw.compactMap { segment in
-            let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = stripSpecialTokens(segment.text).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return nil }
             return TranscriptSegment(start: segment.start, end: segment.end, text: text)
         }
@@ -38,6 +38,29 @@ public enum SegmentPostProcessing {
                                            text: "\(previous.text) \(last.text)")
             result.removeLast(2)
             result.append(merged)
+        }
+        return result
+    }
+
+    /// Removes Whisper control markers (`<|ru|>`, `<|0.00|>`, `<|endoftext|>`, …) from a
+    /// segment's text. The engine already asks WhisperKit to skip them, but a decoder that
+    /// emits them anyway must never leak markup into the transcript panel — so this runs
+    /// unconditionally as the second line of defence.
+    static func stripSpecialTokens(_ text: String) -> String {
+        var result = ""
+        var depth = 0
+        var index = text.startIndex
+        while index < text.endIndex {
+            if text[index...].hasPrefix("<|") {
+                depth += 1
+                index = text.index(index, offsetBy: 2)
+            } else if depth > 0, text[index...].hasPrefix("|>") {
+                depth -= 1
+                index = text.index(index, offsetBy: 2)
+            } else {
+                if depth == 0 { result.append(text[index]) }
+                index = text.index(after: index)
+            }
         }
         return result
     }

@@ -12,12 +12,27 @@ let package = Package(
         .executable(name: "qreata-smoke", targets: ["qreata-smoke"]),
         .executable(name: "QreataApp", targets: ["QreataApp"])
     ],
+    dependencies: [
+        // Pure-compute on-device Whisper (CoreML), no TCC/usage-description prompt —
+        // unlike `Speech`/`SFSpeechRecognizer`, which hard-crashes any process lacking
+        // an `NSSpeechRecognitionUsageDescription` (see `transcription-report.md`).
+        // Pinned to an exact version per the transcription task's SPM-dependency rule.
+        .package(url: "https://github.com/argmaxinc/WhisperKit.git", exact: "1.1.0")
+    ],
     targets: [
         .target(name: "EditModel"),
         .target(name: "Recorder", dependencies: ["EditModel", "Transcription"]),
         .target(name: "RenderEngine", dependencies: ["EditModel"]),
-        .target(name: "Transcription", dependencies: ["EditModel"]),
-        .executableTarget(name: "qreata-smoke", dependencies: ["Recorder", "EditModel", "RenderEngine", "Transcription"]),
+        .target(name: "Transcription", dependencies: [
+            "EditModel",
+            .product(name: "WhisperKit", package: "WhisperKit")
+        ]),
+        .executableTarget(name: "qreata-smoke", dependencies: ["Recorder", "EditModel", "RenderEngine", "Transcription"],
+                          linkerSettings: [
+                              .unsafeFlags(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT",
+                                            "-Xlinker", "__info_plist",
+                                            "-Xlinker", "Sources/qreata-smoke/Info.plist"])
+                          ]),
         .executableTarget(name: "QreataApp", dependencies: ["EditModel", "Recorder", "RenderEngine", "Transcription"]),
         .testTarget(name: "EditModelTests", dependencies: ["EditModel"]),
         .testTarget(name: "RecorderTests", dependencies: ["Recorder", "EditModel"]),

@@ -27,7 +27,7 @@ public final class TranscriptionViewModel: ObservableObject {
     private var runningTask: Task<Void, Never>?
 
     public init(projectURL: URL, manifest: ProjectManifest, store: ProjectStore = ProjectStore(),
-                engine: TranscriptionEngine = SpeechTranscriptionEngineLive(), locale: String = "ru-RU") {
+                engine: TranscriptionEngine = WhisperKitEngineLive(), locale: String = "ru-RU") {
         self.projectURL = projectURL
         self.manifest = manifest
         self.store = store
