@@ -2,17 +2,22 @@ import EditModel
 import Recorder
 import RenderEngine
 import SwiftUI
+import Transcription
 
 /// Editor window content: layered preview, transport bar, and segment/zoom timeline on
-/// the left; the effects panel (background/video/zoom/camera/export) docked on the
-/// right. Autosaves the edit state every 2 seconds while open, and once more when it
-/// disappears.
+/// the left; the effects panel (background/video/zoom/camera/transcription/export)
+/// docked on the right. Autosaves the edit state every 2 seconds while open, and once
+/// more when it disappears.
 public struct EditorWindowView: View {
     @ObservedObject var viewModel: EditorViewModel
     @ObservedObject var player: PlayerController
     /// Owned here (not `EffectsPanelView`) so it survives the effects panel's own
     /// re-renders, and so `EditorWindowView` can also drive `ExportSheetView` from it.
     @StateObject private var exportViewModel: ExportViewModel
+    /// Also owned here for the same reason. Started once, in `.task` below — background
+    /// transcription must not block the editor from opening (see the
+    /// `TranscriptionViewModel` doc comment).
+    @StateObject private var transcriptionViewModel: TranscriptionViewModel
 
     private static let autosaveInterval: Duration = .seconds(2)
 
@@ -20,6 +25,8 @@ public struct EditorWindowView: View {
         self.viewModel = viewModel
         self.player = player
         _exportViewModel = StateObject(wrappedValue: ExportViewModel(editor: viewModel, exporter: Exporter()))
+        _transcriptionViewModel = StateObject(wrappedValue: TranscriptionViewModel(
+            projectURL: viewModel.projectURL, manifest: viewModel.manifest))
     }
 
     public var body: some View {
@@ -51,13 +58,16 @@ public struct EditorWindowView: View {
                 }
                 .background(Theme.editorBackground)
 
-                EffectsPanelView(viewModel: viewModel)
+                EffectsPanelView(viewModel: viewModel, transcription: transcriptionViewModel, player: player)
                     .frame(width: 320)
             }
         }
         .frame(minWidth: 900, minHeight: 600)
         .background(Theme.editorBackground)
         .preferredColorScheme(.dark)
+        .task {
+            transcriptionViewModel.start()
+        }
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: Self.autosaveInterval)
