@@ -25,7 +25,7 @@ import SwiftUI
 /// SIZE: unlike the old fixed 320×560 panel — which clipped its own content the moment
 /// the settings block grew past that height — this panel's height is entirely
 /// content-driven. `hostingView` is an `NSHostingView<LauncherView>` at a fixed
-/// `contentWidth` (360pt); `resizeToFitContent()` reads `hostingView.fittingSize` (SwiftUI's
+/// `contentWidth` (300pt); `resizeToFitContent()` reads `hostingView.fittingSize` (SwiftUI's
 /// own ideal size for that width) and applies it to the panel, keeping the panel's TOP edge
 /// fixed (so it grows/shrinks downward, not around its center or top-left corner jumping).
 /// It's called once synchronously right after the panel/hosting view are created (so the
@@ -36,12 +36,14 @@ import SwiftUI
 /// property changes (phase switches, camera/mic toggled, camera-background kind changed:
 /// exactly the state that adds or removes settings rows).
 ///
-/// SHORT SCREENS: `resizeToFitContent()` caps the applied height at
-/// `screen.visibleFrame.height - screenMargin`. When the ideal content height exceeds that
-/// cap, the panel is sized to the cap instead — and because `LauncherIdleView`'s settings
-/// block lives inside a `ScrollView`, the excess content simply scrolls inside that block
-/// rather than being clipped off the bottom of the window the way the old fixed-size panel
-/// clipped everything past ~560pt.
+/// SIZE TARGET: the panel's whole content is deliberately compact (~300×330, see
+/// `LauncherIdleView`'s chip-based settings row — no per-setting section cards, no internal
+/// scrolling) so it never comes close to needing either cap below in normal use.
+///
+/// SHORT SCREENS: `resizeToFitContent()` still caps the applied height at
+/// `min(screen.visibleFrame.height - screenHeightMargin, maxContentHeight)` as a hard
+/// backstop — belt-and-suspenders against some future content addition or an unusually
+/// short screen, not something the current layout is expected to hit.
 ///
 /// `Live`-ish/AppKit controller: excluded from the coverage gate via the `Views` path
 /// segment (see `scripts/check-coverage.sh`'s `-ignore-filename-regex`) — this is a thin
@@ -49,14 +51,16 @@ import SwiftUI
 /// as `CameraPreviewWindowController`.
 @MainActor
 final class LauncherWindowController: NSObject, NSWindowDelegate {
-    /// Fixed panel width — every settings row is sized to fit label + control at this
-    /// width (see `LauncherSettingsRow`). Referenced by `LauncherView` too, so its root
-    /// `.frame(width:)` and this controller's panel width can never drift apart.
-    static let contentWidth: CGFloat = 360
+    /// Fixed panel width — the compact chip-based layout (see `LauncherIdleView`) is sized
+    /// to fit at this width. Referenced by `LauncherView` too, so its root `.frame(width:)`
+    /// and this controller's panel width can never drift apart. Target overall panel is
+    /// ≈300×330 — small enough to sit unobtrusively near the status item instead of eating
+    /// most of the screen.
+    static let contentWidth: CGFloat = 300
     /// Only used for the panel's very first `NSPanel(contentRect:)` before any real SwiftUI
     /// layout has happened — `resizeToFitContent()` immediately replaces it with the real
     /// measured height in `makePanel()`/`show()`.
-    private static let placeholderHeight: CGFloat = 560
+    private static let placeholderHeight: CGFloat = 330
     private static let frameDefaultsKey = "launcherWindowFrame"
     /// `Theme.Launcher.Radius.window` — kept as its own constant (rather than referencing
     /// `Theme` directly) since this file is a plain AppKit controller, not a SwiftUI view.
@@ -65,8 +69,12 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
     fileprivate static let cornerRadius: CGFloat = 28
     /// Headroom kept below the window on short screens (menu bar clearance, Dock, etc.)
     /// when capping the content-driven height.
-    private static let screenHeightMargin: CGFloat = 80
-    private static let minContentHeight: CGFloat = 200
+    private static let screenHeightMargin: CGFloat = 40
+    /// Hard ceiling on the applied panel height regardless of screen size — the compact
+    /// chip layout has no internal scrolling, so nothing should ever push the window past
+    /// this even on a huge display.
+    private static let maxContentHeight: CGFloat = 380
+    private static let minContentHeight: CGFloat = 260
 
     private var panel: NSPanel?
     private var hostingView: RoundedCornerHostingView<LauncherView>?
@@ -117,7 +125,7 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         // The panel follows the flat/light design system (`Theme.Launcher`, matching
         // apps/web's globals.css) regardless of the system appearance — pinning
         // `NSAppearance` to `.aqua` here keeps every native control hosted in this window
-        // (`LauncherMenuField`'s `Menu` popup included) consistently light/dark-on-white-
+        // (the chip menus in `LauncherIdleView` included) consistently light/dark-on-white-
         // text, whatever the user's system appearance actually is.
         panel.appearance = NSAppearance(named: .aqua)
         panel.standardWindowButton(.closeButton)?.isHidden = true
@@ -185,7 +193,7 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         let fitting = hostingView.fittingSize
         let screenHeight = (panel.screen ?? NSScreen.main)?.visibleFrame.height ?? fitting.height
         let cappedHeight = max(Self.minContentHeight,
-                                min(fitting.height, screenHeight - Self.screenHeightMargin))
+                                min(fitting.height, screenHeight - Self.screenHeightMargin, Self.maxContentHeight))
         let newSize = NSSize(width: Self.contentWidth, height: cappedHeight)
 
         let currentFrame = panel.frame
@@ -222,13 +230,16 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
     /// `currentHeight` is whatever `resizeToFitContent` just measured for the panel — using
     /// the real content-driven height here (instead of a fixed constant) keeps the default
     /// top-right placement's bottom edge from drifting off-screen on first launch.
+    ///
+    /// Default position sits near the status-item icon that opens this window: 16pt in from
+    /// the right edge of the main screen's visible frame, 8pt below the menu bar.
     private func defaultRect(on screen: NSScreen?, currentHeight: CGFloat) -> NSRect {
         let size = NSSize(width: Self.contentWidth, height: currentHeight)
         guard let screenFrame = screen?.visibleFrame else {
             return NSRect(origin: .zero, size: size)
         }
-        let origin = NSPoint(x: screenFrame.maxX - size.width - 24,
-                              y: screenFrame.maxY - size.height - 40)
+        let origin = NSPoint(x: screenFrame.maxX - size.width - 16,
+                              y: screenFrame.maxY - size.height - 8)
         return NSRect(origin: origin, size: size)
     }
 

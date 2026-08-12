@@ -71,6 +71,33 @@ final class LauncherWindowPlacementTests: XCTestCase {
         XCTAssertEqual(resolved.origin, tinyScreen.origin)
     }
 
+    /// A saved frame taller than the current screen (e.g. left over from a pre-redesign
+    /// build with a much taller panel, or a screen swap to something shorter) must not just
+    /// have its origin pinned while still overhanging the bottom — the HEIGHT itself has to
+    /// shrink to fit, so the resolved rect is always fully containable within the screen.
+    func test_resolve_whenSavedTallerThanScreen_clampsHeightAndPushesOriginInside() {
+        let shortScreen = CGRect(x: 0, y: 0, width: 1920, height: 700)
+        let saved = CGRect(x: 100, y: 50, width: 320, height: 900)
+
+        let resolved = LauncherWindowPlacement.resolve(saved: saved, screens: [shortScreen], defaultFor: defaultRect)
+
+        XCTAssertEqual(resolved.width, saved.width)
+        XCTAssertEqual(resolved.height, shortScreen.height)
+        XCTAssertEqual(resolved.minY, shortScreen.minY)
+        XCTAssertTrue(shortScreen.contains(resolved))
+    }
+
+    /// Same guard, but for a saved frame that's both taller AND wider than the current
+    /// screen — both axes must clamp independently.
+    func test_resolve_whenSavedWiderAndTallerThanScreen_clampsBothAxes() {
+        let smallScreen = CGRect(x: 0, y: 0, width: 250, height: 300)
+        let saved = CGRect(x: -20, y: -20, width: 320, height: 560)
+
+        let resolved = LauncherWindowPlacement.resolve(saved: saved, screens: [smallScreen], defaultFor: defaultRect)
+
+        XCTAssertEqual(resolved, smallScreen)
+    }
+
     func test_resolve_withMultipleScreens_usesTheOneSavedRectOverlaps() {
         let secondScreen = CGRect(x: 1920, y: 0, width: 1920, height: 1080)
         let saved = CGRect(x: 1920 + 100, y: 100, width: 320, height: 560)

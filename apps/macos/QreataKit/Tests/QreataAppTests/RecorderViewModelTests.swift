@@ -474,6 +474,25 @@ final class RecorderViewModelTests: XCTestCase {
         try? FileManager.default.removeItem(at: tempDir)
     }
 
+    /// Guards the "can't pick a different color" repro: `cameraBackground` is only read
+    /// correctly by downstream consumers (`SelfPreviewController.setEffect`,
+    /// `CameraPreviewWindowController`) if setting `.color(hex:)` a second time with a
+    /// DIFFERENT hex actually sticks — a caching/equality bug that compared effects by case
+    /// only (ignoring the associated hex) would silently keep the first color forever. This
+    /// asserts the view model's own published value, the one every observer reads from.
+    func test_cameraBackground_settingColorTwiceWithDifferentHex_endsWithSecondHex() {
+        let tempDir = makeTempDirectory()
+        let sut = RecorderViewModel(sessionFactory: { _ in FakeSessionHandle() },
+                                    projectDirectory: tempDir)
+
+        sut.cameraBackground = .color(hex: "#191919")
+        sut.cameraBackground = .color(hex: "#F43F5E")
+
+        XCTAssertEqual(sut.cameraBackground, .color(hex: "#F43F5E"))
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
     func test_startRecording_whenCameraDisabled_doesNotPassCameraBackgroundThroughEvenIfSet() async {
         let tempDir = makeTempDirectory()
         let fake = FakeSessionHandle()
