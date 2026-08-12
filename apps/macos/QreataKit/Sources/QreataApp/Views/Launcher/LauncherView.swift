@@ -33,6 +33,15 @@ public struct LauncherView: View {
 
     static let versionString = "Qreata 0.1.0"
 
+    /// Resolved from the recorder's current self-view shape/size choice — see
+    /// `LauncherSelfViewGeometry`'s doc comment. `LauncherWindowController` resolves the
+    /// SAME geometry independently (it observes `viewModel.launcherShape`/`launcherSize`
+    /// directly, since it isn't a SwiftUI view) to size+mask the actual `NSPanel`; this one
+    /// just keeps the SwiftUI content's own `.frame` in lockstep with that panel size.
+    private var selfViewGeometry: LauncherSelfViewGeometry {
+        LauncherSelfViewGeometry.resolve(shape: viewModel.launcherShape, size: viewModel.launcherSize)
+    }
+
     public var body: some View {
         Group {
             if onboarding.shouldShowOnboarding {
@@ -41,7 +50,7 @@ public struct LauncherView: View {
                 recorderContent
             }
         }
-        .frame(width: LauncherWindowController.contentWidth, height: LauncherWindowController.contentHeight)
+        .frame(width: selfViewGeometry.contentSize.width, height: selfViewGeometry.contentSize.height)
         .background(Theme.Launcher.background)
         // Permission cards update live while the panel is open (polled here) and also the
         // instant the app regains focus — the common path for both camera/mic (TCC sheet)

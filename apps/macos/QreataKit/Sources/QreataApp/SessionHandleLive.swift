@@ -119,18 +119,23 @@ public final class SessionHandleLive: SessionHandle {
         // `CursorLayerLogic.effective(nil)` already reads as enabled.
         let initialCursorLayer: CursorLayer? = configuration.cursorEnabled ? nil : CursorLayer(enabled: false)
 
+        // Seeds `edit.json`'s initial camera layer with the shape chosen in the launcher
+        // (`configuration.cameraShape` — see its doc comment) plus whatever background
+        // effect was chosen before recording started (sensible defaults for position/size —
+        // centered-ish bottom-right, mirrors `CameraSection`'s own default in the editor).
+        // Built here (not left to `RecordingSession.updateCameraBackground`'s own hardcoded
+        // `.circle` fallback) so the shape survives even when no background effect was
+        // picked — previously a recording with no background always started `.circle`
+        // regardless of the launcher's shape picker.
+        let initialCameraLayer: CameraLayer? = camera != nil
+            ? CameraLayer(enabled: true, shape: configuration.cameraShape, x: 85, y: 85, size: 20,
+                          hiddenRanges: [], background: configuration.cameraBackground)
+            : nil
+
         let tracks = RecordingTracks(screen: screen, camera: camera, mic: mic)
         let session = RecordingSession(store: store, tracks: tracks, configuration: configuration,
+                                       initialCameraLayer: initialCameraLayer,
                                        initialCursorLayer: initialCursorLayer)
-        // Seeds `edit.json`'s initial camera layer with whatever effect was chosen before
-        // recording started (sensible defaults — centered-ish bottom-right circle, mirrors
-        // `CameraSection`'s own default in the editor — see `RecordingSession
-        // .updateCameraBackground`'s doc comment). `updateCameraBackground` (below,
-        // `SessionHandle`-protocol-level) can change this again mid-recording via the live
-        // bubble's background-switcher control — this call just seeds the STARTING choice
-        // through the exact same path, so there's one place that owns the "sensible
-        // defaults" logic instead of two.
-        session.updateCameraBackground(configuration.cameraBackground)
         self.session = session
 
         do {
