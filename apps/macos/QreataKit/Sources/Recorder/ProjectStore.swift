@@ -1,5 +1,6 @@
 import Foundation
 import EditModel
+import Transcription
 
 /// Errors thrown while reading a `.qreataproj` bundle.
 public enum ProjectStoreError: Error, Equatable {
@@ -75,5 +76,25 @@ public struct ProjectStore {
     /// Resolves a media file's URL inside the project directory.
     public func mediaURL(in url: URL, file: String) -> URL {
         url.appendingPathComponent(file)
+    }
+
+    /// Writes `transcript.json` — the on-device speech-to-text result for the project's
+    /// mic track (see the `Transcription` module).
+    public func saveTranscript(_ transcript: Transcript, to url: URL) throws {
+        try encoder.encode(transcript).write(to: url.appendingPathComponent("transcript.json"))
+    }
+
+    /// Reads `transcript.json`. Throws if the file is missing/corrupt — callers that
+    /// treat "no transcript yet" as a normal state (`TranscriptionViewModel`) use `try?`
+    /// rather than a default value, mirroring `loadCursorTimeline`.
+    public func loadTranscript(from url: URL) throws -> Transcript {
+        let data = try Data(contentsOf: url.appendingPathComponent("transcript.json"))
+        return try JSONDecoder().decode(Transcript.self, from: data)
+    }
+
+    /// Whether `transcript.json` exists in the project directory — lets callers decide
+    /// "load" vs. "start transcribing" without needing to catch a throw.
+    public func hasTranscript(at url: URL) -> Bool {
+        FileManager.default.fileExists(atPath: url.appendingPathComponent("transcript.json").path)
     }
 }

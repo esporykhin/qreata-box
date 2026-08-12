@@ -5,6 +5,7 @@ import Foundation
 import EditModel
 import Recorder
 import RenderEngine
+import Transcription
 
 // MARK: - Errors
 
@@ -353,6 +354,101 @@ func runExport(_ args: [String]) async throws {
     print("Export complete: \(formatBytes(size)), duration \(duration)s, dimensions \(dimensionsText), playable \(isPlayable)")
 }
 
+// MARK: - transcribe
+
+func runTranscribe(_ args: [String]) async throws {
+    var path: String?
+    var model = WhisperKitEngineLive.defaultModel
+    // Testing-only seam: qreata-smoke is a bare executable, so
+    // `WhisperKitEngineLive.defaultBundledResourcesFolder` (`Bundle.main.resourceURL`)
+    // never resolves to a real `.app`'s `Contents/Resources/Models` — this flag lets the
+    // offline-bundled path be exercised/proven from the CLI by pointing it at a built
+    // `Qreata.app`'s Resources/Models (or any Vendor/Models-shaped folder) directly.
+    var bundledResourcesPath: String?
+    var iterator = args.makeIterator()
+    while let arg = iterator.next() {
+        switch arg {
+        case "--model":
+            guard let value = iterator.next() else {
+                throw SmokeError.usage("--model requires a value (e.g. base, small)")
+            }
+            model = value
+        case "--bundled":
+            guard let value = iterator.next() else {
+                throw SmokeError.usage("--bundled requires a path to a Resources/Models-shaped folder")
+            }
+            bundledResourcesPath = value
+        default:
+            guard path == nil else { throw SmokeError.usage("unexpected argument: \(arg)") }
+            path = arg
+        }
+    }
+    guard let path else {
+        throw SmokeError.usage("transcribe requires a path")
+    }
+    let projectURL = URL(fileURLWithPath: path)
+    let store = ProjectStore()
+    let manifest = try store.loadManifest(from: projectURL)
+    guard let micFile = manifest.micFile else {
+        throw SmokeError.usage("project has no mic track (manifest.micFile is nil)")
+    }
+    let micURL = store.mediaURL(in: projectURL, file: micFile)
+
+    let asset = AVURLAsset(url: micURL)
+    let audioDuration = try await asset.load(.duration).seconds
+
+    let bundledResourcesFolder = bundledResourcesPath.map { URL(fileURLWithPath: $0) }
+        ?? WhisperKitEngineLive.defaultBundledResourcesFolder
+    let engine = WhisperKitEngineLive(model: model, bundledResourcesFolder: bundledResourcesFolder)
+    let locale = "ru-RU"
+
+    print("Engine: WhisperKitEngineLive (WhisperKit, CoreML, on-device)")
+    print("Model: \(model), locale \(locale), models cached at \(engine.modelFolder.path)")
+    print("Bundled resources: \(bundledResourcesFolder?.path ?? "none (download path)")")
+    print("Audio: \(micURL.lastPathComponent), duration \(String(format: "%.2f", audioDuration))s")
+
+    let clock = ContinuousClock()
+    let start = clock.now
+    // `WhisperKitEngineLive.transcribe` reports progress(0.4) right after the CoreML
+    // pipeline finishes loading/compiling and before decoding starts (see its doc
+    // comment) — that milestone is the load/decode split point. `loadDoneAt` is set once,
+    // on the first progress callback at/above 0.4.
+    var loadDoneAt: ContinuousClock.Instant?
+    let transcript = try await engine.transcribe(audioURL: micURL, locale: locale) { fraction in
+        print("Progress: \(Int(fraction * 100))%")
+        if loadDoneAt == nil, fraction >= 0.4 {
+            loadDoneAt = clock.now
+        }
+    }
+    let end = clock.now
+    let wallSeconds = seconds(start.duration(to: end))
+    let loadSeconds = loadDoneAt.map { seconds(start.duration(to: $0)) }
+    let decodeSeconds = loadDoneAt.map { seconds($0.duration(to: end)) }
+
+    let rtf = audioDuration > 0 ? wallSeconds / audioDuration : 0
+    print("Wall-clock: \(String(format: "%.2f", wallSeconds))s")
+    if let loadSeconds, let decodeSeconds {
+        print("  model-load: \(String(format: "%.0f", loadSeconds * 1000))ms, decode: \(String(format: "%.0f", decodeSeconds * 1000))ms")
+    }
+    print("Audio duration: \(String(format: "%.2f", audioDuration))s")
+    print("Realtime factor (wall/audio): \(String(format: "%.3f", rtf))")
+    print("Segment count: \(transcript.segments.count)")
+    print("First 5 segments:")
+    for segment in transcript.segments.prefix(5) {
+        print("  [\(formatTimestamp(segment.start))-\(formatTimestamp(segment.end))] \(segment.text)")
+    }
+}
+
+func seconds(_ duration: Duration) -> Double {
+    let components = duration.components
+    return Double(components.seconds) + Double(components.attoseconds) / 1e18
+}
+
+func formatTimestamp(_ seconds: Double) -> String {
+    let total = max(0, Int(seconds.rounded()))
+    return String(format: "%02d:%02d", total / 60, total % 60)
+}
+
 // MARK: - entry point
 
 func printUsage() {
@@ -362,6 +458,7 @@ func printUsage() {
       qreata-smoke validate <path.qreataproj>
       qreata-smoke export <path.qreataproj> <out.mp4>
       qreata-smoke sync-check <path.qreataproj>
+      qreata-smoke transcribe <path.qreataproj> [--model base|small|...] [--bundled <Resources/Models path>]
     """)
 }
 
@@ -370,6 +467,9 @@ func describe(_ error: Error) -> String {
     return String(describing: error)
 }
 
+// Unbuffered so output isn't lost if the process aborts mid-command (e.g. a TCC
+// crash from `transcribe` when speech-recognition authorization is denied/undetermined).
+setvbuf(stdout, nil, _IONBF, 0)
 let arguments = Array(CommandLine.arguments.dropFirst())
 
 guard let command = arguments.first else {
@@ -389,6 +489,8 @@ do {
         try await runExport(rest)
     case "sync-check":
         try await runSyncCheck(rest)
+    case "transcribe":
+        try await runTranscribe(rest)
     default:
         printUsage()
         exit(1)

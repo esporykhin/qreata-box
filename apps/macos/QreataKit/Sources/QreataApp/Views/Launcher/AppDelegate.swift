@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Transcription
 
 /// Owns the app's whole non-scene lifecycle: the menu-bar status item, the standalone
 /// launcher window, the floating camera bubble, and editor windows opened from the
@@ -70,6 +71,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // just after the first click on the menu-bar icon. Still toggled by that icon
         // afterward.
         windowController.show()
+
+        // Background prewarm: loading/specializing the CoreML transcription pipeline
+        // dominates wall time until it's been loaded from this exact bundled path a
+        // couple of times (measured ~383s cold / ~83s second load / ~8s steady-state —
+        // see `WhisperKitEngineLive.prewarm()`). Kicking this off now, low-priority and
+        // off the main actor, means the editor's "Расшифровка" panel is far more likely
+        // to hit an already-warm pipeline later instead of paying that cost inline.
+        // Best-effort: errors are swallowed here, `TranscriptionViewModel` surfaces a
+        // proper Russian error message if the real transcribe call ever fails.
+        Task.detached(priority: .background) {
+            await WhisperKitEngineLive().prewarm()
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
