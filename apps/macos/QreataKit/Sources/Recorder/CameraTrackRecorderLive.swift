@@ -34,6 +34,11 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
         var startContinuation: CheckedContinuation<Void, Error>?
         var stopContinuation: CheckedContinuation<Void, Error>?
         var startedAtHostTime: Double?
+        /// Set right before `output.startRecording(to:recordingDelegate:)` is called —
+        /// lets `fileOutput(_:didStartRecordingTo:...)` log how long AVFoundation itself
+        /// took to actually begin writing, isolating that sub-step from everything before
+        /// it (hub session reuse, movie-output attach, preview-settle sleep).
+        var startRecordingCalledAt: Double?
         /// Set right before `output.stopRecording()` is called — lets `fileOutput(_:
         /// didFinishRecordingTo:...)` tell "we asked for this" apart from an unprompted
         /// early finalize (see `unexpectedFinishError`).
@@ -158,9 +163,12 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
     }
 
     private func beginRecording(outputURL: URL) async throws {
+        let attachStart = CACurrentMediaTime()
         guard let output = await CameraSessionHubLive.shared.attachMovieOutput() else {
             throw RecordingError.deviceUnavailable("камера: не удалось добавить выход записи в сессию")
         }
+        FileLog.log(String(format: "CameraTrackRecorderLive.beginRecording: movie output attached after %.0fms",
+                            (CACurrentMediaTime() - attachStart) * 1000))
         movieOutput = output
         // Live frames for the recording bubble's effect compositor route through the
         // hub's single frame slot from this point on — replacing whatever
@@ -170,8 +178,12 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
                 self?.previewFrameHandler?(pixelBuffer)
             }
         }
+        let startCallAt = CACurrentMediaTime()
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            withLockedState { $0.startContinuation = continuation }
+            withLockedState {
+                $0.startContinuation = continuation
+                $0.startRecordingCalledAt = startCallAt
+            }
             FileLog.log("CameraTrackRecorderLive.beginRecording: output.startRecording called")
             output.startRecording(to: outputURL, recordingDelegate: self)
         }
@@ -213,13 +225,19 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
 
     public func fileOutput(_ output: AVCaptureFileOutput, didStartRecordingTo fileURL: URL,
                             from connections: [AVCaptureConnection]) {
-        let continuation = withLockedState { state -> CheckedContinuation<Void, Error>? in
+        let now = CACurrentMediaTime()
+        let (continuation, calledAt) = withLockedState { state -> (CheckedContinuation<Void, Error>?, Double?) in
             let taken = state.startContinuation
             state.startContinuation = nil
+            let calledAt = state.startRecordingCalledAt
             if taken != nil {
-                state.startedAtHostTime = CACurrentMediaTime()
+                state.startedAtHostTime = now
             }
-            return taken
+            return (taken, calledAt)
+        }
+        if let calledAt {
+            FileLog.log(String(format: "CameraTrackRecorderLive.fileOutput.didStartRecordingTo: fired %.0fms after startRecording() call",
+                                (now - calledAt) * 1000))
         }
         continuation?.resume()
     }

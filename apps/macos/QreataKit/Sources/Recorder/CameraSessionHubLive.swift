@@ -26,13 +26,17 @@ public enum CameraHubAuthorization: Equatable {
 /// negotiation (`addInput` + `startRunning`) happens at most once per camera-device
 /// selection, not once per recording.
 ///
-/// The session is kept RUNNING across the preview → recording transition —
-/// `attachMovieOutput` only adds an `AVCaptureMovieFileOutput` to the already-negotiated,
-/// already-running session. That's the SAME safe case `CameraTrackRecorderLive
-/// .attachPreviewIfNeeded`'s doc comment already established at length: reconfiguring an
-/// session's graph (`beginConfiguration`/`addOutput`/`commitConfiguration`) is only
-/// dangerous while a movie output on it is ALREADY recording — adding one output before
-/// `startRecording` is ever called is the documented-safe ordering, not the hazard.
+/// The session is kept RUNNING across the preview → recording transition. Its
+/// `AVCaptureMovieFileOutput` is now attached ONCE, inside `reconfigure` (the same
+/// `beginConfiguration`/`commitConfiguration` transaction as the device input), instead of
+/// being added on-demand by `attachMovieOutput` at recording-start time — a live repro
+/// with sub-step instrumentation found THAT on-demand `addOutput` (reconfiguring an
+/// already-running, already-negotiated session) was where camera.mp4's ~9.4s start
+/// latency actually lived: adding an output to a live session forces a graph/format
+/// renegotiation. `attachMovieOutput` is now just a read of the pre-attached output — see
+/// its own doc comment. This is still the same safe case `CameraTrackRecorderLive
+/// .attachPreviewIfNeeded`'s doc comment established: reconfiguring a session's graph is
+/// only dangerous while a movie output on it is ALREADY recording, never before.
 ///
 /// `@MainActor`, one instance (`shared`) for the whole process — there is exactly one
 /// physical camera in play at a time, and only one consumer (idle preview OR an active
@@ -133,6 +137,21 @@ public final class CameraSessionHubLive {
     /// against `device`, then starts it running — all on `sessionQueue`, mirroring
     /// `SelfPreviewController`/`CameraTrackRecorderLive`'s own isolation of blocking
     /// AVFoundation calls off the caller's thread.
+    ///
+    /// Movie-output pre-attach (perf fix): a live repro instrumented sub-steps and found
+    /// `CameraSessionHubLive.attachMovieOutput`'s own `beginConfiguration`/`addOutput`/
+    /// `commitConfiguration` — reconfiguring an ALREADY-RUNNING, already-negotiated
+    /// session to add a SECOND output — was where camera.mp4's 9.4s start latency lived:
+    /// adding an output to a live session forces AVFoundation to re-negotiate the active
+    /// format/connection graph, which is exactly the "seconds, not milliseconds" cost a
+    /// format renegotiation has. Since this hub owns exactly one `AVCaptureMovieFileOutput`
+    /// for the process's whole lifetime anyway (see `attachMovieOutput`'s new doc comment),
+    /// there is no reason to defer adding it until a recording actually starts: it's added
+    /// HERE, in the same `beginConfiguration`/`commitConfiguration` transaction as the
+    /// device input and video-data output, so the ONE negotiation this transaction forces
+    /// already accounts for every output that will ever be attached. From then on,
+    /// `attachMovieOutput()` is just a property read — no graph reconfiguration, no
+    /// negotiation, no seconds-long stall.
     private func reconfigure(device: AVCaptureDevice, deviceID: String?) async throws {
         let input = try AVCaptureDeviceInput(device: device)
         let previousInput = currentInput
@@ -143,11 +162,15 @@ public final class CameraSessionHubLive {
         let output = videoDataOutput
         let delegate = frameDelegate
         let queue = frameQueue
+        let movieOutputToAttach = movieOutput ?? AVCaptureMovieFileOutput()
+        let hadMovieOutput = movieOutput != nil
         let box = UncheckedSendableBox((session: session, input: input, previousInput: previousInput,
-                                         output: output, delegate: delegate, queue: queue))
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                                         output: output, delegate: delegate, queue: queue,
+                                         movieOutput: movieOutputToAttach))
+        let movieOutputAttached: Bool = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             sessionQueue.async {
-                let (session, input, previousInput, output, delegate, queue) = box.value
+                let (session, input, previousInput, output, delegate, queue, movieOutput) = box.value
+                let beginAt = CACurrentMediaTime()
                 session.beginConfiguration()
                 session.sessionPreset = .high
                 if let previousInput, session.inputs.contains(previousInput) {
@@ -162,62 +185,60 @@ public final class CameraSessionHubLive {
                 if !session.outputs.contains(output), session.canAddOutput(output) {
                     session.addOutput(output)
                 }
+                var movieAttached = hadMovieOutput
+                if !hadMovieOutput, !session.outputs.contains(movieOutput), session.canAddOutput(movieOutput) {
+                    session.addOutput(movieOutput)
+                    movieAttached = true
+                }
+                let afterAddOutputsAt = CACurrentMediaTime()
                 session.commitConfiguration()
+                let afterCommitAt = CACurrentMediaTime()
                 if !session.isRunning {
                     session.startRunning()
                 }
-                continuation.resume()
+                let afterStartRunningAt = CACurrentMediaTime()
+                FileLog.log(String(format: """
+                    CameraSessionHubLive.reconfigure: addInput+addOutputs=%.0fms commitConfiguration=%.0fms \
+                    startRunning=%.0fms movieOutputAttachedNow=%@
+                    """, (afterAddOutputsAt - beginAt) * 1000, (afterCommitAt - afterAddOutputsAt) * 1000,
+                    (afterStartRunningAt - afterCommitAt) * 1000, String(movieAttached)))
+                continuation.resume(returning: movieAttached)
             }
+        }
+        if movieOutputAttached {
+            movieOutput = movieOutputToAttach
         }
     }
 
-    /// Adds an `AVCaptureMovieFileOutput` to the ALREADY-RUNNING session and returns it —
-    /// the caller (`CameraTrackRecorderLive`) is responsible for calling `startRecording(
-    /// to:recordingDelegate:)` on the result. Must be called while the session is running
-    /// (i.e. after `ensureRunning`) and BEFORE `startRecording` — never while a previous
-    /// movie output on this session is still recording (see this type's doc comment on
-    /// why that ordering is the one that matters).
+    /// Returns the hub's ONE `AVCaptureMovieFileOutput` — pre-attached to the session by
+    /// `reconfigure` above the first time the session was ever configured, not by this
+    /// method. The caller (`CameraTrackRecorderLive`) is responsible for calling
+    /// `startRecording(to:recordingDelegate:)` on the result; this method itself does no
+    /// session graph work at all anymore (see `reconfigure`'s doc comment for why that
+    /// used to cost seconds). `nil` only if the session was never successfully configured
+    /// (i.e. `ensureRunning` never ran, or failed).
     public func attachMovieOutput() async -> AVCaptureMovieFileOutput? {
         guard isRunning else {
             FileLog.log("CameraSessionHubLive.attachMovieOutput: session not running, cannot attach")
             return nil
         }
-        if let movieOutput { return movieOutput }
-        let output = AVCaptureMovieFileOutput()
-        let box = UncheckedSendableBox((session: session, output: output))
-        let added = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-            sessionQueue.async {
-                let (session, output) = box.value
-                session.beginConfiguration()
-                let canAdd = session.canAddOutput(output)
-                if canAdd { session.addOutput(output) }
-                session.commitConfiguration()
-                continuation.resume(returning: canAdd)
-            }
-        }
-        guard added else {
-            FileLog.log("CameraSessionHubLive.attachMovieOutput: session refused movie output")
+        guard let movieOutput else {
+            FileLog.log("CameraSessionHubLive.attachMovieOutput: no pre-attached movie output (session never configured?)")
             return nil
         }
-        movieOutput = output
-        return output
+        return movieOutput
     }
 
-    /// Removes the movie output added by `attachMovieOutput` (if any) — called once
-    /// recording has fully stopped — WITHOUT stopping the session itself, so the launcher
-    /// preview can resume immediately off the still-running session/device.
+    /// Historically removed the movie output from the session after each recording so the
+    /// idle preview wasn't carrying a recording output around; now the hub keeps its ONE
+    /// `AVCaptureMovieFileOutput` attached for the process's whole lifetime (see
+    /// `reconfigure`'s doc comment) — an `AVCaptureMovieFileOutput` is safely reusable
+    /// across multiple `startRecording(to:)` calls once idle, so there is nothing left to
+    /// detach between recordings. Kept as a no-op (rather than deleted) so
+    /// `CameraTrackRecorderLive`'s call sites don't need to change, and so a future full
+    /// teardown path has an obvious place to hang cleanup off if that ever changes.
     public func detachMovieOutput() {
-        guard let movieOutput else { return }
-        self.movieOutput = nil
-        let box = UncheckedSendableBox((session: session, output: movieOutput))
-        sessionQueue.async {
-            let (session, output) = box.value
-            session.beginConfiguration()
-            if session.outputs.contains(output) {
-                session.removeOutput(output)
-            }
-            session.commitConfiguration()
-        }
+        FileLog.log("CameraSessionHubLive.detachMovieOutput: no-op (movie output stays attached for reuse)")
     }
 
     /// Full teardown — stops the session and releases the device, so the camera privacy
@@ -232,13 +253,19 @@ public final class CameraSessionHubLive {
         let input = currentInput
         currentInput = nil
         currentDeviceID = nil
+        // Full teardown also removes the pre-attached movie output (now kept attached for
+        // the session's whole running lifetime — see `reconfigure`'s doc comment) so a
+        // future `ensureRunning` starts from a completely clean session, exactly like
+        // before this perf fix.
+        let movieOutputToRemove = movieOutput
         movieOutput = nil
         frameDelegate.onFrame = nil
         let output = videoDataOutput
-        let box = UncheckedSendableBox((session: session, input: input, output: output))
+        let box = UncheckedSendableBox((session: session, input: input, output: output,
+                                         movieOutput: movieOutputToRemove))
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             sessionQueue.async {
-                let (session, input, output) = box.value
+                let (session, input, output, movieOutput) = box.value
                 session.stopRunning()
                 session.beginConfiguration()
                 if let input, session.inputs.contains(input) {
@@ -246,6 +273,9 @@ public final class CameraSessionHubLive {
                 }
                 if session.outputs.contains(output) {
                     session.removeOutput(output)
+                }
+                if let movieOutput, session.outputs.contains(movieOutput) {
+                    session.removeOutput(movieOutput)
                 }
                 session.commitConfiguration()
                 continuation.resume()
