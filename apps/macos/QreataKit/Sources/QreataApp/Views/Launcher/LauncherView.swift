@@ -25,10 +25,15 @@ public struct LauncherView: View {
         self.viewModel = viewModel
     }
 
+    /// Shown only as a tooltip on the footer's "Выход" item now (see `LauncherIdleView
+    /// .footerRow`) — the old always-visible "QREATA / 0.1.0" header row was removed
+    /// entirely per direct user feedback ("вот эта часть зачем? кучу места съедает"): it
+    /// was pure decoration costing ~26pt of the panel's already-tight vertical budget for
+    /// information nobody needed to see every time the panel was open.
+    static let versionString = "Qreata 0.1.0"
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            titleRow
-
             switch viewModel.phase {
             case .idle:
                 LauncherIdleView(viewModel: viewModel, selfPreview: selfPreview)
@@ -71,22 +76,6 @@ public struct LauncherView: View {
         .onChange(of: viewModel.selectedCameraID) { _, _ in updateSelfPreview() }
     }
 
-    private var titleRow: some View {
-        HStack {
-            Text("QREATA")
-                .font(.system(size: 10, weight: .semibold))
-                .tracking(1.2)
-                .foregroundStyle(Theme.Launcher.textMuted)
-            Spacer()
-            Text("0.1.0")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(Theme.Launcher.textMuted)
-        }
-        .frame(height: 18)
-        .padding(.horizontal, LauncherIdleView.outerPadding)
-        .padding(.top, LauncherIdleView.outerPadding)
-    }
-
     @ViewBuilder
     private func errorView(message: String) -> some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
@@ -115,11 +104,20 @@ public struct LauncherView: View {
     /// entirely separate `CameraTrackRecorderLive` session) and whenever the camera
     /// toggle itself is off (no point holding the device open, camera indicator light and
     /// all, for a preview nobody asked to see).
+    ///
+    /// P0 FIX: this guard alone used to be the ONLY thing standing between this call and
+    /// `SelfPreviewController` opening a second `AVCaptureSession` on the same physical
+    /// camera the recording session already owns — a live repro showed the bubble's frame
+    /// delivery dying silently mid-recording right when `SelfPreviewController.start`
+    /// logged opening the device again. This view's own guard stays (belt), but the actual
+    /// hardware-opening guard now also lives inside `SelfPreviewController.start` itself
+    /// (suspenders) — see that method's doc comment — so no caller mistake here can
+    /// reopen the camera mid-recording.
     private func updateSelfPreview() {
         guard case .idle = viewModel.phase, viewModel.cameraEnabled else {
             Task { await selfPreview.stop() }
             return
         }
-        selfPreview.start(deviceID: viewModel.selectedCameraID)
+        selfPreview.start(deviceID: viewModel.selectedCameraID, phase: viewModel.phase)
     }
 }

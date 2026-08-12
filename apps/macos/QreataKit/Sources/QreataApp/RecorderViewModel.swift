@@ -57,6 +57,18 @@ public extension SessionHandle {
     func updateCameraBackground(_ effect: CameraBackgroundEffect?) {}
 }
 
+/// Which of the launcher panel's three inline-accordion settings sections (if any) is
+/// currently expanded. Lives on `RecorderViewModel` — not as private `@State` inside
+/// `LauncherIdleView` — specifically so `LauncherWindowController`'s existing
+/// `viewModel.objectWillChange` subscription (see that type's doc comment) picks up
+/// expand/collapse the same way it already picks up every other layout-affecting recorder
+/// property change, and re-measures/resizes the panel to fit.
+public enum LauncherSettingsSection: Equatable {
+    case screen
+    case camera
+    case microphone
+}
+
 /// Drives the menu-bar recording flow: owns the current phase and recording options,
 /// and delegates the actual capture work to an injected `SessionHandle`.
 @MainActor
@@ -72,8 +84,12 @@ public final class RecorderViewModel: ObservableObject {
     /// `startRecording()` when building the session's `RecordingConfiguration` (drives the
     /// live bubble compositor and the recorded project's initial `cameraLayer.background`
     /// — see that struct's doc comment) and by `CameraPreviewWindowController` at
-    /// show-time.
+    /// show-time. `LauncherIdleView`'s color/blur/none picker now writes through
+    /// `setCameraBackground(_:)` below (logs the change) instead of assigning this directly.
     @Published public var cameraBackground: CameraBackgroundEffect?
+    /// Which launcher settings section is expanded, if any — see `LauncherSettingsSection`'s
+    /// doc comment for why this lives here instead of local view state.
+    @Published public var expandedLauncherSection: LauncherSettingsSection?
     /// Whether the recorded project should start with its cursor overlay enabled —
     /// plumbed the same way as `cameraBackground` (read by `startRecording()` into
     /// `RecordingConfiguration.cursorEnabled`, which `SessionHandleLive` seeds
@@ -297,18 +313,34 @@ public final class RecorderViewModel: ObservableObject {
         session?.elapsed() ?? 0
     }
 
-    /// Sets `cameraBackground` — used both before recording (`LauncherIdleView`'s picker,
-    /// which could just assign the `@Published` property directly since there's no
-    /// session yet) and, more importantly, DURING recording by the live bubble's
+    /// Sets `cameraBackground` — used both before recording (`LauncherIdleView`'s in-app
+    /// accordion picker) and, more importantly, DURING recording by the live bubble's
     /// background-switcher control (`CameraPreviewWindowController`'s hover pill). Setting
     /// the property alone is enough for the live compositor (`CameraPreviewWindowController`
     /// reads `cameraBackground` itself when the pill's control fires); forwarding to
     /// `session.updateCameraBackground` additionally is what makes the change land in the
     /// recorded project's `edit.json` at `stop()` instead of only whatever was chosen
     /// before `start()`.
+    ///
+    /// Logged unconditionally (`FileLog`, not just on failure) — the launcher's color swatch
+    /// row used to appear to do nothing when it was rendered via a system `NSMenu`
+    /// (`Image(systemName:).foregroundStyle(...)` doesn't tint inside `NSMenu` items, so
+    /// every swatch showed as an identical black dot and it wasn't obvious from the UI alone
+    /// whether a tap even registered). This line makes the next repro diagnosable without
+    /// re-instrumenting the view: if a report like that recurs, the log confirms whether the
+    /// view model ever saw the tap at all.
     public func setCameraBackground(_ effect: CameraBackgroundEffect?) {
+        FileLog.log("RecorderViewModel.setCameraBackground: \(Self.describe(effect))")
         cameraBackground = effect
         session?.updateCameraBackground(effect)
+    }
+
+    private static func describe(_ effect: CameraBackgroundEffect?) -> String {
+        switch effect {
+        case .none: return "none"
+        case .blur(let intensity): return "blur(\(intensity))"
+        case .color(let hex): return "color(\(hex))"
+        }
     }
 
     private func projectFileName() -> String {

@@ -36,14 +36,19 @@ import SwiftUI
 /// property changes (phase switches, camera/mic toggled, camera-background kind changed:
 /// exactly the state that adds or removes settings rows).
 ///
-/// SIZE TARGET: the panel's whole content is deliberately compact (~300×330, see
-/// `LauncherIdleView`'s chip-based settings row — no per-setting section cards, no internal
-/// scrolling) so it never comes close to needing either cap below in normal use.
+/// SIZE TARGET: collapsed (no accordion section open — see `LauncherIdleView`'s chip row),
+/// the panel is deliberately compact, ≈300×305. Tapping a chip expands an in-app accordion
+/// section BELOW the chip row inside this same window (never a system `NSMenu`/popover —
+/// see `LauncherIdleView.AccordionCard`'s doc comment), which grows the panel further; that
+/// expand/collapse is wrapped in `withAnimation` on the SwiftUI side (`LauncherIdleView
+/// .toggleSection`) and `resizeToFitContent(preservingTop: true)` below animates the
+/// AppKit-level frame change to match.
 ///
 /// SHORT SCREENS: `resizeToFitContent()` still caps the applied height at
 /// `min(screen.visibleFrame.height - screenHeightMargin, maxContentHeight)` as a hard
-/// backstop — belt-and-suspenders against some future content addition or an unusually
-/// short screen, not something the current layout is expected to hit.
+/// backstop against an expanded section (or some future content addition) pushing the
+/// window off the bottom of an unusually short screen — the original bug report this
+/// whole cap mechanism exists for.
 ///
 /// `Live`-ish/AppKit controller: excluded from the coverage gate via the `Views` path
 /// segment (see `scripts/check-coverage.sh`'s `-ignore-filename-regex`) — this is a thin
@@ -70,10 +75,13 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
     /// Headroom kept below the window on short screens (menu bar clearance, Dock, etc.)
     /// when capping the content-driven height.
     private static let screenHeightMargin: CGFloat = 40
-    /// Hard ceiling on the applied panel height regardless of screen size — the compact
-    /// chip layout has no internal scrolling, so nothing should ever push the window past
-    /// this even on a huge display.
-    private static let maxContentHeight: CGFloat = 380
+    /// Hard ceiling on the applied panel height regardless of screen size. Collapsed (no
+    /// accordion section open) the content sits around 305pt — well under this. Expanded
+    /// (an accordion section open under the chip row — see `LauncherIdleView`), the tallest
+    /// case (camera section with several devices listed plus the background swatch row) can
+    /// reasonably reach into the 600s; this ceiling is sized for that, not for the collapsed
+    /// case alone, since there's still no internal scrolling anywhere in this layout.
+    private static let maxContentHeight: CGFloat = 640
     private static let minContentHeight: CGFloat = 260
 
     private var panel: NSPanel?
@@ -187,6 +195,14 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
     /// every resize after the window is already positioned. `preservingTop: false` just
     /// applies the size without touching the origin, since `show()` repositions the whole
     /// panel right afterward via `restoreOrDefaultPosition`.
+    ///
+    /// Also doubles as `animate:`: `preservingTop: true` only ever runs from
+    /// `resizeCancellable` (i.e. some already-visible state change, most visibly the
+    /// settings-accordion expand/collapse — see `LauncherIdleView.toggleSection`, wrapped in
+    /// its own `withAnimation`), so animating the AppKit-level frame change here keeps the
+    /// panel's own resize visually in step with that SwiftUI animation instead of snapping
+    /// while the content fades in/out. `preservingTop: false` (the very first placement in
+    /// `show()`) stays instant — nothing should visibly animate into place on first open.
     private func resizeToFitContent(preservingTop: Bool) {
         guard let panel, let hostingView else { return }
         hostingView.layoutSubtreeIfNeeded()
@@ -207,7 +223,7 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         } else {
             origin = currentFrame.origin
         }
-        panel.setFrame(NSRect(origin: origin, size: newSize), display: true, animate: false)
+        panel.setFrame(NSRect(origin: origin, size: newSize), display: true, animate: preservingTop)
     }
 
     /// First run (no saved frame yet) or the saved frame no longer lands anywhere reachable

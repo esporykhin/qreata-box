@@ -107,7 +107,25 @@ final class SelfPreviewController: ObservableObject {
     /// AVFoundation fails SILENTLY (no thrown error, no delegate callback — the session
     /// just never produces frames), so the preview area stayed permanently blank with
     /// nothing in the log to explain why.
-    func start(deviceID: String?) {
+    ///
+    /// ROOT CAUSE this `phase` guard fixes (P0, live repro — frozen bubble frame mid-
+    /// recording): this session and `CameraTrackRecorderLive`'s recording session can BOTH
+    /// open the same physical camera device. When that happens, macOS starves one of the
+    /// two `AVCaptureSession`s of frames — observed as the live bubble's frame delivery
+    /// dying silently mid-recording (log showed `SelfPreviewController.start: opening
+    /// device` firing seconds into an active `.recording` phase, right where the frame
+    /// stream froze). `LauncherView.updateSelfPreview()` already only calls this while
+    /// `phase == .idle`, but that guard lives in the CALLER — exactly the kind of
+    /// "caller does the right thing" assumption that's one missed `onAppear`/re-entrant
+    /// call away from silently reopening the camera. This method now refuses to open the
+    /// device itself whenever `phase` isn't `.idle`/`.error`, regardless of what any caller
+    /// passes as `deviceID` — the actual camera hardware is guarded here, not just at one
+    /// call site.
+    func start(deviceID: String?, phase: RecorderPhase) {
+        guard Self.mayRun(phase) else {
+            FileLog.log("SelfPreviewController.start: skipped (phase=\(Self.describe(phase)))")
+            return
+        }
         if isRunning, currentDeviceID == deviceID { return }
         startGeneration += 1
         let generation = startGeneration
@@ -144,6 +162,27 @@ final class SelfPreviewController: ObservableObject {
         case .restricted: "restricted"
         case .notDetermined: "notDetermined"
         @unknown default: "unknown"
+        }
+    }
+
+    /// The only phases this preview session is ever allowed to actually open the camera in
+    /// — `.idle` (the normal case) and `.error` (so the preview still works after a failed
+    /// recording attempt, e.g. a screen-permission error that never touched the camera).
+    /// `.preparing`/`.recording` both refuse: either a real recording is about to claim the
+    /// camera, or already has it.
+    private nonisolated static func mayRun(_ phase: RecorderPhase) -> Bool {
+        switch phase {
+        case .idle, .error: true
+        case .preparing, .recording: false
+        }
+    }
+
+    private nonisolated static func describe(_ phase: RecorderPhase) -> String {
+        switch phase {
+        case .idle: "idle"
+        case .preparing: "preparing"
+        case .recording: "recording"
+        case .error: "error"
         }
     }
 
@@ -208,6 +247,7 @@ final class SelfPreviewController: ObservableObject {
     /// the async teardown work is even enqueued, so the guard below catches it — no
     /// double-teardown, no deadlock.
     func stop() async {
+        FileLog.log("SelfPreviewController.stop: called (isRunning=\(isRunning))")
         guard isRunning else { return }
         await withCheckedContinuation { continuation in
             teardown { continuation.resume() }
