@@ -20,6 +20,13 @@ public struct TimelineView: View {
     @State private var toastMessage: String?
     @State private var toastHideTask: Task<Void, Never>?
 
+    /// Scrub state for the ruler row's own drag-to-seek gesture (see `rulerScrubGesture`)
+    /// — mirrors `ZoomLane`'s `wasPlayingBeforeScrub`/`isScrubbingPlayhead`, but the ruler
+    /// has no zoom-region-creation mode to switch into, so it doesn't need the
+    /// `isCreatingZoomDrag` half of that state machine.
+    @State private var wasPlayingBeforeRulerScrub = false
+    @State private var isScrubbingRuler = false
+
     private static let rulerHeight: CGFloat = 16
     private static let rowSpacing: CGFloat = 8
     private static let toastAutoHide: Duration = .seconds(2)
@@ -173,12 +180,21 @@ public struct TimelineView: View {
 
     // MARK: - Ruler
 
-    /// Purely-visual time ruler: a tick per second (taller every 5s) plus an `mm:ss`
-    /// label every 5 seconds. No interaction of its own — `ZoomLane`'s
-    /// `rulerSeekLayer` still owns tap/drag-to-seek.
+    /// Time ruler: a tick per second (taller every 5s) plus an `mm:ss` label every 5
+    /// seconds, with a full-width drag-to-seek layer behind the ticks — this is where the
+    /// playhead's own triangle handle (`playheadLine`) visually sits, so dragging "the
+    /// playhead" and dragging anywhere else on the ruler are the same gesture. Ticks/labels
+    /// themselves stay non-interactive; `rulerScrubGesture` on the background rect behind
+    /// them owns tap/drag-to-seek for this row (mirrors `ZoomLane.rulerSeekLayer`, minus
+    /// the drag-to-create-zoom-region mode switch, which only applies to the zoom row).
     private func ruler(geometry: TimelineGeometry) -> some View {
         let totalSeconds = max(Int(viewModel.editedDuration.rounded(.up)), 0)
         return ZStack(alignment: .topLeading) {
+            Rectangle()
+                .fill(Color.clear)
+                .contentShape(Rectangle())
+                .gesture(rulerScrubGesture(geometry: geometry))
+
             ForEach(0...totalSeconds, id: \.self) { second in
                 let x = geometry.x(forEdited: Double(second))
                 let isMajor = second % 5 == 0
@@ -186,21 +202,44 @@ public struct TimelineView: View {
                     .fill(Theme.hairline)
                     .frame(width: 1, height: isMajor ? 8 : 4)
                     .position(x: x, y: (isMajor ? 8 : 4) / 2)
+                    .allowsHitTesting(false)
                 if isMajor {
                     Text(rulerLabel(forSecond: second))
                         .font(.system(size: 9, weight: .medium))
                         .foregroundStyle(.tertiary)
                         .fixedSize()
                         .position(x: x + 16, y: Self.rulerHeight - 4)
+                        .allowsHitTesting(false)
                 }
             }
         }
         .frame(height: Self.rulerHeight)
-        .allowsHitTesting(false)
     }
 
     private func rulerLabel(forSecond second: Int) -> String {
         String(format: "%02d:%02d", second / 60, second % 60)
+    }
+
+    /// Drag-to-seek gesture for the ruler row — tolerant (`precise: false`) seeks while
+    /// dragging, one exact (`precise: true`) seek on release, and pauses playback for the
+    /// duration of the drag (resuming afterwards) exactly like `ZoomLane.rulerSeekLayer`'s
+    /// scrub mode. `minimumDistance: 0` so a plain click (no drag) still seeks via the
+    /// single `onChanged` call it produces.
+    private func rulerScrubGesture(geometry: TimelineGeometry) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.trackCoordinateSpace))
+            .onChanged { value in
+                if !isScrubbingRuler {
+                    isScrubbingRuler = true
+                    wasPlayingBeforeRulerScrub = player.isPlaying
+                    if player.isPlaying { player.pause() }
+                }
+                player.seek(toEdited: geometry.editedTime(forX: value.location.x), precise: false)
+            }
+            .onEnded { value in
+                player.seek(toEdited: geometry.editedTime(forX: value.location.x), precise: true)
+                isScrubbingRuler = false
+                if wasPlayingBeforeRulerScrub { player.play() }
+            }
     }
 
     // MARK: - Playhead
@@ -211,10 +250,10 @@ public struct TimelineView: View {
     /// `ZStack` sibling on top of `SegmentLane`), which meant it could sit right on top
     /// of a segment's tap target — most visibly right after a split, where the playhead
     /// sits exactly on the new segment boundary — and swallow that segment's selection
-    /// tap. Scrubbing now lives entirely in `ZoomLane.rulerSeekLayer` (see its doc
-    /// comment), which this view never overlaps with `SegmentLane`, so segment taps can
-    /// never be intercepted by playhead interaction again regardless of where the
-    /// playhead is.
+    /// tap. Scrubbing now lives in this view's own `rulerScrubGesture` (the ruler row,
+    /// where this handle visually sits) and in `ZoomLane.rulerSeekLayer` (see its doc
+    /// comment) — neither overlaps `SegmentLane`, so segment taps can never be
+    /// intercepted by playhead interaction again regardless of where the playhead is.
     private func playheadLine(geometry: TimelineGeometry, totalHeight: CGFloat) -> some View {
         let x = geometry.x(forEdited: viewModel.playheadEdited)
         return VStack(spacing: 0) {

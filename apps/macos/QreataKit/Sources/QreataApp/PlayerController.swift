@@ -45,7 +45,10 @@ public final class PlayerController: ObservableObject {
     public let cameraVideoOutput: AVPlayerItemVideoOutput?
 
     private let viewModel: EditorViewModel
-    private let screenLeadIn: Double
+    /// Session-time offset of the screen track's own file t=0 — see the type doc comment.
+    /// Exposed (not `private`) so the timeline's filmstrip can convert a segment's session
+    /// time into `screenPlayer`'s own file time without re-deriving the anchor math.
+    public let screenLeadIn: Double
     private let cameraLeadIn: Double
     private let micLeadIn: Double
     private var timeObserverToken: Any?
@@ -66,6 +69,11 @@ public final class PlayerController: ObservableObject {
 
     /// How close to the end of the edited timeline counts as "reached the end" (pause).
     private static let endOfTimelineTolerance: Double = 0.05
+
+    /// Seek tolerance used for in-flight scrub seeks (`precise: false`) — cheap enough
+    /// (~2 frames at 30fps) that AVFoundation can keep up with a fast mouse drag without
+    /// queuing up seeks, while still being visually indistinguishable from an exact seek.
+    private static let scrubTolerance = CMTime(value: 1, timescale: 15)
 
     public init(viewModel: EditorViewModel, screenURL: URL, cameraURL: URL?, micURL: URL? = nil,
                 screenStartHostTime: Double?, cameraStartHostTime: Double?,
@@ -291,11 +299,19 @@ public final class PlayerController: ObservableObject {
             """)
     }
 
-    public func seek(toEdited edited: Double) {
+    /// Seeks all players to the session time that `edited` maps to (through the current
+    /// segment list). `precise: false` — used while a scrub drag is in flight, on every
+    /// `onChanged` — lets `AVPlayer` snap to the nearest readily-available frame
+    /// (`Self.scrubTolerance`) instead of decoding the exact requested frame, which is
+    /// the difference between a scrub that tracks the cursor smoothly and one that stutters
+    /// behind it. The final seek of a drag (`onEnded`) must still call this with
+    /// `precise: true` (the default) so playback resumes from the exact position the user
+    /// released on, not wherever the last tolerant seek happened to land.
+    public func seek(toEdited edited: Double, precise: Bool = true) {
         let sourceTime = Timeline.sourceTime(forEdited: edited, in: viewModel.state.segments)
-        seekScreen(toSessionSource: sourceTime)
-        syncCamera(toSessionSource: sourceTime)
-        syncMic(toSessionSource: sourceTime)
+        seekScreen(toSessionSource: sourceTime, precise: precise)
+        syncCamera(toSessionSource: sourceTime, precise: precise)
+        syncMic(toSessionSource: sourceTime, precise: precise)
         viewModel.playheadEdited = edited
     }
 
@@ -332,10 +348,11 @@ public final class PlayerController: ObservableObject {
 
     // MARK: - Seeking helpers
 
-    private func seekScreen(toSessionSource sessionSource: Double) {
+    private func seekScreen(toSessionSource sessionSource: Double, precise: Bool = true) {
         let fileTime = max(0, sessionSource + screenLeadIn)
         let target = CMTime(seconds: fileTime, preferredTimescale: 600)
-        screenPlayer.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+        let tolerance = precise ? CMTime.zero : Self.scrubTolerance
+        screenPlayer.seek(to: target, toleranceBefore: tolerance, toleranceAfter: tolerance)
     }
 
     /// Positions the camera player so it stays in sync with the screen player, at the same
@@ -344,20 +361,22 @@ public final class PlayerController: ObservableObject {
     /// known, to the track's own content end (see `play()`'s doc comment: seeking past a
     /// short/desynced camera file's end is what triggers `AVPlayer`'s incidental
     /// auto-pause-at-end freeze).
-    private func syncCamera(toSessionSource sessionSource: Double) {
+    private func syncCamera(toSessionSource sessionSource: Double, precise: Bool = true) {
         guard let cameraPlayer else { return }
         let clamped = TrackPlaybackClamp.target(sessionSource: sessionSource, leadIn: cameraLeadIn, duration: cameraDuration)
         let target = CMTime(seconds: clamped.fileTime, preferredTimescale: 600)
-        cameraPlayer.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+        let tolerance = precise ? CMTime.zero : Self.scrubTolerance
+        cameraPlayer.seek(to: target, toleranceBefore: tolerance, toleranceAfter: tolerance)
     }
 
     /// Positions the mic player so it stays in sync with the screen player, at the same
     /// session-time instant. Clamps the final file time via `TrackPlaybackClamp` — same
     /// rationale as `syncCamera`.
-    private func syncMic(toSessionSource sessionSource: Double) {
+    private func syncMic(toSessionSource sessionSource: Double, precise: Bool = true) {
         guard let micPlayer else { return }
         let clamped = TrackPlaybackClamp.target(sessionSource: sessionSource, leadIn: micLeadIn, duration: micDuration)
         let target = CMTime(seconds: clamped.fileTime, preferredTimescale: 600)
-        micPlayer.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+        let tolerance = precise ? CMTime.zero : Self.scrubTolerance
+        micPlayer.seek(to: target, toleranceBefore: tolerance, toleranceAfter: tolerance)
     }
 }

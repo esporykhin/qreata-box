@@ -257,7 +257,8 @@ struct ZoomLane: View {
                                 wasPlayingBeforeScrub = player.isPlaying
                                 if player.isPlaying { player.pause() }
                             }
-                            player.seek(toEdited: geometry.editedTime(forX: value.location.x))
+                            // Tolerant while the drag is in flight — see `PlayerController.seek(toEdited:precise:)`.
+                            player.seek(toEdited: geometry.editedTime(forX: value.location.x), precise: false)
                         }
                     }
                     .onEnded { value in
@@ -273,6 +274,10 @@ struct ZoomLane: View {
                             zoomCreateDragStart = nil
                             zoomCreateDragCurrent = nil
                         } else {
+                            // Land on the exact released position — the in-flight seeks
+                            // above were tolerant, so this replaces the last one with an
+                            // exact-frame seek before resuming playback/settling.
+                            player.seek(toEdited: geometry.editedTime(forX: value.location.x), precise: true)
                             isScrubbingPlayhead = false
                             if wasPlayingBeforeScrub { player.play() }
                             viewModel.selectedZoomRegionID = nil
