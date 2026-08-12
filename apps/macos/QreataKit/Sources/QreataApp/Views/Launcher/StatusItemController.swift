@@ -3,9 +3,13 @@ import Combine
 
 /// Owns the menu-bar status item — replaces the old `MenuBarExtra`, which rendered its
 /// content as an attached popover. Left-clicking the icon toggles the standalone
-/// `LauncherWindowController` window; right-clicking (or Control-click) shows a small
-/// context menu with "Выход", since the launcher window itself has no menu bar of its
-/// own to hang that on.
+/// `LauncherWindowController` window — EXCEPT while recording, when the launcher window
+/// stays hidden (see `LauncherWindowController`'s auto-hide behavior) and a click instead
+/// re-surfaces whichever recording UI is up (`CameraPreviewWindowController.bringToFront`,
+/// the floating bubble or the camera-off HUD pill), so recording controls are never more
+/// than a click away even if some other window is covering them. Right-clicking (or
+/// Control-click) shows a small context menu with "Выход", since the launcher window
+/// itself has no menu bar of its own to hang that on.
 ///
 /// `Live`-ish/AppKit controller: excluded from the coverage gate via the `Views` path
 /// segment (see `scripts/check-coverage.sh`), same rationale as
@@ -14,11 +18,14 @@ import Combine
 final class StatusItemController: NSObject {
     private let statusItem: NSStatusItem
     private let windowController: LauncherWindowController
+    private let cameraPreviewController: CameraPreviewWindowController
     private let viewModel: RecorderViewModel
     private var phaseObservation: AnyCancellable?
 
-    init(windowController: LauncherWindowController, viewModel: RecorderViewModel) {
+    init(windowController: LauncherWindowController, cameraPreviewController: CameraPreviewWindowController,
+         viewModel: RecorderViewModel) {
         self.windowController = windowController
+        self.cameraPreviewController = cameraPreviewController
         self.viewModel = viewModel
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         super.init()
@@ -41,11 +48,23 @@ final class StatusItemController: NSObject {
 
     @objc private func handleClick() {
         guard let event = NSApp.currentEvent else {
-            windowController.toggle()
+            toggleOrFocusRecording()
             return
         }
         if event.type == .rightMouseUp || event.modifierFlags.contains(.control) {
             showContextMenu()
+        } else {
+            toggleOrFocusRecording()
+        }
+    }
+
+    /// While recording, the launcher window is deliberately hidden (see
+    /// `LauncherWindowController`) — clicking the icon must never reopen it mid-recording,
+    /// so this brings the bubble/HUD forward instead. Every other phase (idle, preparing,
+    /// error) uses the normal toggle.
+    private func toggleOrFocusRecording() {
+        if case .recording = viewModel.phase {
+            cameraPreviewController.bringToFront()
         } else {
             windowController.toggle()
         }

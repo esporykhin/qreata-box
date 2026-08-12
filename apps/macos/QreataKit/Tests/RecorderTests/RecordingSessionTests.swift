@@ -85,16 +85,49 @@ final class RecordingSessionTests: XCTestCase {
             atPath: url.appendingPathComponent("cursor.json").path))
     }
 
+    /// `start()` now starts camera/mic BEFORE screen (perf fix — see `RecordingSession
+    /// .start`'s doc comment: slow-to-negotiate tracks go first so the cheap screen track
+    /// doesn't accumulate lead-in waiting on them), so a failure in a LATER track (screen)
+    /// must still stop the already-started EARLIER ones (camera).
     func testStartFailureStopsAlreadyStartedTracks() async {
-        let screen = FakeRecorder()
-        let camera = FakeRecorder(); camera.failOnStart = true
+        let screen = FakeRecorder(); screen.failOnStart = true
+        let camera = FakeRecorder()
         let s = makeSession(camera: camera, screen: screen)
         do {
             try await s.start(projectURL: dir, dimensions: Dimensions(width: 100, height: 100))
             XCTFail("expected throw")
         } catch {
-            XCTAssertTrue(screen.stopped)
+            XCTAssertTrue(camera.stopped)
         }
+    }
+
+    /// Explicit ordering assertion for the perf fix itself: camera/mic must be asked to
+    /// `start()` before the screen track, so the screen recorder — the cheap one — never
+    /// sits waiting on slow camera/mic device negotiation before it even begins rolling.
+    func testStartOrdersCameraAndMicBeforeScreen() async throws {
+        final class OrderTrackingRecorder: TrackRecorder {
+            let name: String
+            let log: OrderLog
+            init(name: String, log: OrderLog) { self.name = name; self.log = log }
+            var startedAtHostTime: Double?
+            func start(outputURL: URL) async throws { log.record(name) }
+            func stop() async throws {}
+        }
+        final class OrderLog: @unchecked Sendable {
+            private(set) var order: [String] = []
+            func record(_ name: String) { order.append(name) }
+        }
+        let log = OrderLog()
+        let screen = OrderTrackingRecorder(name: "screen", log: log)
+        let camera = OrderTrackingRecorder(name: "camera", log: log)
+        let mic = OrderTrackingRecorder(name: "mic", log: log)
+        let s = RecordingSession(
+            store: ProjectStore(),
+            tracks: RecordingTracks(screen: screen, camera: camera, mic: mic),
+            configuration: RecordingConfiguration(captureCamera: true, captureMic: true),
+            clock: { 100 })
+        try await s.start(projectURL: dir, dimensions: Dimensions(width: 100, height: 100))
+        XCTAssertEqual(log.order, ["camera", "mic", "screen"])
     }
 
     func testStopCarriesTrackHostTimeAnchorsIntoManifest() async throws {

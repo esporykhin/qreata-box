@@ -1,9 +1,10 @@
-/// Fan-out for a single-producer/multiple-consumer stream of values. Used to let both the
-/// floating camera bubble (`CameraPreviewWindowController`) and the launcher popover's
-/// recording-state preview (`LauncherRecordingView`, during a recording, tee-ing the same
-/// live frames the bubble shows) consume the SAME `CameraTrackRecorderLive
-/// .previewFrameHandler` stream (wired through `RecorderViewModel.cameraFrameSink`)
-/// without either one owning the pipe or the other having to reach into its internals.
+/// Fan-out for a single-producer/multiple-consumer stream of values. Used to let the
+/// floating camera bubble (`CameraPreviewWindowController.updateFrame`) consume the
+/// `CameraTrackRecorderLive.previewFrameHandler` stream (wired through
+/// `RecorderViewModel.cameraFrameSink`) without owning the pipe itself — a second
+/// subscriber (the launcher panel's own recording-state preview) used to tee off the same
+/// stream too, but the launcher window now hides itself for the whole duration of a
+/// recording (see `LauncherWindowController`), so there is nothing left in-process to feed.
 ///
 /// Subscribers are keyed by `AnyHashable` so a caller can unsubscribe with the same key
 /// it subscribed with (a `UUID`, a fixed string like `"bubble"`, whatever's convenient for

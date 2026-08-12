@@ -1,7 +1,9 @@
 import AppKit
 import AVFoundation
 import CoreImage
+import CoreVideo
 import EditModel
+import IOSurface
 import Recorder
 import RenderEngine
 import SwiftUI
@@ -29,6 +31,11 @@ final class CameraPreviewWindowController {
     private static let diameter: CGFloat = 180
     private static let margin: CGFloat = 24
     private static let hudSize = NSSize(width: 220, height: 60)
+    /// Gap between the bottom of the circle and the top of the controls pill (Defect B —
+    /// the pill now lives BELOW the circle, in its own panel-space, instead of being drawn
+    /// inside it and clipped by the circular mask).
+    private static let pillGap: CGFloat = 8
+    private static let pillHeight: CGFloat = 40
 
     /// Weak: this controller is retained by `QreataApp` for the app's lifetime; the view
     /// model isn't retained back the other way to avoid a cycle. Wired once in
@@ -36,6 +43,16 @@ final class CameraPreviewWindowController {
     weak var viewModel: RecorderViewModel?
 
     private var panel: NSPanel?
+    /// The panel's whole content view — sized to the bounding box of circle + pill, never
+    /// clipped, and NEVER torn down/rebuilt while the bubble is showing. Hosts both
+    /// `circleContainerView` and `pillHostingView` as permanent sibling subviews so neither
+    /// the hover tracking area (installed on this view) nor the pill can be orphaned by an
+    /// effect-driven content-layer swap (see `rebuildContentLayer()` — Defect A).
+    private var contentContainerView: HoverTrackingView?
+    /// The masked circular sub-view that hosts ONLY the video content layer
+    /// (`previewLayer`/`effectLayer`). `rebuildContentLayer()` swaps sublayers of THIS
+    /// view's layer, never of `contentContainerView`'s — so it can never touch the pill.
+    private var circleContainerView: NSView?
     private var previewLayer: AVCaptureVideoPreviewLayer?
     private var pillHostingView: NSHostingView<RecordingPillView>?
     private var isBubbleVisible = false
@@ -60,14 +77,27 @@ final class CameraPreviewWindowController {
     /// from `viewModel.cameraBackground`; not re-read while showing (the setup screen
     /// where it's chosen is gone by the time recording is live).
     private var effect: CameraBackgroundEffect?
-    /// Hosts the composited `CGImage` when `effect != nil`; replaces `previewLayer` in
-    /// that case (see `show(session:)`).
+    /// Hosts the composited frame (an IOSurface-backed `CVPixelBuffer`'s contents, no
+    /// `CGImage`) when `effect != nil`; replaces `previewLayer` in that case (see
+    /// `show(session:)`).
     private var effectLayer: CALayer?
     /// Simple backpressure: `updateFrame` drops a frame outright rather than queuing if
     /// the previous one is still being composited — a live 30fps camera feed producing
     /// frames faster than Vision segmentation can keep up must never build an unbounded
     /// backlog.
+    ///
+    /// Bulletproofing: a live repro (a second `AVCaptureSession` opened elsewhere on the
+    /// same camera, starving this one) showed this flag CAN get stuck `true` forever if the
+    /// background work that's supposed to clear it never completes — not a crash, a hang
+    /// (Vision/`CIContext` blocked on a starved capture graph). Two independent nets catch
+    /// that: `stallWatchdogTimer`'s periodic `forceResetStuckBusyFlagIfNeeded()` below, and
+    /// every exit of the background closure in `updateFrame(_:)` going through one `defer`
+    /// so a future edit adding an early return can't silently reintroduce the leak.
     private var isProcessingFrame = false
+    /// When `isProcessingFrame` last flipped `true` — used by the watchdog to detect "stuck
+    /// busy" (background work that started but never finished) versus the normal, brief
+    /// true-then-false of a healthy frame.
+    private var processingStartedAt: Date?
     /// Vision segmentation is throttled to every other frame (real-time person
     /// segmentation on every single frame is unnecessary for a small bubble and wastes
     /// CPU); the frames in between reuse this cached mask.
@@ -78,13 +108,90 @@ final class CameraPreviewWindowController {
         if let device = MTLCreateSystemDefaultDevice() { return CIContext(mtlDevice: device) }
         return CIContext()
     }()
-    private let segmentation = PersonSegmentationLive()
+
+    // MARK: - Perf: composite at display resolution, not camera resolution
+    //
+    // Confirmed root cause of "оч сильно лагает и тормозит видео в кружке при включённых
+    // блюре или замене фона": the whole mask+blur+blend pipeline used to run at the
+    // camera's FULL capture resolution (e.g. 1080p+) even though the result is only ever
+    // displayed in a ~180pt circle — measured mask 11-16ms + composite 18-33ms per frame,
+    // ~25-30fps at best, with a fresh `CGImage` allocated on the main thread every frame.
+    // Fixed by downscaling the incoming frame to the bubble's own pixel size BEFORE any of
+    // that work (~10x fewer pixels through Vision/Core Image), and by rendering the result
+    // into a reused `CVPixelBuffer` whose IOSurface is assigned to `effectLayer.contents`
+    // directly — no per-frame `CGImage`/CPU copy at all.
+
+    /// The bubble's target PIXEL size (points × the panel's backing scale factor),
+    /// computed once per `show(session:)` — every downstream buffer (downscale pool,
+    /// display pool) is sized to this, not the camera's native resolution.
+    private var bubblePixelSize = CameraPreviewWindowController.diameter * 2
+    /// Owns the downscale/display `CVPixelBufferPool`s — a plain (non-`@MainActor`) class,
+    /// like `PersonSegmentationLive`, since it's always driven from `frameProcessingQueue`
+    /// (one serial queue = safe mutation without actor isolation), never from the main
+    /// actor directly.
+    private let bubbleRenderer = BubbleFrameRenderer()
+    /// Explicit 30fps cap on top of the existing drop-if-busy backpressure
+    /// (`isProcessingFrame`) — some cameras (e.g. Continuity Camera) deliver well above
+    /// 30fps, and there's no point compositing faster than the bubble can ever visibly
+    /// update.
+    private var lastAcceptedFrameAt: Date?
+    private static let previewFrameInterval: TimeInterval = 1.0 / 30.0
+    /// `.fast` — this is the LIVE preview path; a slightly softer mask edge is a fair trade
+    /// for staying smooth on a 30fps feed (Defect C). Export (`RenderLoopLive`) and the
+    /// editor's scrub preview (`PreviewPlayerView`) keep `PersonSegmentationLive`'s default
+    /// `.balanced` quality — this instance's choice has no effect on them.
+    private let segmentation = PersonSegmentationLive(quality: .fast)
+    /// Per-frame timing counters (Defect C diagnosability) — logged every 60 frames rather
+    /// than every frame so `~/Library/Logs/Qreata/qreata.log` gets a steady trickle of
+    /// numbers instead of a flood.
+    private var perfFrameCount = 0
+    private var perfMaskMillis: Double = 0
+    private var perfCompositeMillis: Double = 0
+    /// Frame-arrival vs. frame-DISPLAY counters for the same periodic perf line — added
+    /// alongside the stall watchdog so a stall (or the busy-flag force-reset) is
+    /// attributable from the log: `delivered` counts every `updateFrame(_:)` call while the
+    /// bubble is visible (i.e. the camera session is still feeding us at all), `displayed`
+    /// counts only the ones that actually made it through compositing onto `effectLayer` —
+    /// a growing `delivered - displayed` gap without a stall means we're dropping frames
+    /// under normal backpressure; a `delivered` count that stops climbing means the CAMERA
+    /// SESSION itself stalled (the actual "second AVCaptureSession starves this one" bug).
+    private var perfFramesDelivered = 0
+    private var perfFramesDisplayed = 0
     /// Diagnosability (user smoke feedback: "background doesn't apply" reports were hard
     /// to root-cause from the log alone) — reset whenever `effect` changes, set once the
     /// first composited frame for the CURRENT effect actually lands in `effectLayer`, so
     /// `~/Library/Logs/Qreata/qreata.log` shows whether compositing is even running, not
     /// just whether the effect was selected.
     private var hasLoggedFirstEffectFrame = false
+
+    // MARK: - Frame-stall watchdog
+    //
+    // Defensive layer added after a live incident: the launcher's self-preview opened a
+    // second `AVCaptureSession` on the same physical camera and starved this recording
+    // session, so the bubble silently froze on its last good frame — nothing in this class
+    // told the user the picture had gone stale. The fix here does not (and cannot, from
+    // this file alone) address the starvation itself; it makes sure that WHENEVER frames
+    // stop arriving — for this reason or any other future one — the user sees it instead of
+    // trusting a frozen picture.
+
+    /// Last time `updateFrame(_:)` was called while the bubble was visible, updated at the
+    /// TOP of that method (before the effect/backpressure guard) so this reflects the
+    /// camera session actually delivering frames, not just this class managing to display
+    /// one — the `AVCaptureVideoPreviewLayer` path (`effect == nil`) never calls into the
+    /// compositor at all, but still shares the same upstream session, so watching arrival
+    /// here catches a stall on both paths.
+    private var lastFrameActivityAt: Date?
+    private var isStallIndicatorShowing = false
+    private var stallWatchdogTimer: DispatchSourceTimer?
+    private var stallBadgeView: NSHostingView<StallBadgeView>?
+    /// Frames stop being "fresh" after this long with no activity — chosen per the
+    /// coordinator's spec (2s is well past any single dropped frame or GC pause, but fast
+    /// enough that the user isn't staring at a stale picture for long before finding out).
+    private static let stallThreshold: TimeInterval = 2.0
+    /// How long `isProcessingFrame` is allowed to stay `true` before the watchdog assumes
+    /// the background work hung and force-clears it rather than permanently dropping every
+    /// frame after it.
+    private static let busyFlagStuckThreshold: TimeInterval = 1.5
 
     /// Shows the bubble wired to `session`, or hides it when `session` is `nil`. Safe to
     /// call repeatedly (e.g. on every phase change) — it no-ops when already in the
@@ -95,6 +202,22 @@ final class CameraPreviewWindowController {
             return
         }
         show(session: session)
+    }
+
+    /// Brings whichever surface is currently representing the live recording — the camera
+    /// bubble, or (camera off) the standalone HUD pill — frontmost without stealing key
+    /// focus. Used by `StatusItemController`: while recording, clicking the menu-bar icon
+    /// must never reopen the launcher's settings panel (see `LauncherWindowController`'s
+    /// auto-hide-on-recording behavior) — the bubble/HUD is already the whole UI at that
+    /// point, so a click just re-surfaces it if some other window is currently covering it.
+    /// A no-op when neither is showing (shouldn't happen while actually recording, but
+    /// guards against the race between `phase` flipping and the presenter callbacks firing).
+    func bringToFront() {
+        if isBubbleVisible {
+            panel?.orderFrontRegardless()
+        } else {
+            hudPanel?.orderFrontRegardless()
+        }
     }
 
     /// Standalone floating controls pill for the "camera OFF" case — no video to bubble,
@@ -120,12 +243,18 @@ final class CameraPreviewWindowController {
         currentSession = session
         effect = viewModel?.cameraBackground
         resetEffectState()
+        let scale = panel.screen?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        bubblePixelSize = Self.diameter * scale
         FileLog.log("CameraPreviewWindowController.show: effect=\(Self.describe(effect))")
 
         rebuildContentLayer()
-
-        positionBottomRight(panel, size: NSSize(width: Self.diameter, height: Self.diameter))
+        ensurePillHostingView()
+        layoutPanel()
         panel.orderFrontRegardless()
+
+        lastFrameActivityAt = nil
+        setStallIndicatorVisible(false)
+        startStallWatchdog()
     }
 
     /// Cycles the camera bubble's virtual-background effect (Нет → Размытие → Цвет →
@@ -172,9 +301,22 @@ final class CameraPreviewWindowController {
 
     /// Builds whichever content layer the current `effect` needs and swaps it in — shared
     /// by `show(session:)` (first display) and `setEffect(_:)` (mid-recording switch).
+    ///
+    /// Defect A fix: this used to wipe EVERY sublayer of the panel's content view (`panel
+    /// .contentView?.layer?.sublayers?.forEach { $0.removeFromSuperlayer() }`). Because
+    /// `pillHostingView` was a SUBVIEW of that same content view, AppKit backs it with its
+    /// own `CALayer` that becomes one of those sublayers too — so toggling the effect
+    /// silently detached the pill's backing layer from the layer tree, permanently, with no
+    /// code path that ever re-added it. The pill's NSView stayed in the view hierarchy
+    /// (hit-testing/tracking looked fine on paper) but nothing visible ever rendered again,
+    /// which is exactly "controls stop appearing after turning the background off" from the
+    /// bug report. Fixed by only ever touching the two layers THIS method owns
+    /// (`previewLayer`/`effectLayer`), added to a dedicated masked `circleContainerView`
+    /// that holds nothing else — never the shared container that also hosts the pill.
     private func rebuildContentLayer() {
-        guard let panel, let currentSession else { return }
-        panel.contentView?.layer?.sublayers?.forEach { $0.removeFromSuperlayer() }
+        guard let circleContainerView, let currentSession else { return }
+        previewLayer?.removeFromSuperlayer()
+        effectLayer?.removeFromSuperlayer()
         previewLayer = nil
         effectLayer = nil
 
@@ -184,13 +326,13 @@ final class CameraPreviewWindowController {
             let layer = CALayer()
             layer.frame = CGRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter)
             layer.contentsGravity = .resizeAspectFill
-            panel.contentView?.layer?.addSublayer(layer)
+            circleContainerView.layer?.addSublayer(layer)
             effectLayer = layer
         } else {
             let layer = AVCaptureVideoPreviewLayer(session: currentSession)
             layer.videoGravity = .resizeAspectFill
             layer.frame = CGRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter)
-            panel.contentView?.layer?.addSublayer(layer)
+            circleContainerView.layer?.addSublayer(layer)
             previewLayer = layer
         }
     }
@@ -215,8 +357,26 @@ final class CameraPreviewWindowController {
     /// render) degrades to showing the raw frame rather than dropping it, matching
     /// `RenderLoopLive`'s own error-resilience policy for this effect.
     func updateFrame(_ pixelBuffer: CVPixelBuffer) {
-        guard isBubbleVisible, let effect, let layer = effectLayer, !isProcessingFrame else { return }
+        guard isBubbleVisible else { return }
+        // Arrival tracking for the stall watchdog — deliberately BEFORE the effect/
+        // backpressure guard below, so this reflects the upstream camera session actually
+        // delivering frames at all, not just this method managing to composite one. See
+        // `lastFrameActivityAt`'s doc comment.
+        lastFrameActivityAt = Date()
+        perfFramesDelivered += 1
+
+        // Explicit 30fps cap (on top of `isProcessingFrame` backpressure below) — some
+        // cameras deliver well above 30fps, which is wasted work for a bubble that never
+        // visibly updates faster than that.
+        let now = Date()
+        if let lastAcceptedFrameAt, now.timeIntervalSince(lastAcceptedFrameAt) < Self.previewFrameInterval {
+            return
+        }
+
+        guard let effect, let layer = effectLayer, !isProcessingFrame else { return }
+        lastAcceptedFrameAt = now
         isProcessingFrame = true
+        processingStartedAt = Date()
         frameIndex += 1
         let recomputeMask = lastMask == nil || frameIndex.isMultiple(of: 2)
         // None of `CVPixelBuffer`, `CameraBackgroundEffect`, `PersonSegmentationLive`, or
@@ -224,14 +384,64 @@ final class CameraPreviewWindowController {
         // method's own guards establish nothing else touches them concurrently) so the
         // background closure below can capture them without a pile of individual opt-outs.
         let input = UncheckedSendableBox((pixelBuffer: pixelBuffer, effect: effect,
-                                          cachedMask: lastMask, seg: segmentation, layer: layer))
+                                          cachedMask: lastMask, seg: segmentation, layer: layer,
+                                          renderer: bubbleRenderer, targetSize: bubblePixelSize))
         let context = ciContext
 
         frameProcessingQueue.async { [weak self] in
-            let (pixelBuffer, effect, cachedMask, seg, layer) = input.value
+            let (pixelBuffer, effect, cachedMask, seg, layer, renderer, targetSize) = input.value
             var mask = cachedMask
+            var maskMillis: Double = 0
+            var compositeMillis: Double = 0
+            var displayBuffer: CVPixelBuffer?
+
+            // Bulletproofing (#2): EVERY exit from this closure — normal completion, or any
+            // early return a future edit might add — goes through this one `defer`, so
+            // `isProcessingFrame` can never leak `true` past the closure's lifetime. This
+            // still can't save us from a true hang INSIDE `seg.mask(for:)` (a starved
+            // capture session can block Vision indefinitely, with the closure never
+            // reaching even this `defer`) — that residual case is what
+            // `forceResetStuckBusyFlagIfNeeded()`'s periodic check on the main-actor side
+            // is for.
+            defer {
+                let finalMask = mask
+                let finalBuffer = displayBuffer
+                let finalMaskMillis = maskMillis
+                let finalCompositeMillis = compositeMillis
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.isProcessingFrame = false
+                    self.processingStartedAt = nil
+                    if let finalMask { self.lastMask = finalMask }
+                    if let finalBuffer, let surface = CVPixelBufferGetIOSurface(finalBuffer) {
+                        // Zero-copy display: the composited frame's IOSurface goes straight
+                        // onto the layer, no per-frame `CGImage`/CPU pixel copy at all.
+                        layer.contents = surface.takeUnretainedValue()
+                        layer.contentsScale = self.panel?.screen?.backingScaleFactor
+                            ?? NSScreen.main?.backingScaleFactor ?? 2
+                        self.lastFrameActivityAt = Date()
+                        self.perfFramesDisplayed += 1
+                        if !self.hasLoggedFirstEffectFrame {
+                            self.hasLoggedFirstEffectFrame = true
+                            FileLog.log("CameraPreviewWindowController.updateFrame: first composited frame displayed (effect=\(Self.describe(effect)))")
+                        }
+                    }
+                    self.recordPerf(maskMillis: finalMaskMillis, compositeMillis: finalCompositeMillis)
+                }
+            }
+
+            // Perf fix: downscale to the bubble's own pixel size BEFORE mask/blur/composite
+            // — everything below this point operates on a small (~360×360, not full camera
+            // resolution) buffer. See this type's "Perf: composite at display resolution"
+            // doc comment.
+            guard let smallBuffer = renderer.downscale(pixelBuffer, targetSize: targetSize, context: context) else {
+                return
+            }
+
             if recomputeMask {
-                mask = seg.mask(for: pixelBuffer)
+                let maskStart = CFAbsoluteTimeGetCurrent()
+                mask = seg.mask(for: smallBuffer)
+                maskMillis = (CFAbsoluteTimeGetCurrent() - maskStart) * 1000
                 if mask == nil {
                     // Diagnosability: this is exactly the state a "фон не применяется"
                     // report looks like from the user's side — Vision found no person (bad
@@ -241,23 +451,117 @@ final class CameraPreviewWindowController {
                     FileLog.log("CameraPreviewWindowController.updateFrame: segmentation returned no mask (effect=\(Self.describe(effect)))")
                 }
             }
-            let source = CIImage(cvPixelBuffer: pixelBuffer)
+            let compositeStart = CFAbsoluteTimeGetCurrent()
+            let source = CIImage(cvPixelBuffer: smallBuffer)
             let composed = CameraEffectCompositor.apply(effect, to: source, mask: mask)
-            let cgImage = context.createCGImage(composed, from: composed.extent)
-
-            Task { @MainActor in
-                guard let self else { return }
-                self.isProcessingFrame = false
-                if let mask { self.lastMask = mask }
-                if let cgImage {
-                    layer.contents = cgImage
-                    if !self.hasLoggedFirstEffectFrame {
-                        self.hasLoggedFirstEffectFrame = true
-                        FileLog.log("CameraPreviewWindowController.updateFrame: first composited frame displayed (effect=\(Self.describe(effect)))")
-                    }
-                }
-            }
+            displayBuffer = renderer.renderForDisplay(composed, context: context)
+            compositeMillis = (CFAbsoluteTimeGetCurrent() - compositeStart) * 1000
         }
+    }
+
+    /// Defect C diagnosability: accumulates per-frame mask/composite timings and logs the
+    /// average every 60 frames, so the next performance report has actual numbers instead
+    /// of "feels laggy". `maskMillis` is 0 on frames that reused the cached mask (every
+    /// other frame, per `recomputeMask` above) — averaged in as-is since that's still
+    /// accurate for "how much of this frame's total budget went to segmentation". Also
+    /// reports the delivered-vs-displayed counters (see their doc comment) so a stall is
+    /// attributable from this one line rather than needing to cross-reference the separate
+    /// stall-detected log.
+    private func recordPerf(maskMillis: Double, compositeMillis: Double) {
+        perfFrameCount += 1
+        perfMaskMillis += maskMillis
+        perfCompositeMillis += compositeMillis
+        guard perfFrameCount >= 60 else { return }
+        let avgMask = perfMaskMillis / Double(perfFrameCount)
+        let avgComposite = perfCompositeMillis / Double(perfFrameCount)
+        FileLog.log(String(format: "CameraPreviewWindowController.perf: avg mask=%.2fms composite=%.2fms over %d frames, delivered=%d displayed=%d",
+                            avgMask, avgComposite, perfFrameCount, perfFramesDelivered, perfFramesDisplayed))
+        perfFrameCount = 0
+        perfMaskMillis = 0
+        perfCompositeMillis = 0
+        perfFramesDelivered = 0
+        perfFramesDisplayed = 0
+    }
+
+    // MARK: - Frame-stall watchdog (implementation)
+
+    /// Ticks every 0.5s while the bubble is showing: checks both the frame-arrival stall
+    /// (#1) and the stuck-busy-flag safety net (#2). One timer instead of two so both
+    /// checks share a cadence and there's a single place that runs while the bubble is up.
+    private func startStallWatchdog() {
+        stallWatchdogTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 0.5, repeating: 0.5)
+        timer.setEventHandler { [weak self] in
+            self?.checkForStall()
+            self?.forceResetStuckBusyFlagIfNeeded()
+        }
+        timer.resume()
+        stallWatchdogTimer = timer
+    }
+
+    private func stopStallWatchdog() {
+        stallWatchdogTimer?.cancel()
+        stallWatchdogTimer = nil
+        lastFrameActivityAt = nil
+        setStallIndicatorVisible(false)
+    }
+
+    /// Logs once per stall (on the false→true transition — never spammed every 0.5s while
+    /// the stall continues) and keeps the visible dim+badge indicator in sync with current
+    /// state, in both directions: it clears itself the moment frames resume, same as it set
+    /// itself, with no separate "recovered" log needed (the absence of further stall
+    /// warnings already says that).
+    private func checkForStall() {
+        guard isBubbleVisible, let lastFrameActivityAt else { return }
+        let elapsed = Date().timeIntervalSince(lastFrameActivityAt)
+        let isStalled = elapsed > Self.stallThreshold
+        if isStalled, !isStallIndicatorShowing {
+            FileLog.log(String(format: "CameraPreviewWindowController: frame stall detected (%.1fs since last frame)", elapsed))
+        }
+        setStallIndicatorVisible(isStalled)
+    }
+
+    /// Safety net for #2: if `isProcessingFrame` has been `true` for longer than a single
+    /// frame's processing should ever take, the background closure that was supposed to
+    /// clear it is presumed hung (not merely slow) — force-clear it here so the bubble
+    /// doesn't permanently stop compositing new frames just because one frame's Vision call
+    /// blocked on a starved capture session. This does NOT cancel the hung background work
+    /// (Vision/`VNSequenceRequestHandler` offers no clean cancellation here) — it only stops
+    /// that one stuck frame from blocking every frame after it.
+    private func forceResetStuckBusyFlagIfNeeded() {
+        guard isProcessingFrame, let processingStartedAt else { return }
+        let elapsed = Date().timeIntervalSince(processingStartedAt)
+        guard elapsed > Self.busyFlagStuckThreshold else { return }
+        FileLog.log(String(format: "CameraPreviewWindowController: isProcessingFrame stuck for %.1fs — force-resetting", elapsed))
+        isProcessingFrame = false
+        self.processingStartedAt = nil
+    }
+
+    /// Applies (or clears) the visible "picture is stale" indication: dims the circle to
+    /// 60% opacity and shows a small warning badge — per the coordinator's spec, the user
+    /// must be able to SEE the picture is stale rather than trust a frozen frame.
+    private func setStallIndicatorVisible(_ visible: Bool) {
+        guard visible != isStallIndicatorShowing else { return }
+        isStallIndicatorShowing = visible
+        if visible { ensureStallBadgeView() }
+        circleContainerView?.alphaValue = visible ? 0.6 : 1.0
+        stallBadgeView?.isHidden = !visible
+    }
+
+    /// Builds the warning badge lazily, as a further permanent sibling in
+    /// `contentContainerView` (never a subview of the circle — same "must survive
+    /// `rebuildContentLayer()`" reasoning as the controls pill, Defect A), positioned over
+    /// the circle's top-right corner using its CURRENT laid-out frame.
+    private func ensureStallBadgeView() {
+        guard stallBadgeView == nil, let container = contentContainerView, let circle = circleContainerView else { return }
+        let size: CGFloat = 22
+        let hosting = NSHostingView(rootView: StallBadgeView())
+        hosting.frame = NSRect(x: circle.frame.maxX - size - 6, y: circle.frame.maxY - size - 6,
+                                width: size, height: size)
+        hosting.isHidden = true
+        container.addSubview(hosting)
+        stallBadgeView = hosting
     }
 
     /// Just hides the panel — deliberately does NOT touch `previewLayer.session`.
@@ -282,8 +586,17 @@ final class CameraPreviewWindowController {
         isBubbleVisible = false
         panel?.orderOut(nil)
         setPillVisible(false, animated: false)
+        stopStallWatchdog()
     }
 
+    /// Builds the panel's permanent view scaffold: a top-level, UNCLIPPED container
+    /// (`HoverTrackingView`, whose hover tracking area is reinstalled — never orphaned — on
+    /// every `updateTrackingAreas()` pass) holding a masked circular sub-view for the video
+    /// content. The pill is added later, as a further sibling, once `viewModel` is
+    /// available (`ensurePillHostingView()`) — it is NEVER a subview of the circle, so
+    /// nothing that swaps the circle's content (`rebuildContentLayer()`) can ever reach it.
+    /// Actual sizing/positioning (which depends on the pill's fitted width once it exists)
+    /// happens in `layoutPanel()`, called after this.
     private func makePanel() -> NSPanel {
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter),
                              styleMask: [.borderless, .nonactivatingPanel],
@@ -297,40 +610,91 @@ final class CameraPreviewWindowController {
         panel.isMovableByWindowBackground = true
         panel.ignoresMouseEvents = false
 
-        let content = HoverTrackingView(frame: NSRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter))
-        content.wantsLayer = true
-        content.layer?.cornerRadius = Self.diameter / 2
-        content.layer?.masksToBounds = true
-        content.onHoverChange = { [weak self] hovering in
+        let container = HoverTrackingView(frame: NSRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter))
+        container.wantsLayer = true
+        // Deliberately NOT masked/cornered here (Defect B) — this view's bounds are the
+        // full circle+pill bounding box, and clipping it would cut the pill off exactly
+        // like the old in-circle layout did.
+        container.onHoverChange = { [weak self] hovering in
             self?.setPillVisible(hovering, animated: true)
         }
-        panel.contentView = content
+        panel.contentView = container
+        contentContainerView = container
+
+        let circle = NSView(frame: NSRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter))
+        circle.wantsLayer = true
+        circle.layer?.cornerRadius = Self.diameter / 2
+        circle.layer?.masksToBounds = true
+        container.addSubview(circle)
+        circleContainerView = circle
 
         return panel
     }
 
-    /// Shows/hides the hover-triggered controls pill overlaid on the camera bubble,
-    /// building it lazily (it needs `viewModel`, which may not be set yet the very first
-    /// time `show(session:)` runs during app startup wiring).
-    private func setPillVisible(_ visible: Bool, animated: Bool) {
-        guard let panel, let content = panel.contentView else { return }
+    /// Builds the controls pill as a permanent sibling of the circle inside
+    /// `contentContainerView`, lazily — it needs `viewModel`, which may not be set yet the
+    /// very first time `show(session:)` runs during app startup wiring. Once built it is
+    /// never removed/rebuilt for the lifetime of the panel (Defect A) — only its `alphaValue`
+    /// is toggled, by `setPillVisible(_:animated:)`.
+    private func ensurePillHostingView() {
+        guard pillHostingView == nil, let container = contentContainerView, let viewModel else { return }
+        let pill = RecordingPillView(
+            viewModel: viewModel,
+            onStop: { [weak self] in self?.performStop() },
+            onCancel: { [weak self] in self?.performCancelWithConfirm() },
+            onRestart: { [weak self] in self?.performRestartWithConfirm() },
+            // `nil` on the camera-OFF standalone HUD pill (`makeHUDPanel`) — there's no
+            // camera video for a background effect to apply to there.
+            onCycleBackground: { [weak self] in self?.performCycleBackground() })
+        let hosting = NSHostingView(rootView: pill)
+        hosting.alphaValue = 0
+        container.addSubview(hosting)
+        pillHostingView = hosting
+    }
 
-        if visible, pillHostingView == nil, let viewModel {
-            let pill = RecordingPillView(
-                viewModel: viewModel,
-                onStop: { [weak self] in self?.performStop() },
-                onCancel: { [weak self] in self?.performCancelWithConfirm() },
-                // `nil` on the camera-OFF standalone HUD pill (`makeHUDPanel`) — there's
-                // no camera video for a background effect to apply to there.
-                onCycleBackground: { [weak self] in self?.performCycleBackground() })
-            let hosting = NSHostingView(rootView: pill)
-            hosting.frame = pillFrame(in: content.bounds)
-            hosting.autoresizingMask = [.width, .minXMargin, .maxXMargin]
-            hosting.alphaValue = 0
-            content.addSubview(hosting)
-            pillHostingView = hosting
+    /// Sizes and positions the panel, its container, the circle, and the pill (Defect B):
+    /// the panel frame becomes the bounding box of circle + pill — never smaller than the
+    /// pill's own fitted width, so the pill is never clipped — with the pill centered
+    /// horizontally below the circle, separated by `pillGap`. Called once, right after the
+    /// pill is (or fails to be) built in `show(session:)`; re-positions at the default
+    /// bottom-right spot each time, same as before this fix (dragging already reset on
+    /// every `show(session:)` call prior to this change too).
+    private func layoutPanel() {
+        guard let panel, let container = contentContainerView, let circle = circleContainerView else { return }
+
+        let pillWidth: CGFloat
+        if let pillHostingView {
+            pillHostingView.frame.size = pillHostingView.fittingSize
+            pillWidth = max(pillHostingView.fittingSize.width, Self.diameter * 0.5)
+        } else {
+            pillWidth = 0
+        }
+        let hasPill = pillHostingView != nil
+        let totalWidth = max(Self.diameter, pillWidth)
+        let totalHeight = Self.diameter + (hasPill ? Self.pillGap + Self.pillHeight : 0)
+
+        panel.setContentSize(NSSize(width: totalWidth, height: totalHeight))
+        container.frame = NSRect(x: 0, y: 0, width: totalWidth, height: totalHeight)
+
+        let circleOriginY = hasPill ? Self.pillHeight + Self.pillGap : 0
+        circle.frame = NSRect(x: (totalWidth - Self.diameter) / 2, y: circleOriginY,
+                               width: Self.diameter, height: Self.diameter)
+
+        if let pillHostingView {
+            let width = pillHostingView.fittingSize.width
+            pillHostingView.frame = NSRect(x: (totalWidth - width) / 2, y: 0,
+                                            width: width, height: Self.pillHeight)
         }
 
+        positionBottomRight(panel, size: NSSize(width: totalWidth, height: totalHeight))
+    }
+
+    /// Shows/hides the hover-triggered controls pill positioned below the camera bubble.
+    /// The pill itself is a PERMANENT sibling view (built once by `ensurePillHostingView()`,
+    /// never rebuilt) — this only toggles `alphaValue`, so nothing here can orphan it the
+    /// way the old effect-toggle rebuild did (Defect A).
+    private func setPillVisible(_ visible: Bool, animated: Bool) {
+        ensurePillHostingView()
         guard let hosting = pillHostingView else { return }
         let apply = { hosting.alphaValue = visible ? 1 : 0 }
         if animated {
@@ -341,12 +705,6 @@ final class CameraPreviewWindowController {
         } else {
             apply()
         }
-    }
-
-    private func pillFrame(in bounds: CGRect) -> CGRect {
-        let width = bounds.width - 16
-        let height: CGFloat = 32
-        return CGRect(x: 8, y: 8, width: width, height: height)
     }
 
     private func makeHUDPanel(with viewModel: RecorderViewModel) -> NSPanel {
@@ -365,7 +723,8 @@ final class CameraPreviewWindowController {
         let pill = RecordingPillView(
             viewModel: viewModel,
             onStop: { [weak self] in self?.performStop() },
-            onCancel: { [weak self] in self?.performCancelWithConfirm() })
+            onCancel: { [weak self] in self?.performCancelWithConfirm() },
+            onRestart: { [weak self] in self?.performRestartWithConfirm() })
         let hosting = NSHostingView(rootView: pill)
         hosting.frame = NSRect(origin: .zero, size: Self.hudSize)
         panel.contentView = hosting
@@ -396,6 +755,25 @@ final class CameraPreviewWindowController {
         guard let viewModel else { return }
         Task { @MainActor in
             await viewModel.cancelRecording()
+        }
+    }
+
+    /// Same confirm dialog `LauncherRecordingView.performRestart` used to show before the
+    /// launcher panel stopped rendering recording-state UI (see `LauncherWindowController`'s
+    /// auto-hide-on-recording behavior) — restarting mid-take is just as destructive as
+    /// cancelling, so it gets the same guard against an accidental click.
+    private func performRestartWithConfirm() {
+        let alert = NSAlert()
+        alert.messageText = "Начать запись заново?"
+        alert.informativeText = "Текущая запись будет удалена."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Начать заново")
+        alert.addButton(withTitle: "Отмена")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard let viewModel else { return }
+        Task { @MainActor in
+            await viewModel.restartRecording()
         }
     }
 
@@ -436,12 +814,30 @@ private final class HoverTrackingView: NSView {
     }
 }
 
+/// Small warning badge shown over the bubble's top-right corner while
+/// `CameraPreviewWindowController`'s stall watchdog considers the current frame stale — the
+/// visible half of "degrade visibly instead of silently freezing".
+private struct StallBadgeView: View {
+    var body: some View {
+        Image(systemName: "exclamationmark.triangle.fill")
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(Color(hex: "#F5A623"))
+            .frame(width: 22, height: 22)
+            .background(Circle().fill(Color(hex: "#191919").opacity(0.88)))
+    }
+}
+
 /// Compact dark capsule with the recording timer + pause/stop/cancel controls, shared by
 /// the camera bubble's hover overlay and the camera-off standalone HUD pill.
 private struct RecordingPillView: View {
     @ObservedObject var viewModel: RecorderViewModel
     let onStop: () -> Void
     let onCancel: () -> Void
+    /// Discards the current take and starts a fresh one — the same capability
+    /// `LauncherRecordingView`'s "Перезапуск" control used to provide before the launcher
+    /// panel stopped rendering recording-state UI at all (see `LauncherWindowController`'s
+    /// auto-hide-on-recording behavior).
+    let onRestart: () -> Void
     /// Cycles the camera bubble's virtual-background effect. `nil` hides the control
     /// entirely — the camera-OFF standalone HUD pill (`CameraPreviewWindowController
     /// .makeHUDPanel`) has no camera video for an effect to apply to.
@@ -454,11 +850,41 @@ private struct RecordingPillView: View {
     @State private var backgroundFlashVisible = false
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
+    /// Defect B: this used to be drawn INSIDE the circular bubble, so its ~6 tiny glyphs
+    /// got cut off by the circle's mask ("настройки в нём обрезаются внутри"). The
+    /// controller now sizes and positions this pill as its own view BELOW the circle
+    /// (`CameraPreviewWindowController.layoutPanel()`), so here it only needs to lay itself
+    /// out to its natural content size — nothing clips it anymore.
     var body: some View {
         HStack(spacing: 10) {
             Text(formattedElapsed)
-                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .font(.system(size: 13, weight: .semibold, design: .monospaced))
                 .monospacedDigit()
+
+            Rectangle()
+                .fill(Color(hex: "#94A3B8").opacity(0.20))
+                .frame(width: 1, height: 18)
+
+            Button(action: togglePause) {
+                iconTapTarget(systemName: viewModel.isPaused ? "play.fill" : "pause.fill")
+            }
+            .buttonStyle(.plain)
+            .help(viewModel.isPaused ? "Продолжить" : "Пауза")
+
+            StopButton(action: onStop)
+                .help("Стоп")
+
+            Button(action: onRestart) {
+                iconTapTarget(systemName: "arrow.triangle.2.circlepath")
+            }
+            .buttonStyle(.plain)
+            .help("Перезапуск")
+
+            Button(action: onCancel) {
+                iconTapTarget(systemName: "trash")
+            }
+            .buttonStyle(.plain)
+            .help("Отмена")
 
             if let onCycleBackground {
                 if backgroundFlashVisible {
@@ -468,36 +894,59 @@ private struct RecordingPillView: View {
                 }
 
                 Button(action: { cycleBackground(onCycleBackground) }) {
-                    Image(systemName: "person.and.background.dotted")
+                    iconTapTarget(systemName: "person.and.background.dotted")
                 }
                 .buttonStyle(.plain)
                 .help("Фон камеры: \(backgroundLabelText)")
             }
-
-            Button(action: togglePause) {
-                Image(systemName: viewModel.isPaused ? "play.fill" : "pause.fill")
-            }
-            .buttonStyle(.plain)
-            .help(viewModel.isPaused ? "Продолжить" : "Пауза")
-
-            Button(action: onStop) {
-                Image(systemName: "stop.fill")
-            }
-            .buttonStyle(.plain)
-            .help("Стоп")
-
-            Button(action: onCancel) {
-                Image(systemName: "xmark")
-            }
-            .buttonStyle(.plain)
-            .help("Отменить")
         }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Capsule().fill(Color.black.opacity(0.78)))
+        // Flat dark pill per the app's design canon (apps/web/app/globals.css): no
+        // gradients/glows anywhere — #191919 at 88% opacity, radius 999 (a `Capsule` IS
+        // that radius), 1px hairline border at white 10%.
+        .foregroundStyle(Color.white.opacity(0.92))
+        .padding(.horizontal, 10)
+        .frame(height: 40)
+        .fixedSize()
+        .background(
+            Capsule()
+                .fill(Color(hex: "#191919").opacity(0.88))
+                .overlay(Capsule().stroke(Color.white.opacity(0.10), lineWidth: 1))
+        )
         .onReceive(timer) { _ in elapsed = viewModel.currentElapsed() }
         .onAppear { elapsed = viewModel.currentElapsed() }
+    }
+
+    /// Icons render at 15pt, but every button's actual hit target is padded out to at
+    /// least 28x28pt — the icon glyph alone is too small a click target for a floating
+    /// panel like this.
+    private func iconTapTarget(systemName: String) -> some View {
+        Image(systemName: systemName)
+            .font(.system(size: 15))
+            .frame(width: 28, height: 28)
+            .contentShape(Rectangle())
+    }
+
+    /// Flat accent-red circular Stop control — deliberately no gradient/shadow, per the
+    /// app's design canon (apps/web/app/globals.css): `#F43F5E` flat fill, darkening to
+    /// `#BE123C` on hover, both flat, with a plain white square glyph.
+    private struct StopButton: View {
+        let action: () -> Void
+        @State private var isHovering = false
+
+        var body: some View {
+            Button(action: action) {
+                ZStack {
+                    Circle()
+                        .fill(isHovering ? Color(hex: "#BE123C") : Color(hex: "#F43F5E"))
+                        .frame(width: 28, height: 28)
+                    Rectangle()
+                        .fill(Color.white)
+                        .frame(width: 10, height: 10)
+                }
+            }
+            .buttonStyle(.plain)
+            .onHover { isHovering = $0 }
+        }
     }
 
     private var formattedElapsed: String {
@@ -542,4 +991,79 @@ private struct RecordingPillView: View {
 struct UncheckedSendableBox<T>: @unchecked Sendable {
     let value: T
     init(_ value: T) { self.value = value }
+}
+
+/// Owns the two `CVPixelBufferPool`s behind the live bubble's downscale-before-composite
+/// perf fix (see `CameraPreviewWindowController`'s "Perf: composite at display resolution"
+/// doc comment): one for the downscaled INPUT frame (fed to segmentation + compositing),
+/// one for the composited OUTPUT frame (displayed via its IOSurface, no `CGImage`). A
+/// plain class — NOT `@MainActor` — mirroring `PersonSegmentationLive`'s own pool: both
+/// are only ever driven from `CameraPreviewWindowController.frameProcessingQueue`, one
+/// serial queue, so mutating pool state without actor isolation is safe by construction,
+/// not by accident.
+final class BubbleFrameRenderer {
+    private var downscalePool: CVPixelBufferPool?
+    private var downscalePoolSize: (width: Int, height: Int) = (0, 0)
+    private var displayPool: CVPixelBufferPool?
+    private var displayPoolSize: (width: Int, height: Int) = (0, 0)
+
+    /// Renders a downscaled copy of `pixelBuffer` sized so its SMALLER dimension matches
+    /// `targetSize` (the bubble's own pixel size) — the larger dimension keeps the
+    /// source's aspect ratio, since `effectLayer`'s `contentsGravity = .resizeAspectFill`
+    /// crops the rest at display time, exactly like it already did for the untouched
+    /// full-resolution frame. Never upscales a camera frame smaller than the bubble.
+    func downscale(_ pixelBuffer: CVPixelBuffer, targetSize: CGFloat, context: CIContext) -> CVPixelBuffer? {
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        guard width > 0, height > 0, targetSize > 0 else { return nil }
+        let scale = min(1, targetSize / CGFloat(min(width, height)))
+        guard scale < 1 else { return pixelBuffer } // already at/under target — nothing to do
+        let targetWidth = max(1, Int((CGFloat(width) * scale).rounded()))
+        let targetHeight = max(1, Int((CGFloat(height) * scale).rounded()))
+
+        guard let pool = pool(&downscalePool, size: &downscalePoolSize, width: targetWidth, height: targetHeight) else {
+            return nil
+        }
+        var out: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out) == kCVReturnSuccess, let out else { return nil }
+        let scaled = CIImage(cvPixelBuffer: pixelBuffer).transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        context.render(scaled, to: out)
+        return out
+    }
+
+    /// Renders `image` into a reused, IOSurface-backed `CVPixelBuffer` sized to its own
+    /// extent — the caller assigns that buffer's IOSurface straight to a `CALayer`'s
+    /// `contents`, with no `CGImage`/CPU pixel copy anywhere in the path.
+    func renderForDisplay(_ image: CIImage, context: CIContext) -> CVPixelBuffer? {
+        let extent = image.extent
+        guard extent.width > 0, extent.height > 0 else { return nil }
+        let width = max(1, Int(extent.width.rounded()))
+        let height = max(1, Int(extent.height.rounded()))
+        guard let pool = pool(&displayPool, size: &displayPoolSize, width: width, height: height) else { return nil }
+        var out: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out) == kCVReturnSuccess, let out else { return nil }
+        context.render(image, to: out)
+        return out
+    }
+
+    /// Lazily creates (and re-creates on size change) an IOSurface-backed pool — shared
+    /// shape between `downscalePool`/`displayPool`, parameterized by `inout` so each call
+    /// site's own pool/size pair gets updated in place.
+    private func pool(_ pool: inout CVPixelBufferPool?, size: inout (width: Int, height: Int),
+                       width: Int, height: Int) -> CVPixelBufferPool? {
+        if let pool, size.width == width, size.height == height {
+            return pool
+        }
+        let attributes: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: width,
+            kCVPixelBufferHeightKey as String: height,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:]
+        ]
+        var newPool: CVPixelBufferPool?
+        CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &newPool)
+        pool = newPool
+        size = (width, height)
+        return newPool
+    }
 }

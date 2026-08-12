@@ -2,6 +2,7 @@ import AVFoundation
 import CoreGraphics
 import EditModel
 import Foundation
+import QuartzCore
 import Recorder
 
 /// State of the recording UI in the menu bar.
@@ -57,14 +58,26 @@ public extension SessionHandle {
     func updateCameraBackground(_ effect: CameraBackgroundEffect?) {}
 }
 
+/// Which of the launcher panel's three inline-accordion settings sections (if any) is
+/// currently expanded. Lives on `RecorderViewModel` — not as private `@State` inside
+/// `LauncherIdleView` — specifically so `LauncherWindowController`'s existing
+/// `viewModel.objectWillChange` subscription (see that type's doc comment) picks up
+/// expand/collapse the same way it already picks up every other layout-affecting recorder
+/// property change, and re-measures/resizes the panel to fit.
+public enum LauncherSettingsSection: Equatable {
+    case screen
+    case camera
+    case microphone
+}
+
 /// Drives the menu-bar recording flow: owns the current phase and recording options,
 /// and delegates the actual capture work to an injected `SessionHandle`.
 @MainActor
 public final class RecorderViewModel: ObservableObject {
     @Published public var phase: RecorderPhase = .idle
     @Published public var preset: QualityPreset = .p1080
-    @Published public var cameraEnabled = false
-    @Published public var micEnabled = false
+    @Published public var cameraEnabled = true
+    @Published public var micEnabled = true
     @Published public var selectedCameraID: String?
     @Published public var selectedMicID: String?
     /// Virtual-background effect for the camera bubble, chosen in `LauncherIdleView`
@@ -72,8 +85,12 @@ public final class RecorderViewModel: ObservableObject {
     /// `startRecording()` when building the session's `RecordingConfiguration` (drives the
     /// live bubble compositor and the recorded project's initial `cameraLayer.background`
     /// — see that struct's doc comment) and by `CameraPreviewWindowController` at
-    /// show-time.
+    /// show-time. `LauncherIdleView`'s color/blur/none picker now writes through
+    /// `setCameraBackground(_:)` below (logs the change) instead of assigning this directly.
     @Published public var cameraBackground: CameraBackgroundEffect?
+    /// Which launcher settings section is expanded, if any — see `LauncherSettingsSection`'s
+    /// doc comment for why this lives here instead of local view state.
+    @Published public var expandedLauncherSection: LauncherSettingsSection?
     /// Whether the recorded project should start with its cursor overlay enabled —
     /// plumbed the same way as `cameraBackground` (read by `startRecording()` into
     /// `RecordingConfiguration.cursorEnabled`, which `SessionHandleLive` seeds
@@ -115,10 +132,9 @@ public final class RecorderViewModel: ObservableObject {
 
     /// Feeds live BGRA camera frames (from `CameraTrackRecorderLive.previewFrameHandler`,
     /// via `SessionHandleLive`) onward. Injected the same way as
-    /// `cameraPreviewPresenter`/`recordingHUDPresenter` — `QreataApp` wires this to
-    /// broadcast through its `Multicast<CVPixelBuffer>` (fanning out to both the floating
-    /// bubble's effect compositor and the launcher popover's recording-state preview,
-    /// `LauncherRecordingView`) and hands the SAME closure through to `SessionHandleLive`'s
+    /// `cameraPreviewPresenter`/`recordingHUDPresenter` — `AppDelegate` wires this to
+    /// broadcast through its `Multicast<CVPixelBuffer>` (feeding the floating bubble's
+    /// effect compositor) and hands the SAME closure through to `SessionHandleLive`'s
     /// initializer.
     public var cameraFrameSink: ((CVPixelBuffer) -> Void)?
 
@@ -130,14 +146,14 @@ public final class RecorderViewModel: ObservableObject {
     public var openEditorAfterStop: ((URL) -> Void)?
 
     /// Awaited right before `sessionFactory` is called, at the start of every recording —
-    /// lets a caller release something that might otherwise compete with the real
-    /// recording for a resource. Concretely: `LauncherView` wires this to
-    /// `SelfPreviewController.stop()`, so the launcher panel's own (recording-independent)
-    /// camera preview session is FULLY torn down — not just asked to stop, actually
-    /// confirmed stopped — before `CameraTrackRecorderLive.configureSession()` tries to
-    /// open the same device. Without awaiting this, the self-preview's asynchronous
-    /// teardown could still be holding the camera when the recording session grabs it,
-    /// surfacing as a `deviceUnavailable` error right when the user clicks "Записать".
+    /// lets a caller hand off a resource to the real recording before it starts competing
+    /// for it. Concretely: `LauncherView` wires this to `SelfPreviewController
+    /// .releaseForRecording()`, which relinquishes the launcher panel's claim on the
+    /// shared `CameraSessionHubLive` camera session WITHOUT stopping it — the session
+    /// stays warm/running so `CameraTrackRecorderLive` picks it straight back up instead
+    /// of paying full device negotiation again from cold (previously this was a full,
+    /// awaited `SelfPreviewController.stop()` — tearing the camera all the way down only
+    /// to reopen it a moment later, a confirmed multi-second chunk of "Записать" latency).
     /// `nil` (tests, and any caller with nothing to hand off) is a no-op.
     public var preRecordingHandoff: (() async -> Void)?
 
@@ -153,6 +169,12 @@ public final class RecorderViewModel: ObservableObject {
             .appendingPathComponent("Movies")
             .appendingPathComponent("Qreata")
     }
+
+    /// Where THIS view model's recordings actually land — `defaultProjectDirectory` unless
+    /// overridden at init (tests point it at a temp directory). Read by the launcher's "Мои
+    /// записи" list (`RecordingsLibrary.entries(in:)`) so it scans the same place recordings
+    /// are actually written, not a hardcoded `~/Movies/Qreata`.
+    public var projectsDirectory: URL { projectDirectory }
 
     public init(sessionFactory: @escaping (RecordingConfiguration) throws -> SessionHandle,
                 projectDirectory: URL = RecorderViewModel.defaultProjectDirectory,
@@ -179,6 +201,9 @@ public final class RecorderViewModel: ObservableObject {
         }
 
         phase = .preparing
+        // Total "Записать"-to-live latency (perf fix target: < 1.5s with camera+mic on —
+        // see `CameraSessionHubLive`'s doc comment for the warm-start fix this measures).
+        let clickedAt = CACurrentMediaTime()
         let configuration = RecordingConfiguration(preset: preset, fps: 30,
                                                     captureCamera: cameraEnabled,
                                                     captureMic: micEnabled,
@@ -204,6 +229,8 @@ public final class RecorderViewModel: ObservableObject {
             isPaused = false
             phase = .recording(started: now())
             recordingHUDPresenter?(true)
+            let totalMillis = (CACurrentMediaTime() - clickedAt) * 1000
+            FileLog.log(String(format: "RecorderViewModel.startRecording: \"Записать\" to live session in %.0fms", totalMillis))
             // Deliberately NOT calling `cameraPreviewPresenter?(handle.cameraPreviewSession)`
             // here anymore — see `cameraPreviewPresenter`'s doc comment for why. Showing the
             // bubble is now `SessionHandleLive`'s responsibility, from inside `start()`
@@ -292,18 +319,34 @@ public final class RecorderViewModel: ObservableObject {
         session?.elapsed() ?? 0
     }
 
-    /// Sets `cameraBackground` — used both before recording (`LauncherIdleView`'s picker,
-    /// which could just assign the `@Published` property directly since there's no
-    /// session yet) and, more importantly, DURING recording by the live bubble's
+    /// Sets `cameraBackground` — used both before recording (`LauncherIdleView`'s in-app
+    /// accordion picker) and, more importantly, DURING recording by the live bubble's
     /// background-switcher control (`CameraPreviewWindowController`'s hover pill). Setting
     /// the property alone is enough for the live compositor (`CameraPreviewWindowController`
     /// reads `cameraBackground` itself when the pill's control fires); forwarding to
     /// `session.updateCameraBackground` additionally is what makes the change land in the
     /// recorded project's `edit.json` at `stop()` instead of only whatever was chosen
     /// before `start()`.
+    ///
+    /// Logged unconditionally (`FileLog`, not just on failure) — the launcher's color swatch
+    /// row used to appear to do nothing when it was rendered via a system `NSMenu`
+    /// (`Image(systemName:).foregroundStyle(...)` doesn't tint inside `NSMenu` items, so
+    /// every swatch showed as an identical black dot and it wasn't obvious from the UI alone
+    /// whether a tap even registered). This line makes the next repro diagnosable without
+    /// re-instrumenting the view: if a report like that recurs, the log confirms whether the
+    /// view model ever saw the tap at all.
     public func setCameraBackground(_ effect: CameraBackgroundEffect?) {
+        FileLog.log("RecorderViewModel.setCameraBackground: \(Self.describe(effect))")
         cameraBackground = effect
         session?.updateCameraBackground(effect)
+    }
+
+    private static func describe(_ effect: CameraBackgroundEffect?) -> String {
+        switch effect {
+        case .none: return "none"
+        case .blur(let intensity): return "blur(\(intensity))"
+        case .color(let hex): return "color(\(hex))"
+        }
     }
 
     private func projectFileName() -> String {

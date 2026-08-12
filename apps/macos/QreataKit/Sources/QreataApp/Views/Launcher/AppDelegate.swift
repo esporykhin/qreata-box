@@ -60,9 +60,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         previewController.viewModel = vm
         recorderViewModel = vm
 
-        let windowController = LauncherWindowController(viewModel: vm, cameraFrameMulticast: multicast)
+        let windowController = LauncherWindowController(viewModel: vm)
         launcherWindowController = windowController
-        statusItemController = StatusItemController(windowController: windowController, viewModel: vm)
+        statusItemController = StatusItemController(windowController: windowController,
+                                                      cameraPreviewController: previewController,
+                                                      viewModel: vm)
+
+        // The launcher is the app's primary surface (like Loom) — show it on launch, not
+        // just after the first click on the menu-bar icon. Still toggled by that icon
+        // afterward.
+        windowController.show()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

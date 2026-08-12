@@ -29,6 +29,13 @@ enum Theme {
     /// Hairline borders on dark surfaces.
     static let hairline = Color.white.opacity(0.08)
 
+    /// Thin divider between logical groups of settings rows (launcher settings card).
+    static var separator: some View {
+        Rectangle()
+            .fill(hairline)
+            .frame(height: 0.5)
+    }
+
     // MARK: - Spacing
 
     enum Spacing {
@@ -47,6 +54,76 @@ enum Theme {
         static let segment: CGFloat = 8
         /// Effects-panel section cards.
         static let sectionCard: CGFloat = 10
+    }
+
+    // MARK: - Launcher design system (flat, light — matches apps/web's globals.css)
+    //
+    // The launcher panel used to share the editor's dark theme (`editorBackground`,
+    // `sidebarBackground`, etc. above). Per explicit direction, the launcher now follows
+    // the WEB APP's flat/light visual language instead (`apps/web/app/globals.css`'s
+    // `:root` custom properties) — cream background, solid white cards, flat accent fills,
+    // no gradients, no glow shadows. Scoped under this namespace and used ONLY by
+    // `Views/Launcher/*` so the editor's own dark surfaces (still using the constants
+    // above) are unaffected.
+    enum Launcher {
+        /// `--bg` in globals.css.
+        static let background = Color(hex: "#F7F3EE")
+        /// `--panel-strong` — solid white, used for every card/control surface.
+        static let surface = Color.white
+        /// `--text`.
+        static let textPrimary = Color(hex: "#191919")
+        /// `--muted`.
+        static let textMuted = Color(hex: "#6B7280")
+        /// `--line`: rgba(148, 163, 184, 0.20).
+        static let line = Color(red: 148.0 / 255, green: 163.0 / 255, blue: 184.0 / 255).opacity(0.20)
+        /// `--accent`.
+        static let accent = Color(hex: "#F43F5E")
+        /// `--accent-dark` — pressed/hover state for the accent fill.
+        static let accentPressed = Color(hex: "#BE123C")
+        /// `--accent-soft` — tint background for selected/soft-accent states.
+        static let accentSoft = Color(hex: "#FFE4EA")
+        /// `--ok`.
+        static let success = Color(hex: "#15803D")
+        /// `--danger`.
+        static let danger = Color(hex: "#B91C1C")
+        /// `--shadow`, applied ONLY to the launcher window itself — never to buttons/rows/
+        /// cards (explicit direction: no glow/shadow decoration on controls).
+        static let windowShadowColor = Color(red: 15.0 / 255, green: 23.0 / 255, blue: 42.0 / 255).opacity(0.10)
+        static let windowShadowRadius: CGFloat = 32
+        static let windowShadowY: CGFloat = 12
+
+        enum Radius {
+            static let control: CGFloat = 16
+            static let card: CGFloat = 22
+            static let window: CGFloat = 28
+            static let pill: CGFloat = 999
+        }
+
+        enum Spacing {
+            static let sectionGap: CGFloat = 22
+            static let cardPaddingMin: CGFloat = 20
+            static let cardPaddingMax: CGFloat = 26
+            static let buttonHorizontal: CGFloat = 18
+            static let buttonGap: CGFloat = 10
+        }
+
+        static let controlMinHeight: CGFloat = 46
+
+        /// Thin divider between rows inside a launcher card — the light-theme counterpart
+        /// to `Theme.separator`.
+        static var separator: some View {
+            Rectangle()
+                .fill(line)
+                .frame(height: 1)
+        }
+
+        /// Uppercase, tracked section label ("ИСТОЧНИК", "КАМЕРА", …) above a launcher card.
+        static func sectionLabel(_ title: String) -> some View {
+            Text(title)
+                .font(.system(size: 10.5, weight: .semibold))
+                .tracking(0.8)
+                .foregroundStyle(textMuted)
+        }
     }
 
     // MARK: - Typography
@@ -168,4 +245,52 @@ extension ButtonStyle where Self == CircularAccentButtonStyle {
 
 extension ButtonStyle where Self == CircularSecondaryButtonStyle {
     static var qreataCircularSecondary: CircularSecondaryButtonStyle { CircularSecondaryButtonStyle() }
+}
+
+// MARK: - Launcher button styles (flat, light — see `Theme.Launcher`)
+
+/// Flat accent-filled primary action button for the launcher ("Записать") — solid fill,
+/// white semibold text, NO gradient, NO shadow; darkens to `accentPressed` while held.
+struct LauncherPrimaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, Theme.Launcher.Spacing.buttonHorizontal)
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: Theme.Launcher.controlMinHeight)
+            .background(configuration.isPressed ? Theme.Launcher.accentPressed : Theme.Launcher.accent)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Launcher.Radius.control, style: .continuous))
+            .opacity(isEnabled ? 1 : 0.4)
+    }
+}
+
+/// White fill + 1px line border + primary-text secondary button for the launcher.
+struct LauncherSecondaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(Theme.Launcher.textPrimary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .background(Theme.Launcher.surface)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Launcher.Radius.control, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.Launcher.Radius.control, style: .continuous)
+                    .strokeBorder(Theme.Launcher.line, lineWidth: 1)
+            )
+            .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+    }
+}
+
+extension ButtonStyle where Self == LauncherPrimaryButtonStyle {
+    static var launcherPrimary: LauncherPrimaryButtonStyle { LauncherPrimaryButtonStyle() }
+}
+
+extension ButtonStyle where Self == LauncherSecondaryButtonStyle {
+    static var launcherSecondary: LauncherSecondaryButtonStyle { LauncherSecondaryButtonStyle() }
 }

@@ -235,6 +235,74 @@ func runValidate(_ args: [String]) throws {
     }
 }
 
+// MARK: - sync-check
+
+/// Probes `url`'s video/audio duration via `AVAsset` — `nil` if the file is missing,
+/// unreadable, or has no loadable duration (never thrown: `sync-check` reports "unknown"
+/// for a track rather than crashing over one bad file).
+func probeDuration(at url: URL) async -> Double? {
+    guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+    let asset = AVURLAsset(url: url)
+    guard let duration = try? await asset.load(.duration) else { return nil }
+    let seconds = duration.seconds
+    guard seconds.isFinite, seconds >= 0 else { return nil }
+    return seconds
+}
+
+func formatOptionalSeconds(_ value: Double?) -> String {
+    guard let value else { return "?" }
+    return String(format: "%.3fs", value)
+}
+
+/// For each track present in `project`'s manifest, prints: the file's actual (probed)
+/// duration, its host-time start anchor, the computed `leadIn`, the session window
+/// `[0, manifest.durationSeconds]`, and the file-time range that window maps to for that
+/// track — flagging any track whose mapped range runs past its own file's actual duration,
+/// which is a guaranteed desync/freeze (the timeline expects content the file doesn't
+/// have). Pure math lives in `EditModel.SyncCheck` (unit-tested against this exact
+/// project's real numbers in `SyncCheckTests`) — this just probes durations via `AVAsset`
+/// and renders the table.
+func runSyncCheck(_ args: [String]) async throws {
+    guard let path = args.first else {
+        throw SmokeError.usage("sync-check requires a path")
+    }
+    let projectURL = URL(fileURLWithPath: path)
+    let store = ProjectStore()
+    let manifest = try store.loadManifest(from: projectURL)
+
+    var fileDurations: [String: Double?] = [:]
+    for file in [manifest.screenFile, manifest.cameraFile, manifest.micFile].compactMap({ $0 }) {
+        let url = store.mediaURL(in: projectURL, file: file)
+        fileDurations[file] = await probeDuration(at: url)
+    }
+
+    print("Session window: [0, \(String(format: "%.3f", manifest.durationSeconds))s]")
+    print("sessionStartHostTime: \(manifest.sessionStartHostTime.map { String(format: "%.6f", $0) } ?? "nil")")
+    print("")
+
+    let rows = SyncCheck.rows(manifest: manifest, fileDurations: fileDurations)
+    var anyDesync = false
+    for row in rows {
+        let leadInText = row.leadIn.map { String(format: "%+.3fs", $0) } ?? "n/a"
+        let mappedText = String(format: "[%.3f, %.3f]s", row.mappedRangeStart, row.mappedRangeEnd)
+        let fileDurationText = formatOptionalSeconds(row.fileDurationSeconds)
+        let startHostTimeText = row.trackStartHostTime.map { String(format: "%.6f", $0) } ?? "nil"
+        let flag = row.exceedsFileDuration ? "  <-- DESYNC: mapped range exceeds file duration" : ""
+        if row.exceedsFileDuration { anyDesync = true }
+        print("""
+            \(row.name): fileDuration=\(fileDurationText) startHostTime=\(startHostTimeText) \
+            leadIn=\(leadInText) mappedRange=\(mappedText)\(flag)
+            """)
+    }
+
+    print("")
+    if anyDesync {
+        print("VERDICT: desync detected — at least one track's mapped range exceeds its actual file duration.")
+    } else {
+        print("VERDICT: OK — every track's mapped range fits within its actual file duration.")
+    }
+}
+
 // MARK: - export
 
 func runExport(_ args: [String]) async throws {
@@ -293,6 +361,7 @@ func printUsage() {
       qreata-smoke record [seconds] [--camera] [--mic] [--preset 720|1080|4k|native]
       qreata-smoke validate <path.qreataproj>
       qreata-smoke export <path.qreataproj> <out.mp4>
+      qreata-smoke sync-check <path.qreataproj>
     """)
 }
 
@@ -318,6 +387,8 @@ do {
         try runValidate(rest)
     case "export":
         try await runExport(rest)
+    case "sync-check":
+        try await runSyncCheck(rest)
     default:
         printUsage()
         exit(1)
