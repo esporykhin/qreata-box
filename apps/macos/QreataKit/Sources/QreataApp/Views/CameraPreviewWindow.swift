@@ -97,6 +97,22 @@ final class CameraPreviewWindowController {
         show(session: session)
     }
 
+    /// Brings whichever surface is currently representing the live recording — the camera
+    /// bubble, or (camera off) the standalone HUD pill — frontmost without stealing key
+    /// focus. Used by `StatusItemController`: while recording, clicking the menu-bar icon
+    /// must never reopen the launcher's settings panel (see `LauncherWindowController`'s
+    /// auto-hide-on-recording behavior) — the bubble/HUD is already the whole UI at that
+    /// point, so a click just re-surfaces it if some other window is currently covering it.
+    /// A no-op when neither is showing (shouldn't happen while actually recording, but
+    /// guards against the race between `phase` flipping and the presenter callbacks firing).
+    func bringToFront() {
+        if isBubbleVisible {
+            panel?.orderFrontRegardless()
+        } else {
+            hudPanel?.orderFrontRegardless()
+        }
+    }
+
     /// Standalone floating controls pill for the "camera OFF" case — no video to bubble,
     /// so the pause/stop/cancel controls float on their own instead of appearing on hover
     /// over a bubble. Skips showing when the camera bubble is already up (it carries the
@@ -320,6 +336,7 @@ final class CameraPreviewWindowController {
                 viewModel: viewModel,
                 onStop: { [weak self] in self?.performStop() },
                 onCancel: { [weak self] in self?.performCancelWithConfirm() },
+                onRestart: { [weak self] in self?.performRestartWithConfirm() },
                 // `nil` on the camera-OFF standalone HUD pill (`makeHUDPanel`) — there's
                 // no camera video for a background effect to apply to there.
                 onCycleBackground: { [weak self] in self?.performCycleBackground() })
@@ -365,7 +382,8 @@ final class CameraPreviewWindowController {
         let pill = RecordingPillView(
             viewModel: viewModel,
             onStop: { [weak self] in self?.performStop() },
-            onCancel: { [weak self] in self?.performCancelWithConfirm() })
+            onCancel: { [weak self] in self?.performCancelWithConfirm() },
+            onRestart: { [weak self] in self?.performRestartWithConfirm() })
         let hosting = NSHostingView(rootView: pill)
         hosting.frame = NSRect(origin: .zero, size: Self.hudSize)
         panel.contentView = hosting
@@ -396,6 +414,25 @@ final class CameraPreviewWindowController {
         guard let viewModel else { return }
         Task { @MainActor in
             await viewModel.cancelRecording()
+        }
+    }
+
+    /// Same confirm dialog `LauncherRecordingView.performRestart` used to show before the
+    /// launcher panel stopped rendering recording-state UI (see `LauncherWindowController`'s
+    /// auto-hide-on-recording behavior) — restarting mid-take is just as destructive as
+    /// cancelling, so it gets the same guard against an accidental click.
+    private func performRestartWithConfirm() {
+        let alert = NSAlert()
+        alert.messageText = "Начать запись заново?"
+        alert.informativeText = "Текущая запись будет удалена."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Начать заново")
+        alert.addButton(withTitle: "Отмена")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard let viewModel else { return }
+        Task { @MainActor in
+            await viewModel.restartRecording()
         }
     }
 
@@ -442,6 +479,11 @@ private struct RecordingPillView: View {
     @ObservedObject var viewModel: RecorderViewModel
     let onStop: () -> Void
     let onCancel: () -> Void
+    /// Discards the current take and starts a fresh one — the same capability
+    /// `LauncherRecordingView`'s "Перезапуск" control used to provide before the launcher
+    /// panel stopped rendering recording-state UI at all (see `LauncherWindowController`'s
+    /// auto-hide-on-recording behavior).
+    let onRestart: () -> Void
     /// Cycles the camera bubble's virtual-background effect. `nil` hides the control
     /// entirely — the camera-OFF standalone HUD pill (`CameraPreviewWindowController
     /// .makeHUDPanel`) has no camera video for an effect to apply to.
@@ -455,7 +497,7 @@ private struct RecordingPillView: View {
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Text(formattedElapsed)
                 .font(.system(size: 12, weight: .semibold, design: .monospaced))
                 .monospacedDigit()
@@ -491,9 +533,15 @@ private struct RecordingPillView: View {
             }
             .buttonStyle(.plain)
             .help("Отменить")
+
+            Button(action: onRestart) {
+                Image(systemName: "arrow.triangle.2.circlepath")
+            }
+            .buttonStyle(.plain)
+            .help("Перезапустить")
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(Capsule().fill(Color.black.opacity(0.78)))
         .onReceive(timer) { _ in elapsed = viewModel.currentElapsed() }

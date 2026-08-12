@@ -5,10 +5,13 @@ import UniformTypeIdentifiers
 
 /// Loom-style launcher: the standalone launcher window's whole content (see
 /// `LauncherWindowController`, which hosts this in its own `NSPanel` — this used to be a
-/// `MenuBarExtra(.window)` popover; that hosting changed, this view's job (swap content
-/// entirely based on `RecorderViewModel.phase`) did not). Idle (live camera self-preview +
-/// big round record button + compact setting rows), recording (large timer + preview +
-/// СТОП + Отмена/Пауза/Перезапустить), or an error message.
+/// `MenuBarExtra(.window)` popover; that hosting changed, this view's job did not). Idle
+/// (live camera self-preview + big round record button + compact setting rows) or an error
+/// message — never recording-state UI: `LauncherWindowController` hides this whole window
+/// the instant `viewModel.phase` becomes `.recording`, so the `.recording` case below only
+/// ever renders for the single frame between that phase change firing and the window
+/// actually hiding. All recording-time controls now live on the floating camera bubble's
+/// hover pill / camera-off HUD pill instead (`CameraPreviewWindow.swift`).
 ///
 /// No `\.openWindow` environment here anymore — this view isn't hosted inside a SwiftUI
 /// `Scene` (a standalone `NSPanel` isn't one), so `viewModel.openEditorAfterStop` is wired
@@ -16,16 +19,11 @@ import UniformTypeIdentifiers
 /// being wired here on `onAppear` the way it was when the launcher was scene-hosted.
 public struct LauncherView: View {
     @ObservedObject var viewModel: RecorderViewModel
-    /// Tee'd to the launcher's recording-state preview (`LauncherRecordingView`) — the
-    /// SAME live camera frames the floating bubble shows, via
-    /// `RecorderViewModel.cameraFrameSink`. See `AppDelegate`'s wiring.
-    let cameraFrameMulticast: Multicast<CVPixelBuffer>
 
     @StateObject private var selfPreview = SelfPreviewController()
 
-    public init(viewModel: RecorderViewModel, cameraFrameMulticast: Multicast<CVPixelBuffer>) {
+    public init(viewModel: RecorderViewModel) {
         self.viewModel = viewModel
-        self.cameraFrameMulticast = cameraFrameMulticast
     }
 
     public var body: some View {
@@ -42,7 +40,10 @@ public struct LauncherView: View {
                     .frame(maxWidth: .infinity, minHeight: 200)
                     .padding(Theme.Spacing.md)
             case .recording:
-                LauncherRecordingView(viewModel: viewModel, cameraFrameMulticast: cameraFrameMulticast)
+                // Transient: `LauncherWindowController` hides this whole window the moment
+                // `phase` becomes `.recording` — this frame renders, at most, for the single
+                // beat between that state change and the window actually ordering out.
+                Color.clear.frame(maxWidth: .infinity, minHeight: 200)
             case .error(let message):
                 errorView(message: message)
             }
@@ -77,14 +78,15 @@ public struct LauncherView: View {
             Text("QREATA")
                 .font(.system(size: 11, weight: .semibold))
                 .tracking(1.2)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.white.opacity(0.5))
             Spacer()
             Text("0.1.0")
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.5))
         }
         .padding(.horizontal, Theme.Spacing.md)
         .padding(.top, Theme.Spacing.md)
+        .padding(.bottom, 4)
     }
 
     @ViewBuilder

@@ -115,10 +115,9 @@ public final class RecorderViewModel: ObservableObject {
 
     /// Feeds live BGRA camera frames (from `CameraTrackRecorderLive.previewFrameHandler`,
     /// via `SessionHandleLive`) onward. Injected the same way as
-    /// `cameraPreviewPresenter`/`recordingHUDPresenter` — `QreataApp` wires this to
-    /// broadcast through its `Multicast<CVPixelBuffer>` (fanning out to both the floating
-    /// bubble's effect compositor and the launcher popover's recording-state preview,
-    /// `LauncherRecordingView`) and hands the SAME closure through to `SessionHandleLive`'s
+    /// `cameraPreviewPresenter`/`recordingHUDPresenter` — `AppDelegate` wires this to
+    /// broadcast through its `Multicast<CVPixelBuffer>` (feeding the floating bubble's
+    /// effect compositor) and hands the SAME closure through to `SessionHandleLive`'s
     /// initializer.
     public var cameraFrameSink: ((CVPixelBuffer) -> Void)?
 

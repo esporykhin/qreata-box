@@ -58,9 +58,9 @@ struct LauncherIdleView: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 44)
+            .frame(height: 46)
             .background(Theme.accent)
-            .clipShape(Capsule())
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(isPreparing)
@@ -79,7 +79,7 @@ struct LauncherIdleView: View {
 
     @ViewBuilder
     private var selfPreviewArea: some View {
-        RoundedRectangle(cornerRadius: 14, style: .continuous)
+        RoundedRectangle(cornerRadius: 12, style: .continuous)
             .fill(Theme.canvasBackground)
             .frame(width: Self.previewWidth, height: Self.previewHeight)
             .overlay {
@@ -89,7 +89,7 @@ struct LauncherIdleView: View {
                     cameraNoAccessPlaceholder
                 } else if let session = selfPreview.captureSession {
                     SelfPreviewLayerView(session: session)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 } else {
                     ProgressView()
                 }
@@ -143,12 +143,16 @@ struct LauncherIdleView: View {
                 }
                 .labelsHidden()
                 .controlSize(.small)
+                .qreataPickerChrome()
             }
 
             Theme.separator
 
             LauncherSettingsRow(label: "Камера") {
-                Toggle("", isOn: $viewModel.cameraEnabled).labelsHidden()
+                Toggle("", isOn: $viewModel.cameraEnabled)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .tint(Theme.accent)
             }
             if viewModel.cameraEnabled {
                 devicePicker(devices: cameras, selection: $viewModel.selectedCameraID)
@@ -158,7 +162,10 @@ struct LauncherIdleView: View {
             Theme.separator
 
             LauncherSettingsRow(label: "Микрофон") {
-                Toggle("", isOn: $viewModel.micEnabled).labelsHidden()
+                Toggle("", isOn: $viewModel.micEnabled)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .tint(Theme.accent)
             }
             if viewModel.micEnabled {
                 devicePicker(devices: microphones, selection: $viewModel.selectedMicID)
@@ -174,10 +181,14 @@ struct LauncherIdleView: View {
                 }
                 .labelsHidden()
                 .controlSize(.small)
+                .qreataPickerChrome()
             }
 
             LauncherSettingsRow(label: "Курсор") {
-                Toggle("", isOn: $viewModel.cursorEnabled).labelsHidden()
+                Toggle("", isOn: $viewModel.cursorEnabled)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .tint(Theme.accent)
             }
         }
         .padding(12)
@@ -189,21 +200,13 @@ struct LauncherIdleView: View {
 
     private var footerRow: some View {
         HStack {
-            Button("Открыть проект…", action: onOpenExistingProject)
-                .buttonStyle(.plain)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-
+            FooterLinkButton(title: "Открыть проект…", action: onOpenExistingProject)
             Spacer()
-
-            Button("Выход") {
+            FooterLinkButton(title: "Выход") {
                 NSApplication.shared.terminate(nil)
             }
-            .buttonStyle(.plain)
-            .font(.system(size: 13))
-            .foregroundStyle(.tertiary)
         }
-        .frame(height: 32)
+        .frame(height: 34)
     }
 
     // MARK: - Camera background (compact)
@@ -215,14 +218,7 @@ struct LauncherIdleView: View {
     private var cameraBackgroundRow: some View {
         VStack(alignment: .leading, spacing: 8) {
             LauncherSettingsRow(label: "Фон камеры", indented: true) {
-                Picker("", selection: cameraBackgroundKindBinding) {
-                    Text("Нет").tag(CameraBackgroundKind.none)
-                    Text("Размытие").tag(CameraBackgroundKind.blur)
-                    Text("Цвет").tag(CameraBackgroundKind.color)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.small)
+                cameraBackgroundSegmentedControl
             }
 
             switch cameraBackgroundKindBinding.wrappedValue {
@@ -242,6 +238,37 @@ struct LauncherIdleView: View {
                 .padding(.leading, Theme.Spacing.md)
             }
         }
+    }
+
+    /// Custom capsule segmented control — the system `.pickerStyle(.segmented)` renders in
+    /// system blue, which clashes with the brand rose everywhere else in this panel; this
+    /// matches the accent instead (selected segment filled `Theme.accent`, unselected
+    /// transparent with a dim label).
+    private var cameraBackgroundSegmentedControl: some View {
+        HStack(spacing: 2) {
+            cameraBackgroundSegment(title: "Нет", kind: .none)
+            cameraBackgroundSegment(title: "Размытие", kind: .blur)
+            cameraBackgroundSegment(title: "Цвет", kind: .color)
+        }
+        .padding(3)
+        .background(Color.white.opacity(0.06))
+        .clipShape(Capsule())
+    }
+
+    private func cameraBackgroundSegment(title: String, kind: CameraBackgroundKind) -> some View {
+        let selected = cameraBackgroundKindBinding.wrappedValue == kind
+        return Button {
+            cameraBackgroundKindBinding.wrappedValue = kind
+        } label: {
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(selected ? .white : .white.opacity(0.65))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(selected ? Theme.accent : Color.clear)
+                .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     private func cameraBackgroundColorSwatch(_ hex: String) -> some View {
@@ -314,6 +341,7 @@ struct LauncherIdleView: View {
             }
             .labelsHidden()
             .controlSize(.small)
+            .qreataPickerChrome()
         }
     }
 
@@ -339,12 +367,50 @@ struct LauncherSettingsRow<Content: View>: View {
     var body: some View {
         HStack(spacing: 0) {
             Text(label)
-                .font(.system(size: 13))
-                .foregroundStyle(indented ? .secondary : .primary)
+                .font(.system(size: indented ? 12 : 13))
+                .foregroundStyle(indented ? .white.opacity(0.62) : .white.opacity(0.92))
             Spacer(minLength: 12)
             content()
                 .frame(maxWidth: 190, alignment: .trailing)
         }
         .padding(.leading, indented ? Theme.Spacing.md : 0)
+    }
+}
+
+/// Wraps a `Picker` with brand chrome — `.menu` style (never the default `.automatic`,
+/// which can render as a bare-text control with no visible affordance), a white tint so
+/// the disclosure/value reads clearly against the dark panel, and a subtle rounded
+/// background so it reads as a control rather than plain text sitting in the row.
+private extension View {
+    func qreataPickerChrome() -> some View {
+        self
+            .pickerStyle(.menu)
+            .tint(.white)
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .background(Color.white.opacity(0.06))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+/// Footer link ("Открыть проект…" / "Выход") — a real, readable button (13pt, 70% white)
+/// with a hover highlight, replacing the earlier near-invisible tertiary-opacity text.
+private struct FooterLinkButton: View {
+    let title: String
+    let action: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13))
+                .foregroundStyle(.white.opacity(0.7))
+                .padding(.horizontal, 8)
+                .frame(height: 34)
+                .background(isHovering ? Color.white.opacity(0.08) : Color.clear)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
     }
 }

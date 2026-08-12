@@ -12,7 +12,15 @@ import SwiftUI
 ///
 /// Toggled by `StatusItemController`'s status-bar button — one click shows+activates,
 /// another hides. Position persists across launches (`UserDefaults` key
-/// `"launcherWindowFrame"`), so the window reopens wherever the user last left it.
+/// `"launcherWindowFrame"`), so the window reopens wherever the user last left it. Shown
+/// automatically once at launch (`AppDelegate`) — it's the app's primary surface, like Loom.
+///
+/// RECORDING: this window only ever shows the idle/settings or error content — it hides
+/// itself the moment `viewModel.phase` becomes `.recording` (see the `phaseCancellable`
+/// subscription in `makePanel()`), so there is never a moment with both the settings panel
+/// AND the floating camera bubble/HUD visible at once. All recording-time controls
+/// (timer, pause/resume, stop, cancel, restart, background switcher) live on the bubble's
+/// hover pill / the camera-off HUD pill instead (`CameraPreviewWindow.swift`).
 ///
 /// SIZE: unlike the old fixed 320×560 panel — which clipped its own content the moment
 /// the settings block grew past that height — this panel's height is entirely
@@ -59,12 +67,14 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
     private var hostingView: RoundedCornerHostingView<LauncherView>?
     private var resizeCancellable: AnyCancellable?
+    /// Auto-hides the panel the instant a recording actually starts (Loom-style: only the
+    /// floating camera bubble/HUD stays on screen while recording — see this type's own
+    /// doc comment). Subscribed once, in `makePanel()`, alongside `resizeCancellable`.
+    private var phaseCancellable: AnyCancellable?
     private let viewModel: RecorderViewModel
-    private let cameraFrameMulticast: Multicast<CVPixelBuffer>
 
-    init(viewModel: RecorderViewModel, cameraFrameMulticast: Multicast<CVPixelBuffer>) {
+    init(viewModel: RecorderViewModel) {
         self.viewModel = viewModel
-        self.cameraFrameMulticast = cameraFrameMulticast
     }
 
     var isVisible: Bool { panel?.isVisible ?? false }
@@ -115,8 +125,7 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         panel.minSize = NSSize(width: Self.contentWidth, height: Self.minContentHeight)
         panel.delegate = self
 
-        let container = RoundedCornerHostingView(
-            rootView: LauncherView(viewModel: viewModel, cameraFrameMulticast: cameraFrameMulticast))
+        let container = RoundedCornerHostingView(rootView: LauncherView(viewModel: viewModel))
         container.wantsLayer = true
         container.layer?.cornerRadius = Self.cornerRadius
         container.layer?.masksToBounds = true
@@ -132,6 +141,17 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 DispatchQueue.main.async { self?.resizeToFitContent(preservingTop: true) }
+            }
+
+        // Loom-style: the instant a recording actually starts, the settings panel gets out
+        // of the way — only the floating camera bubble (or the HUD pill when the camera is
+        // off) stays on screen. `StatusItemController` separately makes sure a click on the
+        // menu-bar icon WHILE recording re-surfaces the bubble/HUD instead of reopening this
+        // panel, so no capability is lost.
+        phaseCancellable = viewModel.$phase
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] phase in
+                if case .recording = phase { self?.hide() }
             }
 
         return panel
