@@ -53,6 +53,12 @@ public final class PlayerController: ObservableObject {
     /// position — diagnostics for the camera-bubble-stays-static bug (see `play()`'s doc
     /// comment). Started in `play()`, stopped in `pause()`/`deinit`.
     private var diagnosticsTimer: Timer?
+    /// Actual (probed) content duration for `cameraPlayer`'s/`micPlayer`'s file, in
+    /// seconds — `nil` until the async probe in `init` completes (or if it fails). Used by
+    /// `TrackPlaybackClamp` to detect when a requested playback position falls beyond a
+    /// track's own recorded content (see `play()`'s doc comment for why this matters).
+    private var cameraDuration: Double?
+    private var micDuration: Double?
 
     /// How far (in seconds) the observed source time may drift from the edited timeline's
     /// expected source time before we treat it as "inside a cut" and seek past it.
@@ -109,11 +115,26 @@ public final class PlayerController: ObservableObject {
 
         if let cameraURL {
             // Fire-and-forget: logs whether AVFoundation itself considers the recorded
-            // camera file playable at all, without blocking this (synchronous) init.
-            Task.detached(priority: .utility) {
+            // camera file playable at all, and probes its actual duration — needed by
+            // `TrackPlaybackClamp` (see `play()`'s doc comment) to detect a track whose
+            // content is shorter than the edited timeline. Both without blocking this
+            // (synchronous) init; `cameraDuration` simply stays `nil` (treated as unknown,
+            // i.e. "not exhausted" — old behavior) for any seek/play that races ahead of
+            // this completing.
+            Task { @MainActor [weak self] in
                 let asset = AVURLAsset(url: cameraURL)
                 let playable = (try? await asset.load(.isPlayable)) ?? false
-                FileLog.log("PlayerController.init: camera asset isPlayable=\(playable) url=\(cameraURL.lastPathComponent)")
+                let duration = (try? await asset.load(.duration).seconds).flatMap { $0.isFinite ? $0 : nil }
+                FileLog.log("PlayerController.init: camera asset isPlayable=\(playable) duration=\(duration.map { String($0) } ?? "unknown") url=\(cameraURL.lastPathComponent)")
+                self?.cameraDuration = duration
+            }
+        }
+
+        if let micURL {
+            Task { @MainActor [weak self] in
+                let asset = AVURLAsset(url: micURL)
+                let duration = (try? await asset.load(.duration).seconds).flatMap { $0.isFinite ? $0 : nil }
+                self?.micDuration = duration
             }
         }
 
@@ -163,30 +184,54 @@ public final class PlayerController: ObservableObject {
     /// (camera `rate`/`timeControlStatus`/`reasonForWaitingToPlay`/item status+error) at
     /// `play()` and once a second while playing, to pin down the exact stuck state on the
     /// next repro if this pass still doesn't fully resolve it.
+    ///
+    /// ROOT CAUSE FOUND (this pass): none of the above — the compositor never touches
+    /// playback state, confirmed by an isolated repro (bare `AVPlayer` + `playImmediately`,
+    /// no video output, no compositor at all) that reproduced the *exact* same freeze
+    /// position against a real recorded `camera.mp4`. That freeze position was, in every
+    /// case, exactly the file's own probed duration (`qreata-smoke sync-check` independently
+    /// confirms these are "DESYNC" projects — the camera track's mapped range exceeds its
+    /// file's actual content). The real mechanism: when the requested session position maps
+    /// to a camera file-time at/past the track's own end, seeking there and calling
+    /// `playImmediately(atRate:)` anyway makes `AVPlayer` play for a beat and then
+    /// auto-pause under its default `actionAtItemEnd == .pause` — `rate` silently drops to
+    /// 0 within about a second, with `reasonForWaitingToPlay == nil` and no buffer-stall
+    /// flags set, which is indistinguishable from a genuine stall by reading diagnostics
+    /// alone. `TrackPlaybackClamp` (in `EditModel`, pure/tested) detects this case ahead of
+    /// seeking so `seekThenPlay`/`syncCamera`/`syncMic` can hold the track's last frame
+    /// *deliberately* — seek to its end and skip `playImmediately` — instead of relying on
+    /// that incidental `AVPlayer` behavior.
     public func play() {
         logCameraPlaybackState(context: "play() begin")
         let sessionSource = screenPlayer.currentTime().seconds - screenLeadIn
-        seekThenPlay(cameraPlayer, toSessionSource: sessionSource, leadIn: cameraLeadIn, label: "camera")
-        seekThenPlay(micPlayer, toSessionSource: sessionSource, leadIn: micLeadIn, label: "mic")
+        seekThenPlay(cameraPlayer, toSessionSource: sessionSource, leadIn: cameraLeadIn,
+                    duration: cameraDuration, label: "camera")
+        seekThenPlay(micPlayer, toSessionSource: sessionSource, leadIn: micLeadIn,
+                    duration: micDuration, label: "mic")
         screenPlayer.play()
         isPlaying = true
         startDiagnosticsTimer()
     }
 
-    /// Seeks `player` to `sessionSource + leadIn` (clamped to `≥ 0`, same formula as
-    /// `syncCamera`/`syncMic`) and, once that seek's completion handler fires, calls
-    /// `playImmediately(atRate: 1.0)` rather than `.play()` — see `play()`'s doc comment.
+    /// Seeks `player` to `sessionSource + leadIn`, clamped to `duration` via
+    /// `TrackPlaybackClamp` (see `play()`'s doc comment), and once that seek's completion
+    /// handler fires, either calls `playImmediately(atRate: 1.0)` (content available) or
+    /// deliberately leaves the player paused, holding its last frame (content exhausted).
     /// The completion handler isn't guaranteed to run on the main actor, so it hops back
     /// explicitly before touching `player` again.
     private func seekThenPlay(_ player: AVPlayer?, toSessionSource sessionSource: Double,
-                              leadIn: Double, label: String) {
+                              leadIn: Double, duration: Double?, label: String) {
         guard let player else { return }
-        let fileTime = max(0, sessionSource + leadIn)
-        let target = CMTime(seconds: fileTime, preferredTimescale: 600)
+        let clamped = TrackPlaybackClamp.target(sessionSource: sessionSource, leadIn: leadIn, duration: duration)
+        let target = CMTime(seconds: clamped.fileTime, preferredTimescale: 600)
         player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak player] finished in
             Task { @MainActor in
-                player?.playImmediately(atRate: 1.0)
-                FileLog.log("PlayerController.seekThenPlay: \(label) seek completion finished=\(finished), called playImmediately")
+                if clamped.exhausted {
+                    FileLog.log("PlayerController.seekThenPlay: \(label) content exhausted at \(clamped.fileTime)s (duration=\(duration.map { String($0) } ?? "unknown")), holding last frame — not calling playImmediately")
+                } else {
+                    player?.playImmediately(atRate: 1.0)
+                    FileLog.log("PlayerController.seekThenPlay: \(label) seek completion finished=\(finished), called playImmediately")
+                }
                 if label == "camera" {
                     self?.logCameraPlaybackState(context: "seekThenPlay completion")
                 }
@@ -293,23 +338,26 @@ public final class PlayerController: ObservableObject {
         screenPlayer.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
-    /// Positions the camera player so it stays in sync with the screen player, at the
-    /// same session-time instant. Clamps the final file time (not `sessionSource` or
-    /// `cameraLeadIn` individually) to `≥ 0` — `cameraLeadIn` may legitimately be negative.
+    /// Positions the camera player so it stays in sync with the screen player, at the same
+    /// session-time instant. Clamps the final file time via `TrackPlaybackClamp` — both to
+    /// `≥ 0` (`cameraLeadIn` may legitimately be negative) and, when `cameraDuration` is
+    /// known, to the track's own content end (see `play()`'s doc comment: seeking past a
+    /// short/desynced camera file's end is what triggers `AVPlayer`'s incidental
+    /// auto-pause-at-end freeze).
     private func syncCamera(toSessionSource sessionSource: Double) {
         guard let cameraPlayer else { return }
-        let fileTime = max(0, sessionSource + cameraLeadIn)
-        let target = CMTime(seconds: fileTime, preferredTimescale: 600)
+        let clamped = TrackPlaybackClamp.target(sessionSource: sessionSource, leadIn: cameraLeadIn, duration: cameraDuration)
+        let target = CMTime(seconds: clamped.fileTime, preferredTimescale: 600)
         cameraPlayer.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
     /// Positions the mic player so it stays in sync with the screen player, at the same
-    /// session-time instant. Clamps the final file time (not `sessionSource` or
-    /// `micLeadIn` individually) to `≥ 0` — `micLeadIn` may legitimately be negative.
+    /// session-time instant. Clamps the final file time via `TrackPlaybackClamp` — same
+    /// rationale as `syncCamera`.
     private func syncMic(toSessionSource sessionSource: Double) {
         guard let micPlayer else { return }
-        let fileTime = max(0, sessionSource + micLeadIn)
-        let target = CMTime(seconds: fileTime, preferredTimescale: 600)
+        let clamped = TrackPlaybackClamp.target(sessionSource: sessionSource, leadIn: micLeadIn, duration: micDuration)
+        let target = CMTime(seconds: clamped.fileTime, preferredTimescale: 600)
         micPlayer.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
     }
 }
