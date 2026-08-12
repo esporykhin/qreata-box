@@ -37,16 +37,25 @@ public struct RecordingConfiguration: Equatable {
     /// `cursorLayer` from this, only when it's `false` (the default `true` needs no
     /// explicit layer — `CursorLayerLogic.effective(nil)` already reads as enabled).
     public var cursorEnabled: Bool
+    /// The camera bubble's shape, chosen before recording (`RecorderViewModel.launcherShape
+    /// .cameraShape` — the launcher's круг/квадрат/прямоугольник picker mapped onto this
+    /// same `CameraShape` the editor's "Камера" panel uses). Plumbed the same way as
+    /// `cameraBackground`/`cursorEnabled`: `SessionHandleLive.start()` seeds `edit.json`'s
+    /// initial `cameraLayer.shape` from this, so a recording starts with the look the user
+    /// picked in the launcher instead of always defaulting to `.circle`.
+    public var cameraShape: CameraShape
 
     public static let audioBitrate = 128_000
 
     public init(preset: QualityPreset = .p1080, fps: Int = 30,
                 captureCamera: Bool = false, captureMic: Bool = false,
-                cameraBackground: CameraBackgroundEffect? = nil, cursorEnabled: Bool = true) {
+                cameraBackground: CameraBackgroundEffect? = nil, cursorEnabled: Bool = true,
+                cameraShape: CameraShape = .circle) {
         self.preset = preset; self.fps = fps
         self.captureCamera = captureCamera; self.captureMic = captureMic
         self.cameraBackground = cameraBackground
         self.cursorEnabled = cursorEnabled
+        self.cameraShape = cameraShape
     }
 
     public var videoBitrate: Int {

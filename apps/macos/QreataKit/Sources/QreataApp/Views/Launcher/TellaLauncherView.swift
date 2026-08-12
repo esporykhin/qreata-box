@@ -6,15 +6,15 @@ import SwiftUI
 /// Tella-style launcher recorder screen: the live camera preview fills the ENTIRE window
 /// edge to edge (see `SelfPreviewController.compositedFrame` — a plain `CGImage`, never
 /// an `AVCaptureVideoPreviewLayer` attached to the shared capture session). Overlaid on
-/// the video: a top bar (decorative traffic-light dots, centered status text, an "…"
-/// menu for quality/background/cursor settings), a big round record button, and a bottom
-/// bar with three chips (microphone, camera, screen) that each open an in-app flat menu
-/// (never `NSMenu`/a popover — see `FlatMenuOverlay`'s doc comment).
+/// the video: a top bar (decorative traffic-light dots, centered status text, an "…" menu
+/// for quality only — see that menu's own doc comment for why background/cursor were
+/// removed from it), a self-view shape/size chip row (`selfViewControls`), a big round
+/// record button, and a bottom bar with three chips (microphone, camera, screen) that each
+/// open an in-app flat menu (never `NSMenu`/a popover — see `FlatMenuOverlay`'s doc comment).
 ///
-/// Replaces the old chip-row-plus-inline-accordion layout (`LauncherWindowController`
-/// used to resize the panel to fit that content); the window is a fixed size now, so this
-/// view always fills exactly `LauncherWindowController.contentWidth` ×
-/// `LauncherWindowController.contentHeight`.
+/// Replaces the old chip-row-plus-inline-accordion layout. The window's content size is
+/// driven by `LauncherSelfViewGeometry.resolve(shape:size:)` (see `selfViewGeometry`
+/// below) — this view always fills that exactly, edge to edge.
 struct TellaLauncherView: View {
     @ObservedObject var viewModel: RecorderViewModel
     @ObservedObject var selfPreview: SelfPreviewController
@@ -25,21 +25,28 @@ struct TellaLauncherView: View {
     @State private var openBottomMenu: LauncherSettingsSection?
     @State private var showAdvancedMenu = false
 
+    private var selfViewGeometry: LauncherSelfViewGeometry {
+        LauncherSelfViewGeometry.resolve(shape: viewModel.launcherShape, size: viewModel.launcherSize)
+    }
+
     var body: some View {
         ZStack {
             videoBackground
 
+            // One column, not two overlaid stacks: with both ends anchored in a ZStack the
+            // record button could collide with the chip rows on short (small-circle)
+            // windows; a single VStack makes overlap geometrically impossible.
             VStack(spacing: 0) {
                 topBar
-                Spacer(minLength: 0)
-            }
-
-            VStack(spacing: 0) {
-                Spacer(minLength: 0)
+                selfViewControls
+                    .padding(.top, 8)
+                Spacer(minLength: 12)
                 recordButton
                     .padding(.bottom, 14)
                 bottomBar
             }
+            .padding(.horizontal, selfViewGeometry.controlHorizontalInset)
+            .padding(.vertical, selfViewGeometry.controlVerticalInset)
 
             if let section = openBottomMenu {
                 bottomMenuOverlay(for: section)
@@ -50,7 +57,7 @@ struct TellaLauncherView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: LauncherWindowController.cornerRadius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: selfViewGeometry.cornerRadius, style: .continuous))
         .onAppear {
             cameras = DeviceCatalog.cameras()
             microphones = DeviceCatalog.microphones()
@@ -158,6 +165,53 @@ struct TellaLauncherView: View {
                 .clipShape(Circle())
         }
         .buttonStyle(.plain)
+    }
+
+    // MARK: - Self-view shape/size controls
+
+    /// Compact chip row overlaid on the video, directly under the top bar — drives BOTH
+    /// this window's own geometry (`LauncherWindowController` observes
+    /// `viewModel.launcherShape`/`launcherSize` and resizes+re-masks the panel — see that
+    /// type's doc comment) and, via `LauncherSelfViewShape.cameraShape`, the recorded
+    /// project's initial camera-layer shape (`RecorderViewModel.startRecording()`). Kept to
+    /// two short rows so it never overflows even at the narrowest (`.circle`/`.small`,
+    /// 260pt) window width.
+    private var selfViewControls: some View {
+        VStack(spacing: 4) {
+            selfViewChipRow(items: LauncherSelfViewShape.allCases.map { (value: $0, label: $0.label) },
+                             selection: viewModel.launcherShape) { viewModel.launcherShape = $0 }
+            selfViewChipRow(items: LauncherSelfViewSize.allCases.map { (value: $0, label: $0.label) },
+                             selection: viewModel.launcherSize) { viewModel.launcherSize = $0 }
+        }
+        .padding(.horizontal, 12)
+    }
+
+    private func selfViewChipRow<Value: Hashable>(items: [(value: Value, label: String)],
+                                                    selection: Value,
+                                                    onSelect: @escaping (Value) -> Void) -> some View {
+        HStack(spacing: 3) {
+            ForEach(items, id: \.value) { item in
+                let selected = item.value == selection
+                Button {
+                    onSelect(item.value)
+                } label: {
+                    Text(item.label)
+                        .font(.system(size: 9.5, weight: .medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .frame(height: 20)
+                        .frame(maxWidth: .infinity)
+                        .background(selected ? Color.white.opacity(0.32) : Color.white.opacity(0.12))
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(Color.black.opacity(0.22))
+        .clipShape(Capsule())
     }
 
     // MARK: - Record button
@@ -322,32 +376,29 @@ struct TellaLauncherView: View {
         }
     }
 
-    // MARK: - Advanced ("…") menu: quality, cursor, camera background
+    // MARK: - Advanced ("…") menu: quality only
+    //
+    // Camera background (Фон камеры) and cursor (Курсор) used to live here too, duplicating
+    // the editor's own "Камера"/"Курсор" panels (`CameraSection`, `CursorSection`) — direct
+    // user feedback: "у нас странное дублирование происходит которое ни к чему". Removed;
+    // those stay editor-only, authoritative after recording. Quality stays — it's the ONLY
+    // place in the app it's configurable (checked: not duplicated in the editor or export).
+    // Self-view shape/size moved OUT of this menu entirely into always-visible chips
+    // (`selfViewControls`) — same feedback: the old "…" panel couldn't be closed or shrunk,
+    // so nothing load-bearing should hide inside it. This menu itself is still fully
+    // closable: outside-tap (`FlatMenuOverlay`'s tap-catcher) AND the explicit × below.
 
     private var advancedMenuOverlay: some View {
         FlatMenuOverlay(onDismiss: { showAdvancedMenu = false }, alignment: .topTrailing) {
             VStack(alignment: .leading, spacing: 4) {
-                AccordionLabel("Качество")
+                HStack {
+                    AccordionLabel("Качество")
+                    Spacer()
+                    closeAdvancedMenuButton
+                }
                 InlineSegmentedRow(items: QualityPreset.allCases.map { (value: $0, label: presetLabel($0)) },
                                     selection: viewModel.preset) { preset in
                     viewModel.preset = preset
-                }
-
-                AccordionDivider()
-
-                AccordionSwitchRow(title: "Курсор", isOn: $viewModel.cursorEnabled)
-
-                AccordionDivider()
-
-                AccordionLabel("Фон камеры")
-                InlineSegmentedRow(items: Self.backgroundKindItems, selection: cameraBackgroundKind) { kind in
-                    applyBackgroundKind(kind)
-                }
-
-                switch cameraBackgroundKind {
-                case .none: EmptyView()
-                case .blur: blurIntensityRow
-                case .color: colorSwatchRow
                 }
 
                 AccordionDivider()
@@ -364,75 +415,23 @@ struct TellaLauncherView: View {
         }
     }
 
-    // MARK: - Camera background (blur intensity / color swatches)
-
-    private enum CameraBackgroundKind: Hashable { case none, blur, color }
-
-    private static let backgroundKindItems: [(value: CameraBackgroundKind, label: String)] = [
-        (.none, "Нет"), (.blur, "Размытие"), (.color, "Цвет")
-    ]
-
-    private var cameraBackgroundKind: CameraBackgroundKind {
-        switch viewModel.cameraBackground {
-        case .none: .none
-        case .blur: .blur
-        case .color: .color
+    /// Explicit close affordance for the "…" menu — direct user feedback: "нельзя закрыть".
+    /// Outside-tap already dismisses it (`FlatMenuOverlay`'s tap-catcher), but this makes
+    /// closing discoverable without relying on that.
+    private var closeAdvancedMenuButton: some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.14)) { showAdvancedMenu = false }
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(Theme.Launcher.textMuted)
+                .frame(width: 18, height: 18)
+                .background(Theme.Launcher.background)
+                .clipShape(Circle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Закрыть")
     }
-
-    private func applyBackgroundKind(_ kind: CameraBackgroundKind) {
-        switch kind {
-        case .none: viewModel.setCameraBackground(nil)
-        case .blur: viewModel.setCameraBackground(.blur(intensity: currentBlurIntensity))
-        case .color: viewModel.setCameraBackground(.color(hex: currentColorHex))
-        }
-    }
-
-    private var currentBlurIntensity: Double {
-        if case .blur(let intensity) = viewModel.cameraBackground { return intensity }
-        return 0.7
-    }
-
-    private var currentColorHex: String {
-        if case .color(let hex) = viewModel.cameraBackground { return hex }
-        return Self.cameraBackgroundColorPresets[0]
-    }
-
-    private var blurIntensityRow: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            AccordionLabel("Интенсивность")
-            BrandSlider(value: Binding(
-                get: { currentBlurIntensity },
-                set: { viewModel.setCameraBackground(.blur(intensity: $0)) }
-            ), range: 0.3...1.0)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-        }
-    }
-
-    private var colorSwatchRow: some View {
-        HStack(spacing: 10) {
-            ForEach(Self.cameraBackgroundColorPresets, id: \.self) { hex in
-                let selected = currentColorHex.caseInsensitiveCompare(hex) == .orderedSame
-                Button {
-                    viewModel.setCameraBackground(.color(hex: hex))
-                } label: {
-                    Circle()
-                        .fill(Color(hex: hex))
-                        .frame(width: 26, height: 26)
-                        .overlay(
-                            Circle().stroke(selected ? Theme.Launcher.textPrimary : Theme.Launcher.line,
-                                            lineWidth: selected ? 2 : 1)
-                        )
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-    }
-
-    private static let cameraBackgroundColorPresets = ["#191919", "#0F172A", "#F43F5E", "#FFFFFF", "#1E293B"]
 
     // MARK: - Helpers
 
@@ -599,49 +598,6 @@ private struct InlineSegmentedRow<Value: Hashable>: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 2)
-    }
-}
-
-/// Fully custom brand slider (blur intensity) — the system `Slider` on macOS doesn't expose
-/// enough styling to hit "track `#F7F3EE`, filled `#F43F5E`, knob white with a 1px line"
-/// through modifiers alone. A `DragGesture` over a `GeometryReader`-sized track is small
-/// enough to own directly.
-private struct BrandSlider: View {
-    @Binding var value: Double
-    let range: ClosedRange<Double>
-
-    private let trackHeight: CGFloat = 4
-    private let knobDiameter: CGFloat = 14
-
-    var body: some View {
-        GeometryReader { geo in
-            let width = max(geo.size.width, knobDiameter)
-            let fraction = CGFloat((value - range.lowerBound) / (range.upperBound - range.lowerBound))
-            let knobX = knobDiameter / 2 + fraction * (width - knobDiameter)
-
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Theme.Launcher.background)
-                    .frame(height: trackHeight)
-                Capsule()
-                    .fill(Theme.Launcher.accent)
-                    .frame(width: max(knobDiameter / 2, knobX), height: trackHeight)
-                Circle()
-                    .fill(Color.white)
-                    .overlay(Circle().strokeBorder(Theme.Launcher.line, lineWidth: 1))
-                    .frame(width: knobDiameter, height: knobDiameter)
-                    .offset(x: knobX - knobDiameter / 2)
-            }
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0).onChanged { drag in
-                    let clampedX = min(max(drag.location.x, 0), width)
-                    let dragFraction = Double(clampedX / width)
-                    value = range.lowerBound + dragFraction * (range.upperBound - range.lowerBound)
-                }
-            )
-        }
-        .frame(height: knobDiameter)
     }
 }
 

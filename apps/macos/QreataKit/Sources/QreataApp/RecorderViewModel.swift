@@ -97,6 +97,20 @@ public final class RecorderViewModel: ObservableObject {
     /// `edit.json`'s initial `cursorLayer` from). Default `true`, matching
     /// `CursorLayerLogic.effective(nil)`'s own "shown by default" contract.
     @Published public var cursorEnabled: Bool = true
+    /// The self-view/bubble's shape — круг/квадрат/прямоугольник, chosen in the launcher
+    /// (`TellaLauncherView`'s Вид chip row). Drives the launcher window's own geometry
+    /// (`LauncherWindowController`), the recording-time camera bubble, and — via
+    /// `LauncherSelfViewShape.cameraShape` — seeds the recorded project's initial
+    /// `EditState.cameraLayer.shape`. Persisted across launches (`UserDefaults`) via
+    /// `didSet`, same pattern as `launcherSize` below.
+    @Published public var launcherShape: LauncherSelfViewShape = RecorderViewModel.loadLauncherShape() {
+        didSet { UserDefaults.standard.set(launcherShape.rawValue, forKey: Self.launcherShapeDefaultsKey) }
+    }
+    /// The self-view/bubble's size — S/M/L, chosen alongside `launcherShape`. See that
+    /// property's doc comment.
+    @Published public var launcherSize: LauncherSelfViewSize = RecorderViewModel.loadLauncherSize() {
+        didSet { UserDefaults.standard.set(launcherSize.rawValue, forKey: Self.launcherSizeDefaultsKey) }
+    }
     /// `nil` means the main display.
     @Published public var selectedDisplayID: CGDirectDisplayID?
     @Published public private(set) var lastProjectURL: URL?
@@ -162,6 +176,19 @@ public final class RecorderViewModel: ObservableObject {
     private let now: () -> Date
     private var session: SessionHandle?
 
+    private static let launcherShapeDefaultsKey = "launcherSelfViewShape"
+    private static let launcherSizeDefaultsKey = "launcherSelfViewSize"
+
+    private static func loadLauncherShape() -> LauncherSelfViewShape {
+        UserDefaults.standard.string(forKey: launcherShapeDefaultsKey)
+            .flatMap(LauncherSelfViewShape.init(rawValue:)) ?? .rectangle
+    }
+
+    private static func loadLauncherSize() -> LauncherSelfViewSize {
+        UserDefaults.standard.string(forKey: launcherSizeDefaultsKey)
+            .flatMap(LauncherSelfViewSize.init(rawValue:)) ?? .medium
+    }
+
     /// Default location for recorded projects: `~/Movies/Qreata`. Overridable so tests
     /// never touch the real filesystem outside a temp directory.
     public nonisolated static var defaultProjectDirectory: URL {
@@ -211,7 +238,8 @@ public final class RecorderViewModel: ObservableObject {
                                                     // effect selection into a project that will have no camera
                                                     // layer to apply it to.
                                                     cameraBackground: cameraEnabled ? cameraBackground : nil,
-                                                    cursorEnabled: cursorEnabled)
+                                                    cursorEnabled: cursorEnabled,
+                                                    cameraShape: launcherShape.cameraShape)
         do {
             try FileManager.default.createDirectory(at: projectDirectory,
                                                      withIntermediateDirectories: true)
