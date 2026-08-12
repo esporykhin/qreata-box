@@ -82,7 +82,19 @@ final class CameraPreviewWindowController {
     /// the previous one is still being composited — a live 30fps camera feed producing
     /// frames faster than Vision segmentation can keep up must never build an unbounded
     /// backlog.
+    ///
+    /// Bulletproofing: a live repro (a second `AVCaptureSession` opened elsewhere on the
+    /// same camera, starving this one) showed this flag CAN get stuck `true` forever if the
+    /// background work that's supposed to clear it never completes — not a crash, a hang
+    /// (Vision/`CIContext` blocked on a starved capture graph). Two independent nets catch
+    /// that: `stallWatchdogTimer`'s periodic `forceResetStuckBusyFlagIfNeeded()` below, and
+    /// every exit of the background closure in `updateFrame(_:)` going through one `defer`
+    /// so a future edit adding an early return can't silently reintroduce the leak.
     private var isProcessingFrame = false
+    /// When `isProcessingFrame` last flipped `true` — used by the watchdog to detect "stuck
+    /// busy" (background work that started but never finished) versus the normal, brief
+    /// true-then-false of a healthy frame.
+    private var processingStartedAt: Date?
     /// Vision segmentation is throttled to every other frame (real-time person
     /// segmentation on every single frame is unnecessary for a small bubble and wastes
     /// CPU); the frames in between reuse this cached mask.
@@ -104,12 +116,51 @@ final class CameraPreviewWindowController {
     private var perfFrameCount = 0
     private var perfMaskMillis: Double = 0
     private var perfCompositeMillis: Double = 0
+    /// Frame-arrival vs. frame-DISPLAY counters for the same periodic perf line — added
+    /// alongside the stall watchdog so a stall (or the busy-flag force-reset) is
+    /// attributable from the log: `delivered` counts every `updateFrame(_:)` call while the
+    /// bubble is visible (i.e. the camera session is still feeding us at all), `displayed`
+    /// counts only the ones that actually made it through compositing onto `effectLayer` —
+    /// a growing `delivered - displayed` gap without a stall means we're dropping frames
+    /// under normal backpressure; a `delivered` count that stops climbing means the CAMERA
+    /// SESSION itself stalled (the actual "second AVCaptureSession starves this one" bug).
+    private var perfFramesDelivered = 0
+    private var perfFramesDisplayed = 0
     /// Diagnosability (user smoke feedback: "background doesn't apply" reports were hard
     /// to root-cause from the log alone) — reset whenever `effect` changes, set once the
     /// first composited frame for the CURRENT effect actually lands in `effectLayer`, so
     /// `~/Library/Logs/Qreata/qreata.log` shows whether compositing is even running, not
     /// just whether the effect was selected.
     private var hasLoggedFirstEffectFrame = false
+
+    // MARK: - Frame-stall watchdog
+    //
+    // Defensive layer added after a live incident: the launcher's self-preview opened a
+    // second `AVCaptureSession` on the same physical camera and starved this recording
+    // session, so the bubble silently froze on its last good frame — nothing in this class
+    // told the user the picture had gone stale. The fix here does not (and cannot, from
+    // this file alone) address the starvation itself; it makes sure that WHENEVER frames
+    // stop arriving — for this reason or any other future one — the user sees it instead of
+    // trusting a frozen picture.
+
+    /// Last time `updateFrame(_:)` was called while the bubble was visible, updated at the
+    /// TOP of that method (before the effect/backpressure guard) so this reflects the
+    /// camera session actually delivering frames, not just this class managing to display
+    /// one — the `AVCaptureVideoPreviewLayer` path (`effect == nil`) never calls into the
+    /// compositor at all, but still shares the same upstream session, so watching arrival
+    /// here catches a stall on both paths.
+    private var lastFrameActivityAt: Date?
+    private var isStallIndicatorShowing = false
+    private var stallWatchdogTimer: DispatchSourceTimer?
+    private var stallBadgeView: NSHostingView<StallBadgeView>?
+    /// Frames stop being "fresh" after this long with no activity — chosen per the
+    /// coordinator's spec (2s is well past any single dropped frame or GC pause, but fast
+    /// enough that the user isn't staring at a stale picture for long before finding out).
+    private static let stallThreshold: TimeInterval = 2.0
+    /// How long `isProcessingFrame` is allowed to stay `true` before the watchdog assumes
+    /// the background work hung and force-clears it rather than permanently dropping every
+    /// frame after it.
+    private static let busyFlagStuckThreshold: TimeInterval = 1.5
 
     /// Shows the bubble wired to `session`, or hides it when `session` is `nil`. Safe to
     /// call repeatedly (e.g. on every phase change) — it no-ops when already in the
@@ -167,6 +218,10 @@ final class CameraPreviewWindowController {
         ensurePillHostingView()
         layoutPanel()
         panel.orderFrontRegardless()
+
+        lastFrameActivityAt = nil
+        setStallIndicatorVisible(false)
+        startStallWatchdog()
     }
 
     /// Cycles the camera bubble's virtual-background effect (Нет → Размытие → Цвет →
@@ -269,8 +324,17 @@ final class CameraPreviewWindowController {
     /// render) degrades to showing the raw frame rather than dropping it, matching
     /// `RenderLoopLive`'s own error-resilience policy for this effect.
     func updateFrame(_ pixelBuffer: CVPixelBuffer) {
-        guard isBubbleVisible, let effect, let layer = effectLayer, !isProcessingFrame else { return }
+        guard isBubbleVisible else { return }
+        // Arrival tracking for the stall watchdog — deliberately BEFORE the effect/
+        // backpressure guard below, so this reflects the upstream camera session actually
+        // delivering frames at all, not just this method managing to composite one. See
+        // `lastFrameActivityAt`'s doc comment.
+        lastFrameActivityAt = Date()
+        perfFramesDelivered += 1
+
+        guard let effect, let layer = effectLayer, !isProcessingFrame else { return }
         isProcessingFrame = true
+        processingStartedAt = Date()
         frameIndex += 1
         let recomputeMask = lastMask == nil || frameIndex.isMultiple(of: 2)
         // None of `CVPixelBuffer`, `CameraBackgroundEffect`, `PersonSegmentationLive`, or
@@ -285,6 +349,40 @@ final class CameraPreviewWindowController {
             let (pixelBuffer, effect, cachedMask, seg, layer) = input.value
             var mask = cachedMask
             var maskMillis: Double = 0
+            var compositeMillis: Double = 0
+            var cgImage: CGImage?
+
+            // Bulletproofing (#2): EVERY exit from this closure — normal completion, or any
+            // early return a future edit might add — goes through this one `defer`, so
+            // `isProcessingFrame` can never leak `true` past the closure's lifetime. This
+            // still can't save us from a true hang INSIDE `seg.mask(for:)` (a starved
+            // capture session can block Vision indefinitely, with the closure never
+            // reaching even this `defer`) — that residual case is what
+            // `forceResetStuckBusyFlagIfNeeded()`'s periodic check on the main-actor side
+            // is for.
+            defer {
+                let finalMask = mask
+                let finalImage = cgImage
+                let finalMaskMillis = maskMillis
+                let finalCompositeMillis = compositeMillis
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.isProcessingFrame = false
+                    self.processingStartedAt = nil
+                    if let finalMask { self.lastMask = finalMask }
+                    if let finalImage {
+                        layer.contents = finalImage
+                        self.lastFrameActivityAt = Date()
+                        self.perfFramesDisplayed += 1
+                        if !self.hasLoggedFirstEffectFrame {
+                            self.hasLoggedFirstEffectFrame = true
+                            FileLog.log("CameraPreviewWindowController.updateFrame: first composited frame displayed (effect=\(Self.describe(effect)))")
+                        }
+                    }
+                    self.recordPerf(maskMillis: finalMaskMillis, compositeMillis: finalCompositeMillis)
+                }
+            }
+
             if recomputeMask {
                 let maskStart = CFAbsoluteTimeGetCurrent()
                 mask = seg.mask(for: pixelBuffer)
@@ -301,22 +399,8 @@ final class CameraPreviewWindowController {
             let compositeStart = CFAbsoluteTimeGetCurrent()
             let source = CIImage(cvPixelBuffer: pixelBuffer)
             let composed = CameraEffectCompositor.apply(effect, to: source, mask: mask)
-            let cgImage = context.createCGImage(composed, from: composed.extent)
-            let compositeMillis = (CFAbsoluteTimeGetCurrent() - compositeStart) * 1000
-
-            Task { @MainActor in
-                guard let self else { return }
-                self.isProcessingFrame = false
-                if let mask { self.lastMask = mask }
-                if let cgImage {
-                    layer.contents = cgImage
-                    if !self.hasLoggedFirstEffectFrame {
-                        self.hasLoggedFirstEffectFrame = true
-                        FileLog.log("CameraPreviewWindowController.updateFrame: first composited frame displayed (effect=\(Self.describe(effect)))")
-                    }
-                }
-                self.recordPerf(maskMillis: maskMillis, compositeMillis: compositeMillis)
-            }
+            cgImage = context.createCGImage(composed, from: composed.extent)
+            compositeMillis = (CFAbsoluteTimeGetCurrent() - compositeStart) * 1000
         }
     }
 
@@ -324,7 +408,10 @@ final class CameraPreviewWindowController {
     /// average every 60 frames, so the next performance report has actual numbers instead
     /// of "feels laggy". `maskMillis` is 0 on frames that reused the cached mask (every
     /// other frame, per `recomputeMask` above) — averaged in as-is since that's still
-    /// accurate for "how much of this frame's total budget went to segmentation".
+    /// accurate for "how much of this frame's total budget went to segmentation". Also
+    /// reports the delivered-vs-displayed counters (see their doc comment) so a stall is
+    /// attributable from this one line rather than needing to cross-reference the separate
+    /// stall-detected log.
     private func recordPerf(maskMillis: Double, compositeMillis: Double) {
         perfFrameCount += 1
         perfMaskMillis += maskMillis
@@ -332,11 +419,94 @@ final class CameraPreviewWindowController {
         guard perfFrameCount >= 60 else { return }
         let avgMask = perfMaskMillis / Double(perfFrameCount)
         let avgComposite = perfCompositeMillis / Double(perfFrameCount)
-        FileLog.log(String(format: "CameraPreviewWindowController.perf: avg mask=%.2fms composite=%.2fms over %d frames",
-                            avgMask, avgComposite, perfFrameCount))
+        FileLog.log(String(format: "CameraPreviewWindowController.perf: avg mask=%.2fms composite=%.2fms over %d frames, delivered=%d displayed=%d",
+                            avgMask, avgComposite, perfFrameCount, perfFramesDelivered, perfFramesDisplayed))
         perfFrameCount = 0
         perfMaskMillis = 0
         perfCompositeMillis = 0
+        perfFramesDelivered = 0
+        perfFramesDisplayed = 0
+    }
+
+    // MARK: - Frame-stall watchdog (implementation)
+
+    /// Ticks every 0.5s while the bubble is showing: checks both the frame-arrival stall
+    /// (#1) and the stuck-busy-flag safety net (#2). One timer instead of two so both
+    /// checks share a cadence and there's a single place that runs while the bubble is up.
+    private func startStallWatchdog() {
+        stallWatchdogTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 0.5, repeating: 0.5)
+        timer.setEventHandler { [weak self] in
+            self?.checkForStall()
+            self?.forceResetStuckBusyFlagIfNeeded()
+        }
+        timer.resume()
+        stallWatchdogTimer = timer
+    }
+
+    private func stopStallWatchdog() {
+        stallWatchdogTimer?.cancel()
+        stallWatchdogTimer = nil
+        lastFrameActivityAt = nil
+        setStallIndicatorVisible(false)
+    }
+
+    /// Logs once per stall (on the false→true transition — never spammed every 0.5s while
+    /// the stall continues) and keeps the visible dim+badge indicator in sync with current
+    /// state, in both directions: it clears itself the moment frames resume, same as it set
+    /// itself, with no separate "recovered" log needed (the absence of further stall
+    /// warnings already says that).
+    private func checkForStall() {
+        guard isBubbleVisible, let lastFrameActivityAt else { return }
+        let elapsed = Date().timeIntervalSince(lastFrameActivityAt)
+        let isStalled = elapsed > Self.stallThreshold
+        if isStalled, !isStallIndicatorShowing {
+            FileLog.log(String(format: "CameraPreviewWindowController: frame stall detected (%.1fs since last frame)", elapsed))
+        }
+        setStallIndicatorVisible(isStalled)
+    }
+
+    /// Safety net for #2: if `isProcessingFrame` has been `true` for longer than a single
+    /// frame's processing should ever take, the background closure that was supposed to
+    /// clear it is presumed hung (not merely slow) — force-clear it here so the bubble
+    /// doesn't permanently stop compositing new frames just because one frame's Vision call
+    /// blocked on a starved capture session. This does NOT cancel the hung background work
+    /// (Vision/`VNSequenceRequestHandler` offers no clean cancellation here) — it only stops
+    /// that one stuck frame from blocking every frame after it.
+    private func forceResetStuckBusyFlagIfNeeded() {
+        guard isProcessingFrame, let processingStartedAt else { return }
+        let elapsed = Date().timeIntervalSince(processingStartedAt)
+        guard elapsed > Self.busyFlagStuckThreshold else { return }
+        FileLog.log(String(format: "CameraPreviewWindowController: isProcessingFrame stuck for %.1fs — force-resetting", elapsed))
+        isProcessingFrame = false
+        self.processingStartedAt = nil
+    }
+
+    /// Applies (or clears) the visible "picture is stale" indication: dims the circle to
+    /// 60% opacity and shows a small warning badge — per the coordinator's spec, the user
+    /// must be able to SEE the picture is stale rather than trust a frozen frame.
+    private func setStallIndicatorVisible(_ visible: Bool) {
+        guard visible != isStallIndicatorShowing else { return }
+        isStallIndicatorShowing = visible
+        if visible { ensureStallBadgeView() }
+        circleContainerView?.alphaValue = visible ? 0.6 : 1.0
+        stallBadgeView?.isHidden = !visible
+    }
+
+    /// Builds the warning badge lazily, as a further permanent sibling in
+    /// `contentContainerView` (never a subview of the circle — same "must survive
+    /// `rebuildContentLayer()`" reasoning as the controls pill, Defect A), positioned over
+    /// the circle's top-right corner using its CURRENT laid-out frame.
+    private func ensureStallBadgeView() {
+        guard stallBadgeView == nil, let container = contentContainerView, let circle = circleContainerView else { return }
+        let size: CGFloat = 22
+        let hosting = NSHostingView(rootView: StallBadgeView())
+        hosting.frame = NSRect(x: circle.frame.maxX - size - 6, y: circle.frame.maxY - size - 6,
+                                width: size, height: size)
+        hosting.isHidden = true
+        container.addSubview(hosting)
+        stallBadgeView = hosting
     }
 
     /// Just hides the panel — deliberately does NOT touch `previewLayer.session`.
@@ -361,6 +531,7 @@ final class CameraPreviewWindowController {
         isBubbleVisible = false
         panel?.orderOut(nil)
         setPillVisible(false, animated: false)
+        stopStallWatchdog()
     }
 
     /// Builds the panel's permanent view scaffold: a top-level, UNCLIPPED container
@@ -585,6 +756,19 @@ private final class HoverTrackingView: NSView {
 
     override func mouseExited(with event: NSEvent) {
         onHoverChange?(false)
+    }
+}
+
+/// Small warning badge shown over the bubble's top-right corner while
+/// `CameraPreviewWindowController`'s stall watchdog considers the current frame stale — the
+/// visible half of "degrade visibly instead of silently freezing".
+private struct StallBadgeView: View {
+    var body: some View {
+        Image(systemName: "exclamationmark.triangle.fill")
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(Color(hex: "#F5A623"))
+            .frame(width: 22, height: 22)
+            .background(Circle().fill(Color(hex: "#191919").opacity(0.88)))
     }
 }
 
