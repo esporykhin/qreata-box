@@ -61,6 +61,18 @@ public struct SyncCheckTrackRow: Equatable {
         guard let sessionStart, let trackStart else { return nil }
         return sessionStart - trackStart
     }
+
+    /// One human-readable line for this row — same shape `qreata-smoke sync-check` prints
+    /// per track, factored out here so `RecordingSession.stop()` can log an identical
+    /// verdict via `FileLog` without duplicating the formatting, and so the OK/DESYNC
+    /// wording itself is unit-testable without going through the CLI.
+    public var verdictLine: String {
+        let leadInText = leadIn.map { String(format: "%+.3fs", $0) } ?? "n/a"
+        let mappedText = String(format: "[%.3f, %.3f]s", mappedRangeStart, mappedRangeEnd)
+        let durationText = fileDurationSeconds.map { String(format: "%.3fs", $0) } ?? "?"
+        let verdict = exceedsFileDuration ? "DESYNC" : "OK"
+        return "\(name): fileDuration=\(durationText) leadIn=\(leadInText) mappedRange=\(mappedText) \(verdict)"
+    }
 }
 
 /// Builds `sync-check`'s per-track report rows from a project's manifest and each track's
