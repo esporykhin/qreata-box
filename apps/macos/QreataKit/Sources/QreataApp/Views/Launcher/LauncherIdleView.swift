@@ -4,10 +4,8 @@ import Recorder
 import SwiftUI
 
 /// The idle-state content of the Loom-style launcher panel (`LauncherView`): a live
-/// self-preview filling most of the top of the panel, compact labeled setting rows below
-/// it, and the "Записать" call to action at the bottom. Replaces the old two-step
-/// "idle popover → separate `RecordSetupView` screen" flow — every setting lives on this
-/// one screen now, Loom-style.
+/// self-preview filling the upper ~55% of the window, a big round record button, compact
+/// labeled setting rows below it, and a small "Открыть проект…" at the bottom.
 struct LauncherIdleView: View {
     @ObservedObject var viewModel: RecorderViewModel
     @ObservedObject var selfPreview: SelfPreviewController
@@ -17,11 +15,14 @@ struct LauncherIdleView: View {
     @State private var microphones: [CaptureDevice] = []
     @State private var displays: [DisplayInfo] = []
 
-    private static let previewHeight: CGFloat = 190
+    private static let previewHeight: CGFloat = 260
+    private static let recordButtonDiameter: CGFloat = 64
 
     var body: some View {
         VStack(spacing: Theme.Spacing.sm) {
             selfPreviewArea
+
+            recordButton
 
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
@@ -67,23 +68,10 @@ struct LauncherIdleView: View {
                 .padding(.vertical, 2)
             }
 
-            VStack(spacing: 6) {
-                Button("Записать") {
-                    Task { await viewModel.startRecording() }
-                }
-                .buttonStyle(.qreataPrimary)
-                .keyboardShortcut(.defaultAction)
-
-                Button("Открыть проект…", action: onOpenExistingProject)
-                    .buttonStyle(.plain)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-
-                Button("Выход") { NSApplication.shared.terminate(nil) }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
-            }
+            Button("Открыть проект…", action: onOpenExistingProject)
+                .buttonStyle(.plain)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
         }
         .padding(Theme.Spacing.md)
         .onAppear {
@@ -91,6 +79,25 @@ struct LauncherIdleView: View {
             microphones = DeviceCatalog.microphones()
             Task { await loadDisplays() }
         }
+    }
+
+    // MARK: - Record button
+
+    private var recordButton: some View {
+        Button {
+            Task { await viewModel.startRecording() }
+        } label: {
+            Circle()
+                .fill(Theme.danger)
+                .frame(width: Self.recordButtonDiameter, height: Self.recordButtonDiameter)
+                .overlay(
+                    Circle().stroke(Color.white.opacity(0.15), lineWidth: 3)
+                )
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut(.defaultAction)
+        .help("Записать")
+        .accessibilityLabel("Записать")
     }
 
     // MARK: - Self preview
@@ -101,15 +108,44 @@ struct LauncherIdleView: View {
             .fill(Theme.canvasBackground)
             .frame(height: Self.previewHeight)
             .overlay {
-                if viewModel.cameraEnabled, let session = selfPreview.captureSession {
+                if !viewModel.cameraEnabled {
+                    cameraOffPlaceholder
+                } else if selfPreview.authorization == .denied {
+                    cameraNoAccessPlaceholder
+                } else if let session = selfPreview.captureSession {
                     SelfPreviewLayerView(session: session)
                         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
                 } else {
-                    Image(systemName: "person.crop.circle")
-                        .font(.system(size: 40))
-                        .foregroundStyle(.tertiary)
+                    ProgressView()
                 }
             }
+    }
+
+    private var cameraOffPlaceholder: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "person.crop.circle.badge.xmark")
+                .font(.system(size: 36))
+                .foregroundStyle(.tertiary)
+            Text("Камера выключена")
+                .font(.system(size: 12))
+                .foregroundStyle(.tertiary)
+        }
+    }
+
+    private var cameraNoAccessPlaceholder: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "video.slash")
+                .font(.system(size: 32))
+                .foregroundStyle(.tertiary)
+            Text("Нет доступа к камере")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+            Button("Открыть настройки") {
+                PermissionsServiceLive().openSettings(for: .camera)
+            }
+            .buttonStyle(.qreataSecondary)
+        }
+        .padding(.horizontal, Theme.Spacing.md)
     }
 
     // MARK: - Camera background (compact)

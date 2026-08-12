@@ -188,6 +188,45 @@ final class RecorderViewModelTests: XCTestCase {
         XCTAssertEqual(sut.phase, .idle)
     }
 
+    func test_restartRecording_whileRecording_cancelsThenStartsFreshSessionWithSameSettings() async {
+        let tempDir = makeTempDirectory()
+        var createdFakes: [FakeSessionHandle] = []
+        let sut = RecorderViewModel(sessionFactory: { _ in
+            let fake = FakeSessionHandle()
+            createdFakes.append(fake)
+            return fake
+        }, projectDirectory: tempDir)
+        sut.preset = .p4k
+
+        await sut.startRecording()
+        XCTAssertEqual(createdFakes.count, 1)
+
+        await sut.restartRecording()
+
+        guard case .recording = sut.phase else {
+            return XCTFail("expected .recording after restart, got \(sut.phase)")
+        }
+        XCTAssertEqual(createdFakes.count, 2)
+        XCTAssertTrue(createdFakes[0].cancelCalled)
+        XCTAssertEqual(sut.preset, .p4k)
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_restartRecording_whenNothingRecording_startsFreshSession() async {
+        let tempDir = makeTempDirectory()
+        let sut = RecorderViewModel(sessionFactory: { _ in FakeSessionHandle() },
+                                    projectDirectory: tempDir)
+
+        await sut.restartRecording()
+
+        guard case .recording = sut.phase else {
+            return XCTFail("expected .recording, got \(sut.phase)")
+        }
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
     func test_stopRecording_whenNothingRecording_returnsNil() async {
         let tempDir = makeTempDirectory()
         let sut = RecorderViewModel(sessionFactory: { _ in FakeSessionHandle() },
