@@ -1,7 +1,9 @@
 import AppKit
 import AVFoundation
 import CoreImage
+import CoreVideo
 import EditModel
+import IOSurface
 import Recorder
 import RenderEngine
 import SwiftUI
@@ -75,8 +77,9 @@ final class CameraPreviewWindowController {
     /// from `viewModel.cameraBackground`; not re-read while showing (the setup screen
     /// where it's chosen is gone by the time recording is live).
     private var effect: CameraBackgroundEffect?
-    /// Hosts the composited `CGImage` when `effect != nil`; replaces `previewLayer` in
-    /// that case (see `show(session:)`).
+    /// Hosts the composited frame (an IOSurface-backed `CVPixelBuffer`'s contents, no
+    /// `CGImage`) when `effect != nil`; replaces `previewLayer` in that case (see
+    /// `show(session:)`).
     private var effectLayer: CALayer?
     /// Simple backpressure: `updateFrame` drops a frame outright rather than queuing if
     /// the previous one is still being composited — a live 30fps camera feed producing
@@ -105,6 +108,34 @@ final class CameraPreviewWindowController {
         if let device = MTLCreateSystemDefaultDevice() { return CIContext(mtlDevice: device) }
         return CIContext()
     }()
+
+    // MARK: - Perf: composite at display resolution, not camera resolution
+    //
+    // Confirmed root cause of "оч сильно лагает и тормозит видео в кружке при включённых
+    // блюре или замене фона": the whole mask+blur+blend pipeline used to run at the
+    // camera's FULL capture resolution (e.g. 1080p+) even though the result is only ever
+    // displayed in a ~180pt circle — measured mask 11-16ms + composite 18-33ms per frame,
+    // ~25-30fps at best, with a fresh `CGImage` allocated on the main thread every frame.
+    // Fixed by downscaling the incoming frame to the bubble's own pixel size BEFORE any of
+    // that work (~10x fewer pixels through Vision/Core Image), and by rendering the result
+    // into a reused `CVPixelBuffer` whose IOSurface is assigned to `effectLayer.contents`
+    // directly — no per-frame `CGImage`/CPU copy at all.
+
+    /// The bubble's target PIXEL size (points × the panel's backing scale factor),
+    /// computed once per `show(session:)` — every downstream buffer (downscale pool,
+    /// display pool) is sized to this, not the camera's native resolution.
+    private var bubblePixelSize = CameraPreviewWindowController.diameter * 2
+    /// Owns the downscale/display `CVPixelBufferPool`s — a plain (non-`@MainActor`) class,
+    /// like `PersonSegmentationLive`, since it's always driven from `frameProcessingQueue`
+    /// (one serial queue = safe mutation without actor isolation), never from the main
+    /// actor directly.
+    private let bubbleRenderer = BubbleFrameRenderer()
+    /// Explicit 30fps cap on top of the existing drop-if-busy backpressure
+    /// (`isProcessingFrame`) — some cameras (e.g. Continuity Camera) deliver well above
+    /// 30fps, and there's no point compositing faster than the bubble can ever visibly
+    /// update.
+    private var lastAcceptedFrameAt: Date?
+    private static let previewFrameInterval: TimeInterval = 1.0 / 30.0
     /// `.fast` — this is the LIVE preview path; a slightly softer mask edge is a fair trade
     /// for staying smooth on a 30fps feed (Defect C). Export (`RenderLoopLive`) and the
     /// editor's scrub preview (`PreviewPlayerView`) keep `PersonSegmentationLive`'s default
@@ -212,6 +243,8 @@ final class CameraPreviewWindowController {
         currentSession = session
         effect = viewModel?.cameraBackground
         resetEffectState()
+        let scale = panel.screen?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        bubblePixelSize = Self.diameter * scale
         FileLog.log("CameraPreviewWindowController.show: effect=\(Self.describe(effect))")
 
         rebuildContentLayer()
@@ -332,7 +365,16 @@ final class CameraPreviewWindowController {
         lastFrameActivityAt = Date()
         perfFramesDelivered += 1
 
+        // Explicit 30fps cap (on top of `isProcessingFrame` backpressure below) — some
+        // cameras deliver well above 30fps, which is wasted work for a bubble that never
+        // visibly updates faster than that.
+        let now = Date()
+        if let lastAcceptedFrameAt, now.timeIntervalSince(lastAcceptedFrameAt) < Self.previewFrameInterval {
+            return
+        }
+
         guard let effect, let layer = effectLayer, !isProcessingFrame else { return }
+        lastAcceptedFrameAt = now
         isProcessingFrame = true
         processingStartedAt = Date()
         frameIndex += 1
@@ -342,15 +384,16 @@ final class CameraPreviewWindowController {
         // method's own guards establish nothing else touches them concurrently) so the
         // background closure below can capture them without a pile of individual opt-outs.
         let input = UncheckedSendableBox((pixelBuffer: pixelBuffer, effect: effect,
-                                          cachedMask: lastMask, seg: segmentation, layer: layer))
+                                          cachedMask: lastMask, seg: segmentation, layer: layer,
+                                          renderer: bubbleRenderer, targetSize: bubblePixelSize))
         let context = ciContext
 
         frameProcessingQueue.async { [weak self] in
-            let (pixelBuffer, effect, cachedMask, seg, layer) = input.value
+            let (pixelBuffer, effect, cachedMask, seg, layer, renderer, targetSize) = input.value
             var mask = cachedMask
             var maskMillis: Double = 0
             var compositeMillis: Double = 0
-            var cgImage: CGImage?
+            var displayBuffer: CVPixelBuffer?
 
             // Bulletproofing (#2): EVERY exit from this closure — normal completion, or any
             // early return a future edit might add — goes through this one `defer`, so
@@ -362,7 +405,7 @@ final class CameraPreviewWindowController {
             // is for.
             defer {
                 let finalMask = mask
-                let finalImage = cgImage
+                let finalBuffer = displayBuffer
                 let finalMaskMillis = maskMillis
                 let finalCompositeMillis = compositeMillis
                 Task { @MainActor in
@@ -370,8 +413,12 @@ final class CameraPreviewWindowController {
                     self.isProcessingFrame = false
                     self.processingStartedAt = nil
                     if let finalMask { self.lastMask = finalMask }
-                    if let finalImage {
-                        layer.contents = finalImage
+                    if let finalBuffer, let surface = CVPixelBufferGetIOSurface(finalBuffer) {
+                        // Zero-copy display: the composited frame's IOSurface goes straight
+                        // onto the layer, no per-frame `CGImage`/CPU pixel copy at all.
+                        layer.contents = surface.takeUnretainedValue()
+                        layer.contentsScale = self.panel?.screen?.backingScaleFactor
+                            ?? NSScreen.main?.backingScaleFactor ?? 2
                         self.lastFrameActivityAt = Date()
                         self.perfFramesDisplayed += 1
                         if !self.hasLoggedFirstEffectFrame {
@@ -383,9 +430,17 @@ final class CameraPreviewWindowController {
                 }
             }
 
+            // Perf fix: downscale to the bubble's own pixel size BEFORE mask/blur/composite
+            // — everything below this point operates on a small (~360×360, not full camera
+            // resolution) buffer. See this type's "Perf: composite at display resolution"
+            // doc comment.
+            guard let smallBuffer = renderer.downscale(pixelBuffer, targetSize: targetSize, context: context) else {
+                return
+            }
+
             if recomputeMask {
                 let maskStart = CFAbsoluteTimeGetCurrent()
-                mask = seg.mask(for: pixelBuffer)
+                mask = seg.mask(for: smallBuffer)
                 maskMillis = (CFAbsoluteTimeGetCurrent() - maskStart) * 1000
                 if mask == nil {
                     // Diagnosability: this is exactly the state a "фон не применяется"
@@ -397,9 +452,9 @@ final class CameraPreviewWindowController {
                 }
             }
             let compositeStart = CFAbsoluteTimeGetCurrent()
-            let source = CIImage(cvPixelBuffer: pixelBuffer)
+            let source = CIImage(cvPixelBuffer: smallBuffer)
             let composed = CameraEffectCompositor.apply(effect, to: source, mask: mask)
-            cgImage = context.createCGImage(composed, from: composed.extent)
+            displayBuffer = renderer.renderForDisplay(composed, context: context)
             compositeMillis = (CFAbsoluteTimeGetCurrent() - compositeStart) * 1000
         }
     }
@@ -936,4 +991,79 @@ private struct RecordingPillView: View {
 struct UncheckedSendableBox<T>: @unchecked Sendable {
     let value: T
     init(_ value: T) { self.value = value }
+}
+
+/// Owns the two `CVPixelBufferPool`s behind the live bubble's downscale-before-composite
+/// perf fix (see `CameraPreviewWindowController`'s "Perf: composite at display resolution"
+/// doc comment): one for the downscaled INPUT frame (fed to segmentation + compositing),
+/// one for the composited OUTPUT frame (displayed via its IOSurface, no `CGImage`). A
+/// plain class — NOT `@MainActor` — mirroring `PersonSegmentationLive`'s own pool: both
+/// are only ever driven from `CameraPreviewWindowController.frameProcessingQueue`, one
+/// serial queue, so mutating pool state without actor isolation is safe by construction,
+/// not by accident.
+final class BubbleFrameRenderer {
+    private var downscalePool: CVPixelBufferPool?
+    private var downscalePoolSize: (width: Int, height: Int) = (0, 0)
+    private var displayPool: CVPixelBufferPool?
+    private var displayPoolSize: (width: Int, height: Int) = (0, 0)
+
+    /// Renders a downscaled copy of `pixelBuffer` sized so its SMALLER dimension matches
+    /// `targetSize` (the bubble's own pixel size) — the larger dimension keeps the
+    /// source's aspect ratio, since `effectLayer`'s `contentsGravity = .resizeAspectFill`
+    /// crops the rest at display time, exactly like it already did for the untouched
+    /// full-resolution frame. Never upscales a camera frame smaller than the bubble.
+    func downscale(_ pixelBuffer: CVPixelBuffer, targetSize: CGFloat, context: CIContext) -> CVPixelBuffer? {
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        guard width > 0, height > 0, targetSize > 0 else { return nil }
+        let scale = min(1, targetSize / CGFloat(min(width, height)))
+        guard scale < 1 else { return pixelBuffer } // already at/under target — nothing to do
+        let targetWidth = max(1, Int((CGFloat(width) * scale).rounded()))
+        let targetHeight = max(1, Int((CGFloat(height) * scale).rounded()))
+
+        guard let pool = pool(&downscalePool, size: &downscalePoolSize, width: targetWidth, height: targetHeight) else {
+            return nil
+        }
+        var out: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out) == kCVReturnSuccess, let out else { return nil }
+        let scaled = CIImage(cvPixelBuffer: pixelBuffer).transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        context.render(scaled, to: out)
+        return out
+    }
+
+    /// Renders `image` into a reused, IOSurface-backed `CVPixelBuffer` sized to its own
+    /// extent — the caller assigns that buffer's IOSurface straight to a `CALayer`'s
+    /// `contents`, with no `CGImage`/CPU pixel copy anywhere in the path.
+    func renderForDisplay(_ image: CIImage, context: CIContext) -> CVPixelBuffer? {
+        let extent = image.extent
+        guard extent.width > 0, extent.height > 0 else { return nil }
+        let width = max(1, Int(extent.width.rounded()))
+        let height = max(1, Int(extent.height.rounded()))
+        guard let pool = pool(&displayPool, size: &displayPoolSize, width: width, height: height) else { return nil }
+        var out: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out) == kCVReturnSuccess, let out else { return nil }
+        context.render(image, to: out)
+        return out
+    }
+
+    /// Lazily creates (and re-creates on size change) an IOSurface-backed pool — shared
+    /// shape between `downscalePool`/`displayPool`, parameterized by `inout` so each call
+    /// site's own pool/size pair gets updated in place.
+    private func pool(_ pool: inout CVPixelBufferPool?, size: inout (width: Int, height: Int),
+                       width: Int, height: Int) -> CVPixelBufferPool? {
+        if let pool, size.width == width, size.height == height {
+            return pool
+        }
+        let attributes: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: width,
+            kCVPixelBufferHeightKey as String: height,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:]
+        ]
+        var newPool: CVPixelBufferPool?
+        CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &newPool)
+        pool = newPool
+        size = (width, height)
+        return newPool
+    }
 }
