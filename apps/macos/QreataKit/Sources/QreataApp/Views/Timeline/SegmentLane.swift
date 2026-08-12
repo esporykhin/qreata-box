@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import EditModel
 import SwiftUI
 
@@ -9,11 +10,18 @@ import SwiftUI
 /// button) and keyboard shortcut also read/act on it.
 struct SegmentLane: View {
     @ObservedObject var viewModel: EditorViewModel
+    @ObservedObject var player: PlayerController
     let geometry: TimelineGeometry
     @Binding var selectedSegmentID: String?
 
     @State private var isHoveringLeadingTrimHandle = false
     @State private var isHoveringTrailingTrimHandle = false
+
+    /// Owned here (not passed in) so it persists across `SegmentLane`'s own re-renders —
+    /// `@StateObject`, not `@State`/`let`, since a plain stored property would be
+    /// recreated (losing every cached thumbnail) every time this value-type view rebuilds.
+    /// Shared across every segment's filmstrip strip in this track.
+    @StateObject private var filmstripCache = FilmstripCacheLive()
 
     static let trackHeight: CGFloat = 56
     /// Trim handle hit-zone width — 8pt per the direct-manipulation spec (zoom badges use
@@ -22,24 +30,44 @@ struct SegmentLane: View {
     /// Visual inset applied to each drawn segment rect so adjoining blocks read as
     /// separated by a ~2pt gap, without touching `TimelineGeometry`'s pixel math.
     private static let segmentGapInset: CGFloat = 1
+    /// Filmstrip thumbnail aspect ratio (16:9, matching a typical screen recording) —
+    /// thumb width is derived from the track height so thumbnails never look stretched.
+    private static let filmstripAspect: CGFloat = 16.0 / 9.0
 
-    /// Segments as rounded blocks with a subtle vertical accent gradient; the selected
-    /// segment renders brighter with a white border. A 1pt inset on each rect (drawn,
-    /// not geometric) reads as a ~2pt gap between adjoining blocks.
+    /// Segments as rounded blocks: a filmstrip of screen-recording thumbnails fills each
+    /// block (clipped to its rounded rect), with a subtle vertical accent-gradient tint on
+    /// top so selection state (brighter tint + white border) still reads clearly over the
+    /// frames. A 1pt inset on each rect (drawn, not geometric) reads as a ~2pt gap between
+    /// adjoining blocks.
     var body: some View {
-        let rects = geometry.segmentRects(segments: viewModel.state.segments, height: Self.trackHeight)
+        let segments = viewModel.state.segments
+        let rects = geometry.segmentRects(segments: segments, height: Self.trackHeight)
+        let strips = FilmstripPlan.thumbnails(segments: segments, geometry: geometry,
+                                              trackHeight: Self.trackHeight, thumbWidth: filmstripThumbWidth,
+                                              leadIn: player.screenLeadIn)
+        let stripsByID = Dictionary(uniqueKeysWithValues: strips.map { ($0.segmentID, $0) })
+        let asset = player.screenPlayer.currentItem?.asset
+
         return ZStack(alignment: .topLeading) {
             ForEach(rects, id: \.id) { item in
                 let isSelected = selectedSegmentID == item.id
-                RoundedRectangle(cornerRadius: Theme.Radius.segment, style: .continuous)
-                    .fill(segmentGradient(selected: isSelected))
-                    .frame(width: max(item.rect.width - Self.segmentGapInset * 2, 1), height: item.rect.height)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: Theme.Radius.segment, style: .continuous)
-                            .stroke(Color.white.opacity(isSelected ? 0.9 : 0), lineWidth: 1.5)
-                    )
-                    .position(x: item.rect.midX, y: item.rect.midY)
-                    .onTapGesture { selectedSegmentID = item.id }
+                let clippedWidth = max(item.rect.width - Self.segmentGapInset * 2, 1)
+                ZStack(alignment: .topLeading) {
+                    if let asset, let strip = stripsByID[item.id] {
+                        filmstrip(strip: strip, asset: asset, height: item.rect.height)
+                    } else {
+                        Theme.hairline.opacity(0.4)
+                    }
+                    segmentGradient(selected: isSelected)
+                }
+                .frame(width: clippedWidth, height: item.rect.height)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.segment, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Radius.segment, style: .continuous)
+                        .stroke(Color.white.opacity(isSelected ? 0.9 : 0), lineWidth: 1.5)
+                )
+                .position(x: item.rect.midX, y: item.rect.midY)
+                .onTapGesture { selectedSegmentID = item.id }
             }
             if let first = rects.first {
                 trimHandle(edge: .leading, x: first.rect.minX, height: first.rect.height,
@@ -53,13 +81,38 @@ struct SegmentLane: View {
         .frame(height: Self.trackHeight)
     }
 
+    /// Thumbnail width derived from the track height so frames render at their native-ish
+    /// aspect ratio rather than looking squashed/stretched.
+    private var filmstripThumbWidth: CGFloat {
+        Self.trackHeight * Self.filmstripAspect
+    }
+
+    /// One segment's filmstrip: its thumbnail slots laid out left-to-right with a hairline
+    /// 1px separator between adjacent frames — no gradients of its own (the selection tint
+    /// above supplies that), just the plain frames.
+    private func filmstrip(strip: FilmstripPlan.SegmentStrip, asset: AVAsset, height: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            ForEach(Array(strip.thumbnails.enumerated()), id: \.offset) { _, thumb in
+                FilmstripThumbnailView(asset: asset, plan: thumb,
+                                      size: CGSize(width: thumb.width, height: height),
+                                      cache: filmstripCache)
+                    .overlay(alignment: .trailing) {
+                        Rectangle().fill(Theme.hairline.opacity(0.5)).frame(width: 1)
+                    }
+            }
+        }
+        .frame(height: height, alignment: .leading)
+    }
+
     /// Subtle rose→orange brand gradient (mirrors the web app's
-    /// `linear-gradient(135deg, #f43f5e 0%, #fb923c 100%)`), dimmed further when the
-    /// segment isn't selected.
-    private func segmentGradient(selected: Bool) -> LinearGradient {
-        let opacity: Double = selected ? 0.9 : 0.5
+    /// `linear-gradient(135deg, #f43f5e 0%, #fb923c 100%)`) tinting the filmstrip
+    /// underneath — dimmed further when the segment isn't selected, and much lighter than
+    /// before (Task: filmstrip) so the thumbnail frames underneath stay legible.
+    private func segmentGradient(selected: Bool) -> some View {
+        let opacity: Double = selected ? 0.55 : 0.28
         let colors = [Theme.accent.opacity(opacity), Theme.accentSecondary.opacity(opacity)]
         return LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+            .allowsHitTesting(false)
     }
 
     /// Draggable handle at the outer edge of the very first/last segment. Only the
