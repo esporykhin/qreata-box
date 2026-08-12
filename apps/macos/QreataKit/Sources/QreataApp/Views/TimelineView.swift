@@ -168,7 +168,7 @@ public struct TimelineView: View {
                 VStack(alignment: .leading, spacing: Self.rowSpacing) {
                     ruler(geometry: geometry)
                     ZoomLane(viewModel: viewModel, player: player, geometry: geometry)
-                    SegmentLane(viewModel: viewModel, geometry: geometry, selectedSegmentID: $selectedSegmentID)
+                    SegmentLane(viewModel: viewModel, player: player, geometry: geometry, selectedSegmentID: $selectedSegmentID)
                 }
                 playheadLine(geometry: geometry, totalHeight: proxy.size.height)
             }
