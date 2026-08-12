@@ -5,6 +5,7 @@ import Foundation
 import EditModel
 import Recorder
 import RenderEngine
+import Transcription
 
 // MARK: - Errors
 
@@ -285,6 +286,54 @@ func runExport(_ args: [String]) async throws {
     print("Export complete: \(formatBytes(size)), duration \(duration)s, dimensions \(dimensionsText), playable \(isPlayable)")
 }
 
+// MARK: - transcribe
+
+func runTranscribe(_ args: [String]) async throws {
+    guard let path = args.first else {
+        throw SmokeError.usage("transcribe requires a path")
+    }
+    let projectURL = URL(fileURLWithPath: path)
+    let store = ProjectStore()
+    let manifest = try store.loadManifest(from: projectURL)
+    guard let micFile = manifest.micFile else {
+        throw SmokeError.usage("project has no mic track (manifest.micFile is nil)")
+    }
+    let micURL = store.mediaURL(in: projectURL, file: micFile)
+
+    let asset = AVURLAsset(url: micURL)
+    let audioDuration = try await asset.load(.duration).seconds
+
+    let engine = SpeechTranscriptionEngineLive()
+    let locale = "ru-RU"
+
+    print("Engine: SpeechTranscriptionEngineLive (Apple Speech, on-device)")
+    print("Model: system on-device speech model, locale \(locale)")
+    print("Audio: \(micURL.lastPathComponent), duration \(String(format: "%.2f", audioDuration))s")
+
+    let clock = ContinuousClock()
+    let start = clock.now
+    let transcript = try await engine.transcribe(audioURL: micURL, locale: locale) { fraction in
+        print("Progress: \(Int(fraction * 100))%")
+    }
+    let wallClock = start.duration(to: clock.now)
+    let wallSeconds = Double(wallClock.components.seconds) + Double(wallClock.components.attoseconds) / 1e18
+
+    let rtf = audioDuration > 0 ? wallSeconds / audioDuration : 0
+    print("Wall-clock: \(String(format: "%.2f", wallSeconds))s")
+    print("Audio duration: \(String(format: "%.2f", audioDuration))s")
+    print("Realtime factor (wall/audio): \(String(format: "%.3f", rtf))")
+    print("Segment count: \(transcript.segments.count)")
+    print("First 5 segments:")
+    for segment in transcript.segments.prefix(5) {
+        print("  [\(formatTimestamp(segment.start))-\(formatTimestamp(segment.end))] \(segment.text)")
+    }
+}
+
+func formatTimestamp(_ seconds: Double) -> String {
+    let total = max(0, Int(seconds.rounded()))
+    return String(format: "%02d:%02d", total / 60, total % 60)
+}
+
 // MARK: - entry point
 
 func printUsage() {
@@ -293,6 +342,7 @@ func printUsage() {
       qreata-smoke record [seconds] [--camera] [--mic] [--preset 720|1080|4k|native]
       qreata-smoke validate <path.qreataproj>
       qreata-smoke export <path.qreataproj> <out.mp4>
+      qreata-smoke transcribe <path.qreataproj>
     """)
 }
 
@@ -318,6 +368,8 @@ do {
         try runValidate(rest)
     case "export":
         try await runExport(rest)
+    case "transcribe":
+        try await runTranscribe(rest)
     default:
         printUsage()
         exit(1)

@@ -47,6 +47,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <string>Qreata записывает звук с микрофона для дорожки голоса в видео.</string>
     <key>NSScreenCaptureDescription</key>
     <string>Qreata записывает содержимое экрана для создания видео.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Qreata расшифровывает дорожку микрофона в текст с таймкодами, полностью на устройстве.</string>
 </dict>
 </plist>
 PLIST

@@ -1,5 +1,6 @@
 import XCTest
 import EditModel
+import Transcription
 @testable import Recorder
 
 final class ProjectStoreTests: XCTestCase {
@@ -83,5 +84,26 @@ final class ProjectStoreTests: XCTestCase {
     func testMediaURL() {
         XCTAssertEqual(store.mediaURL(in: dir, file: "screen.mp4"),
                        dir.appendingPathComponent("screen.mp4"))
+    }
+
+    func testHasTranscriptFalseBeforeSave() throws {
+        try store.create(at: dir, manifest: makeManifest())
+        XCTAssertFalse(store.hasTranscript(at: dir))
+    }
+
+    func testTranscriptSaveAndLoadRoundTrips() throws {
+        try store.create(at: dir, manifest: makeManifest())
+        let transcript = Transcript(locale: "ru-RU",
+                                    segments: [TranscriptSegment(start: 0, end: 1.2, text: "привет")],
+                                    createdAt: "2026-08-10T10:00:00.000Z")
+        try store.saveTranscript(transcript, to: dir)
+
+        XCTAssertTrue(store.hasTranscript(at: dir))
+        XCTAssertEqual(try store.loadTranscript(from: dir), transcript)
+    }
+
+    func testLoadTranscriptThrowsWhenMissing() throws {
+        try store.create(at: dir, manifest: makeManifest())
+        XCTAssertThrowsError(try store.loadTranscript(from: dir))
     }
 }
