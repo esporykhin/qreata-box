@@ -4,8 +4,10 @@ import Recorder
 import SwiftUI
 
 /// The idle-state content of the Loom-style launcher panel (`LauncherView`): a live
-/// self-preview filling the upper ~55% of the window, a big round record button, compact
-/// labeled setting rows below it, and a small "Открыть проект…" at the bottom.
+/// self-preview, a full-width "Записать" capsule button, a settings card grouping every
+/// recording option, and a footer with "Открыть проект…"/"Выход". Every row's height is
+/// driven purely by its content — no fixed window size clips it (see
+/// `LauncherWindowController`, which measures and resizes the panel to fit this view).
 struct LauncherIdleView: View {
     @ObservedObject var viewModel: RecorderViewModel
     @ObservedObject var selfPreview: SelfPreviewController
@@ -15,65 +17,20 @@ struct LauncherIdleView: View {
     @State private var microphones: [CaptureDevice] = []
     @State private var displays: [DisplayInfo] = []
 
-    private static let previewHeight: CGFloat = 260
-    private static let recordButtonDiameter: CGFloat = 64
+    private static let previewWidth: CGFloat = 328
+    private static let previewHeight: CGFloat = 184
 
     var body: some View {
-        VStack(spacing: Theme.Spacing.sm) {
+        VStack(spacing: 14) {
             selfPreviewArea
 
             recordButton
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-                    row("Экран") {
-                        Picker("", selection: $viewModel.selectedDisplayID) {
-                            ForEach(displays, id: \.displayID) { display in
-                                Text(display.name).tag(Optional(display.displayID))
-                            }
-                        }
-                        .labelsHidden()
-                    }
+            settingsCard
 
-                    row("Камера") {
-                        Toggle("", isOn: $viewModel.cameraEnabled).labelsHidden()
-                    }
-                    if viewModel.cameraEnabled {
-                        devicePicker(title: "Устройство камеры", devices: cameras,
-                                    selection: $viewModel.selectedCameraID)
-                        cameraBackgroundRow
-                    }
-
-                    row("Микрофон") {
-                        Toggle("", isOn: $viewModel.micEnabled).labelsHidden()
-                    }
-                    if viewModel.micEnabled {
-                        devicePicker(title: "Устройство микрофона", devices: microphones,
-                                    selection: $viewModel.selectedMicID)
-                    }
-
-                    row("Курсор") {
-                        Toggle("", isOn: $viewModel.cursorEnabled).labelsHidden()
-                    }
-
-                    row("Качество") {
-                        Picker("", selection: $viewModel.preset) {
-                            ForEach(QualityPreset.allCases, id: \.self) { preset in
-                                Text(presetLabel(preset)).tag(preset)
-                            }
-                        }
-                        .labelsHidden()
-                    }
-                }
-                .padding(.vertical, 2)
-            }
-
-            Button("Открыть проект…", action: onOpenExistingProject)
-                .buttonStyle(.plain)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+            footerRow
         }
-        .padding(Theme.Spacing.md)
+        .padding(16)
         .onAppear {
             cameras = DeviceCatalog.cameras()
             microphones = DeviceCatalog.microphones()
@@ -87,26 +44,44 @@ struct LauncherIdleView: View {
         Button {
             Task { await viewModel.startRecording() }
         } label: {
-            Circle()
-                .fill(Theme.danger)
-                .frame(width: Self.recordButtonDiameter, height: Self.recordButtonDiameter)
-                .overlay(
-                    Circle().stroke(Color.white.opacity(0.15), lineWidth: 3)
-                )
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: 12, height: 12)
+                Text("Записать")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                if isPreparing {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.white)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 44)
+            .background(Theme.accent)
+            .clipShape(Capsule())
         }
         .buttonStyle(.plain)
+        .disabled(isPreparing)
+        .opacity(isPreparing ? 0.7 : 1)
         .keyboardShortcut(.defaultAction)
-        .help("Записать")
-        .accessibilityLabel("Записать")
+        .help(isPreparing ? "Подготовка…" : "Записать")
+        .accessibilityLabel(isPreparing ? "Подготовка…" : "Записать")
+    }
+
+    private var isPreparing: Bool {
+        if case .preparing = viewModel.phase { return true }
+        return false
     }
 
     // MARK: - Self preview
 
     @ViewBuilder
     private var selfPreviewArea: some View {
-        RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
             .fill(Theme.canvasBackground)
-            .frame(height: Self.previewHeight)
+            .frame(width: Self.previewWidth, height: Self.previewHeight)
             .overlay {
                 if !viewModel.cameraEnabled {
                     cameraOffPlaceholder
@@ -114,7 +89,7 @@ struct LauncherIdleView: View {
                     cameraNoAccessPlaceholder
                 } else if let session = selfPreview.captureSession {
                     SelfPreviewLayerView(session: session)
-                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 } else {
                     ProgressView()
                 }
@@ -122,20 +97,26 @@ struct LauncherIdleView: View {
     }
 
     private var cameraOffPlaceholder: some View {
-        VStack(spacing: 6) {
-            Image(systemName: "person.crop.circle.badge.xmark")
-                .font(.system(size: 36))
+        VStack(spacing: 8) {
+            Image(systemName: "video.slash")
+                .font(.system(size: 22))
                 .foregroundStyle(.tertiary)
             Text("Камера выключена")
                 .font(.system(size: 12))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
+            Button("Включить") {
+                viewModel.cameraEnabled = true
+            }
+            .buttonStyle(.qreataSecondary)
+            .controlSize(.small)
+            .fixedSize()
         }
     }
 
     private var cameraNoAccessPlaceholder: some View {
         VStack(spacing: 8) {
             Image(systemName: "video.slash")
-                .font(.system(size: 32))
+                .font(.system(size: 22))
                 .foregroundStyle(.tertiary)
             Text("Нет доступа к камере")
                 .font(.system(size: 12))
@@ -144,8 +125,85 @@ struct LauncherIdleView: View {
                 PermissionsServiceLive().openSettings(for: .camera)
             }
             .buttonStyle(.qreataSecondary)
+            .controlSize(.small)
+            .fixedSize()
         }
         .padding(.horizontal, Theme.Spacing.md)
+    }
+
+    // MARK: - Settings card
+
+    private var settingsCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            LauncherSettingsRow(label: "Экран") {
+                Picker("", selection: $viewModel.selectedDisplayID) {
+                    ForEach(displays, id: \.displayID) { display in
+                        Text(display.name).tag(Optional(display.displayID))
+                    }
+                }
+                .labelsHidden()
+                .controlSize(.small)
+            }
+
+            Theme.separator
+
+            LauncherSettingsRow(label: "Камера") {
+                Toggle("", isOn: $viewModel.cameraEnabled).labelsHidden()
+            }
+            if viewModel.cameraEnabled {
+                devicePicker(devices: cameras, selection: $viewModel.selectedCameraID)
+                cameraBackgroundRow
+            }
+
+            Theme.separator
+
+            LauncherSettingsRow(label: "Микрофон") {
+                Toggle("", isOn: $viewModel.micEnabled).labelsHidden()
+            }
+            if viewModel.micEnabled {
+                devicePicker(devices: microphones, selection: $viewModel.selectedMicID)
+            }
+
+            Theme.separator
+
+            LauncherSettingsRow(label: "Качество") {
+                Picker("", selection: $viewModel.preset) {
+                    ForEach(QualityPreset.allCases, id: \.self) { preset in
+                        Text(presetLabel(preset)).tag(preset)
+                    }
+                }
+                .labelsHidden()
+                .controlSize(.small)
+            }
+
+            LauncherSettingsRow(label: "Курсор") {
+                Toggle("", isOn: $viewModel.cursorEnabled).labelsHidden()
+            }
+        }
+        .padding(12)
+        .background(Theme.sidebarBackground)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sectionCard, style: .continuous))
+    }
+
+    // MARK: - Footer
+
+    private var footerRow: some View {
+        HStack {
+            Button("Открыть проект…", action: onOpenExistingProject)
+                .buttonStyle(.plain)
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+
+            Spacer()
+
+            Button("Выход") {
+                NSApplication.shared.terminate(nil)
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 13))
+            .foregroundStyle(.tertiary)
+        }
+        .frame(height: 32)
     }
 
     // MARK: - Camera background (compact)
@@ -155,8 +213,8 @@ struct LauncherIdleView: View {
     private static let cameraBackgroundColorPresets = ["#141418", "#0F172A", "#F43F5E", "#FFFFFF", "#1E293B"]
 
     private var cameraBackgroundRow: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            row("Фон камеры") {
+        VStack(alignment: .leading, spacing: 8) {
+            LauncherSettingsRow(label: "Фон камеры", indented: true) {
                 Picker("", selection: cameraBackgroundKindBinding) {
                     Text("Нет").tag(CameraBackgroundKind.none)
                     Text("Размытие").tag(CameraBackgroundKind.blur)
@@ -164,7 +222,7 @@ struct LauncherIdleView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 170)
+                .controlSize(.small)
             }
 
             switch cameraBackgroundKindBinding.wrappedValue {
@@ -176,7 +234,7 @@ struct LauncherIdleView: View {
                 }
                 .padding(.leading, Theme.Spacing.md)
             case .color:
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     ForEach(Self.cameraBackgroundColorPresets, id: \.self) { hex in
                         cameraBackgroundColorSwatch(hex)
                     }
@@ -184,7 +242,6 @@ struct LauncherIdleView: View {
                 .padding(.leading, Theme.Spacing.md)
             }
         }
-        .padding(.leading, Theme.Spacing.md)
     }
 
     private func cameraBackgroundColorSwatch(_ hex: String) -> some View {
@@ -192,12 +249,12 @@ struct LauncherIdleView: View {
         return Button {
             viewModel.cameraBackground = .color(hex: hex)
         } label: {
-            RoundedRectangle(cornerRadius: Theme.Radius.swatch, style: .continuous)
+            Circle()
                 .fill(Color(hex: hex))
-                .frame(width: 16, height: 16)
+                .frame(width: 24, height: 24)
                 .overlay(
-                    RoundedRectangle(cornerRadius: Theme.Radius.swatch, style: .continuous)
-                        .stroke(selected ? Theme.accent : .clear, lineWidth: 2)
+                    Circle()
+                        .stroke(selected ? Theme.accent : Color.white.opacity(0.2), lineWidth: selected ? 2 : 1)
                 )
         }
         .buttonStyle(.plain)
@@ -247,18 +304,8 @@ struct LauncherIdleView: View {
         }
     }
 
-    private func row(_ label: String, @ViewBuilder control: () -> some View) -> some View {
-        HStack {
-            Text(label)
-                .font(.system(size: 12))
-            Spacer()
-            control()
-        }
-    }
-
-    private func devicePicker(title: String, devices: [CaptureDevice],
-                              selection: Binding<String?>) -> some View {
-        row(title) {
+    private func devicePicker(devices: [CaptureDevice], selection: Binding<String?>) -> some View {
+        LauncherSettingsRow(label: "Устройство", indented: true) {
             Picker("", selection: selection) {
                 Text("По умолчанию").tag(String?.none)
                 ForEach(devices) { device in
@@ -266,8 +313,8 @@ struct LauncherIdleView: View {
                 }
             }
             .labelsHidden()
+            .controlSize(.small)
         }
-        .padding(.leading, Theme.Spacing.md)
     }
 
     private func presetLabel(_ preset: QualityPreset) -> String {
@@ -277,5 +324,27 @@ struct LauncherIdleView: View {
         case .p4k: "4K"
         case .native: "Исходное разрешение"
         }
+    }
+}
+
+/// One label+control row in the launcher's settings card — the single reusable building
+/// block every settings row goes through (`LauncherIdleView.settingsCard`), so spacing and
+/// alignment can't drift row to row. `indented` pushes "Устройство"/"Фон камеры" sub-rows
+/// in under their parent toggle by `Theme.Spacing.md`.
+struct LauncherSettingsRow<Content: View>: View {
+    let label: String
+    var indented: Bool = false
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Text(label)
+                .font(.system(size: 13))
+                .foregroundStyle(indented ? .secondary : .primary)
+            Spacer(minLength: 12)
+            content()
+                .frame(maxWidth: 190, alignment: .trailing)
+        }
+        .padding(.leading, indented ? Theme.Spacing.md : 0)
     }
 }

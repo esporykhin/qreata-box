@@ -15,65 +15,83 @@ struct LauncherRecordingView: View {
 
     @StateObject private var feed = LauncherCameraFeedController()
 
-    private static let previewHeight: CGFloat = 220
+    private static let previewWidth: CGFloat = 328
+    private static let previewHeight: CGFloat = 184
 
     var body: some View {
-        VStack(spacing: Theme.Spacing.md) {
+        VStack(spacing: 14) {
             HStack(spacing: 8) {
                 PulsingDot(isPaused: viewModel.isPaused)
                 RecordingTimerView(viewModel: viewModel)
-                    .font(.system(size: 32, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 28, weight: .semibold, design: .monospaced))
                     .monospacedDigit()
             }
 
             previewArea
 
-            Button(action: performStop) {
-                ZStack {
-                    Circle().fill(Theme.danger)
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(.white)
-                        .frame(width: 20, height: 20)
-                }
-                .frame(width: 56, height: 56)
-            }
-            .buttonStyle(.plain)
-            .help("Стоп")
-
             HStack {
-                Button(action: performCancel) {
+                controlColumn(label: "Отмена", diameter: 36, action: performCancel) {
                     Image(systemName: "trash")
                 }
-                .buttonStyle(.qreataCircularSecondary)
-                .help("Отменить")
 
                 Spacer()
 
-                Button(action: togglePause) {
+                controlColumn(label: viewModel.isPaused ? "Продолжить" : "Пауза", diameter: 44,
+                              action: togglePause) {
                     Image(systemName: viewModel.isPaused ? "play.fill" : "pause.fill")
                 }
-                .buttonStyle(.qreataCircularSecondary)
-                .help(viewModel.isPaused ? "Продолжить" : "Пауза")
 
                 Spacer()
 
-                Button(action: performRestart) {
+                controlColumn(label: "СТОП", action: performStop) {
+                    ZStack {
+                        Circle().fill(Theme.danger)
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(.white)
+                            .frame(width: 20, height: 20)
+                    }
+                    .frame(width: 56, height: 56)
+                }
+
+                Spacer()
+
+                controlColumn(label: "Перезапуск", diameter: 36, action: performRestart) {
                     Image(systemName: "arrow.triangle.2.circlepath")
                 }
-                .buttonStyle(.qreataCircularSecondary)
-                .help("Перезапустить")
             }
         }
-        .padding(Theme.Spacing.md)
+        .padding(16)
         .onAppear { feed.subscribe(to: cameraFrameMulticast) }
         .onDisappear { feed.unsubscribe(from: cameraFrameMulticast) }
     }
 
+    /// One transport control: an icon button (either a plain circular secondary button at
+    /// `diameter`, or — for the "СТОП" case, `diameter == nil` — a pre-built label that
+    /// already sizes itself) with a small tertiary caption underneath, matching the
+    /// Loom-style recording controls row.
+    @ViewBuilder
+    private func controlColumn(label: String, diameter: CGFloat? = nil, action: @escaping () -> Void,
+                                @ViewBuilder icon: () -> some View) -> some View {
+        VStack(spacing: 6) {
+            if let diameter {
+                Button(action: action) { icon() }
+                    .buttonStyle(CircularSecondaryButtonStyle(diameter: diameter))
+            } else {
+                Button(action: action) { icon() }
+                    .buttonStyle(.plain)
+            }
+            Text(label)
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+        }
+        .help(label)
+    }
+
     @ViewBuilder
     private var previewArea: some View {
-        RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
             .fill(Theme.canvasBackground)
-            .frame(height: Self.previewHeight)
+            .frame(width: Self.previewWidth, height: Self.previewHeight)
             .overlay {
                 if !viewModel.cameraEnabled {
                     Image(systemName: "person.crop.circle")
@@ -83,7 +101,7 @@ struct LauncherRecordingView: View {
                     Image(decorative: cgImage, scale: 1)
                         .resizable()
                         .aspectRatio(contentMode: .fill)
-                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 } else {
                     ProgressView()
                 }

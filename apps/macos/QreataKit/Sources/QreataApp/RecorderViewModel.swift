@@ -63,8 +63,8 @@ public extension SessionHandle {
 public final class RecorderViewModel: ObservableObject {
     @Published public var phase: RecorderPhase = .idle
     @Published public var preset: QualityPreset = .p1080
-    @Published public var cameraEnabled = false
-    @Published public var micEnabled = false
+    @Published public var cameraEnabled = true
+    @Published public var micEnabled = true
     @Published public var selectedCameraID: String?
     @Published public var selectedMicID: String?
     /// Virtual-background effect for the camera bubble, chosen in `LauncherIdleView`

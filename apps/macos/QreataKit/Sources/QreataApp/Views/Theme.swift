@@ -29,6 +29,13 @@ enum Theme {
     /// Hairline borders on dark surfaces.
     static let hairline = Color.white.opacity(0.08)
 
+    /// Thin divider between logical groups of settings rows (launcher settings card).
+    static var separator: some View {
+        Rectangle()
+            .fill(hairline)
+            .frame(height: 0.5)
+    }
+
     // MARK: - Spacing
 
     enum Spacing {

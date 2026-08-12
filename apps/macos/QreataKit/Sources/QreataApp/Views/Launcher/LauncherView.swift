@@ -29,7 +29,7 @@ public struct LauncherView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+        VStack(alignment: .leading, spacing: 0) {
             titleRow
 
             switch viewModel.phase {
@@ -39,14 +39,15 @@ public struct LauncherView: View {
             case .preparing:
                 Text("Подготовка…")
                     .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(maxWidth: .infinity, minHeight: 200)
+                    .padding(Theme.Spacing.md)
             case .recording:
                 LauncherRecordingView(viewModel: viewModel, cameraFrameMulticast: cameraFrameMulticast)
             case .error(let message):
                 errorView(message: message)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .frame(width: LauncherWindowController.contentWidth, alignment: .leading)
         .background(Theme.editorBackground)
         .onAppear {
             // The CRITICAL ordering (self-preview's camera fully released before a real
@@ -74,11 +75,12 @@ public struct LauncherView: View {
     private var titleRow: some View {
         HStack {
             Text("QREATA")
-                .font(.system(size: 12, weight: .bold))
+                .font(.system(size: 11, weight: .semibold))
                 .tracking(1.2)
+                .foregroundStyle(.tertiary)
             Spacer()
             Text("0.1.0")
-                .font(.system(size: 11))
+                .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
         }
         .padding(.horizontal, Theme.Spacing.md)
@@ -88,8 +90,6 @@ public struct LauncherView: View {
     @ViewBuilder
     private func errorView(message: String) -> some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-            Spacer()
-
             Text(message)
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.danger)
@@ -105,12 +105,9 @@ public struct LauncherView: View {
                 Task { await viewModel.startRecording() }
             }
             .buttonStyle(.qreataPrimary)
-
-            Spacer()
         }
         .padding(.horizontal, Theme.Spacing.md)
-        .padding(.bottom, Theme.Spacing.md)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.vertical, Theme.Spacing.md)
     }
 
     /// Idle-only, camera-toggle-only: the self-preview session is torn down for every

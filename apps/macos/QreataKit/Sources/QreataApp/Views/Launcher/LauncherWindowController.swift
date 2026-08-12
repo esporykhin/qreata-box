@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// Standalone, freely-draggable launcher window (Loom-style) — replaces the old
@@ -13,17 +14,51 @@ import SwiftUI
 /// another hides. Position persists across launches (`UserDefaults` key
 /// `"launcherWindowFrame"`), so the window reopens wherever the user last left it.
 ///
+/// SIZE: unlike the old fixed 320×560 panel — which clipped its own content the moment
+/// the settings block grew past that height — this panel's height is entirely
+/// content-driven. `hostingView` is an `NSHostingView<LauncherView>` at a fixed
+/// `contentWidth` (360pt); `resizeToFitContent()` reads `hostingView.fittingSize` (SwiftUI's
+/// own ideal size for that width) and applies it to the panel, keeping the panel's TOP edge
+/// fixed (so it grows/shrinks downward, not around its center or top-left corner jumping).
+/// It's called once synchronously right after the panel/hosting view are created (so the
+/// very first `restoreOrDefaultPosition`/`show()` already use a correct height, not a
+/// placeholder guess), and again — via `resizeCancellable`, subscribed to
+/// `viewModel.objectWillChange` and deferred one runloop turn with `DispatchQueue.main.async`
+/// so SwiftUI has actually re-laid-out the view first — every time a `@Published` recorder
+/// property changes (phase switches, camera/mic toggled, camera-background kind changed:
+/// exactly the state that adds or removes settings rows).
+///
+/// SHORT SCREENS: `resizeToFitContent()` caps the applied height at
+/// `screen.visibleFrame.height - screenMargin`. When the ideal content height exceeds that
+/// cap, the panel is sized to the cap instead — and because `LauncherIdleView`'s settings
+/// block lives inside a `ScrollView`, the excess content simply scrolls inside that block
+/// rather than being clipped off the bottom of the window the way the old fixed-size panel
+/// clipped everything past ~560pt.
+///
 /// `Live`-ish/AppKit controller: excluded from the coverage gate via the `Views` path
 /// segment (see `scripts/check-coverage.sh`'s `-ignore-filename-regex`) — this is a thin
 /// AppKit window-lifecycle wrapper with no fake seam worth unit testing, same rationale
 /// as `CameraPreviewWindowController`.
 @MainActor
 final class LauncherWindowController: NSObject, NSWindowDelegate {
-    private static let defaultSize = NSSize(width: 320, height: 560)
+    /// Fixed panel width — every settings row is sized to fit label + control at this
+    /// width (see `LauncherSettingsRow`). Referenced by `LauncherView` too, so its root
+    /// `.frame(width:)` and this controller's panel width can never drift apart.
+    static let contentWidth: CGFloat = 360
+    /// Only used for the panel's very first `NSPanel(contentRect:)` before any real SwiftUI
+    /// layout has happened — `resizeToFitContent()` immediately replaces it with the real
+    /// measured height in `makePanel()`/`show()`.
+    private static let placeholderHeight: CGFloat = 560
     private static let frameDefaultsKey = "launcherWindowFrame"
     private static let cornerRadius: CGFloat = 16
+    /// Headroom kept below the window on short screens (menu bar clearance, Dock, etc.)
+    /// when capping the content-driven height.
+    private static let screenHeightMargin: CGFloat = 80
+    private static let minContentHeight: CGFloat = 200
 
     private var panel: NSPanel?
+    private var hostingView: RoundedCornerHostingView<LauncherView>?
+    private var resizeCancellable: AnyCancellable?
     private let viewModel: RecorderViewModel
     private let cameraFrameMulticast: Multicast<CVPixelBuffer>
 
@@ -47,6 +82,7 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
     func show() {
         let panel = self.panel ?? makePanel()
         self.panel = panel
+        resizeToFitContent(preservingTop: false)
         restoreOrDefaultPosition(panel)
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
@@ -57,7 +93,8 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
     }
 
     private func makePanel() -> NSPanel {
-        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: Self.defaultSize),
+        let panel = NSPanel(contentRect: NSRect(origin: .zero,
+                                                 size: NSSize(width: Self.contentWidth, height: Self.placeholderHeight)),
                              styleMask: [.titled, .fullSizeContentView, .closable, .resizable],
                              backing: .buffered,
                              defer: false)
@@ -75,7 +112,7 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         panel.isMovableByWindowBackground = true
         panel.isFloatingPanel = true
         panel.becomesKeyOnlyIfNeeded = false
-        panel.minSize = NSSize(width: 280, height: 420)
+        panel.minSize = NSSize(width: Self.contentWidth, height: Self.minContentHeight)
         panel.delegate = self
 
         let container = RoundedCornerHostingView(
@@ -84,8 +121,50 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         container.layer?.cornerRadius = Self.cornerRadius
         container.layer?.masksToBounds = true
         panel.contentView = container
+        hostingView = container
+
+        // Re-measure whenever any recorder state that can change this content's height
+        // changes (phase, camera/mic toggles, camera-background kind, …). Deferred one
+        // runloop turn so SwiftUI has already re-laid-out `hostingView` with the new state
+        // by the time `fittingSize` is read — `objectWillChange` itself fires BEFORE the
+        // triggering property actually changes.
+        resizeCancellable = viewModel.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { self?.resizeToFitContent(preservingTop: true) }
+            }
 
         return panel
+    }
+
+    /// Reads `hostingView.fittingSize` (SwiftUI's ideal size for `contentWidth`) and applies
+    /// it to the panel, capped to fit the current screen. `preservingTop: true` keeps the
+    /// panel's top edge stationary while its height changes (so it grows/shrinks downward,
+    /// matching how the record button and settings card sit below the header) — used for
+    /// every resize after the window is already positioned. `preservingTop: false` just
+    /// applies the size without touching the origin, since `show()` repositions the whole
+    /// panel right afterward via `restoreOrDefaultPosition`.
+    private func resizeToFitContent(preservingTop: Bool) {
+        guard let panel, let hostingView else { return }
+        hostingView.layoutSubtreeIfNeeded()
+        let fitting = hostingView.fittingSize
+        let screenHeight = (panel.screen ?? NSScreen.main)?.visibleFrame.height ?? fitting.height
+        let cappedHeight = max(Self.minContentHeight,
+                                min(fitting.height, screenHeight - Self.screenHeightMargin))
+        let newSize = NSSize(width: Self.contentWidth, height: cappedHeight)
+
+        let currentFrame = panel.frame
+        guard abs(newSize.height - currentFrame.height) > 0.5 || abs(newSize.width - currentFrame.width) > 0.5 else {
+            return
+        }
+
+        let origin: NSPoint
+        if preservingTop {
+            origin = NSPoint(x: currentFrame.minX, y: currentFrame.maxY - newSize.height)
+        } else {
+            origin = currentFrame.origin
+        }
+        panel.setFrame(NSRect(origin: origin, size: newSize), display: true, animate: false)
     }
 
     /// First run (no saved frame yet) or the saved frame no longer lands anywhere reachable
@@ -101,17 +180,21 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         let resolved = LauncherWindowPlacement.resolve(
             saved: saved,
             screens: NSScreen.screens.map(\.visibleFrame),
-            defaultFor: Self.defaultRect(on: NSScreen.main))
+            defaultFor: defaultRect(on: NSScreen.main, currentHeight: panel.frame.height))
         panel.setFrame(resolved, display: false)
     }
 
-    private static func defaultRect(on screen: NSScreen?) -> NSRect {
+    /// `currentHeight` is whatever `resizeToFitContent` just measured for the panel — using
+    /// the real content-driven height here (instead of a fixed constant) keeps the default
+    /// top-right placement's bottom edge from drifting off-screen on first launch.
+    private func defaultRect(on screen: NSScreen?, currentHeight: CGFloat) -> NSRect {
+        let size = NSSize(width: Self.contentWidth, height: currentHeight)
         guard let screenFrame = screen?.visibleFrame else {
-            return NSRect(origin: .zero, size: Self.defaultSize)
+            return NSRect(origin: .zero, size: size)
         }
-        let origin = NSPoint(x: screenFrame.maxX - Self.defaultSize.width - 24,
-                              y: screenFrame.maxY - Self.defaultSize.height - 40)
-        return NSRect(origin: origin, size: Self.defaultSize)
+        let origin = NSPoint(x: screenFrame.maxX - size.width - 24,
+                              y: screenFrame.maxY - size.height - 40)
+        return NSRect(origin: origin, size: size)
     }
 
     private func persistFrame() {
