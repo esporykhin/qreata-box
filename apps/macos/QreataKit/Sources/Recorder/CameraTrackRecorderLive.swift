@@ -1,6 +1,7 @@
 import Foundation
 import AVFoundation
 import QuartzCore
+import EditModel
 
 /// Records the default camera to an `.mp4` via `CameraSessionHubLive`'s shared
 /// `AVCaptureSession` + a per-recording `AVCaptureMovieFileOutput`. Thin IO wrapper —
@@ -158,6 +159,12 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
         } else {
             FileLog.log("CameraTrackRecorderLive.stop: output not recording, skipping stopRecording() wait")
         }
+        // Safety net (see `logAnchorCrossCheck`'s doc comment): captured right after the
+        // movie output actually stopped, BEFORE any further await lets more wall-clock time
+        // pass, so `stopHostTime` here is as close as possible to the file's real finalize
+        // moment — same reasoning `MicTrackRecorderLive.stop()` uses.
+        let stopHostTime = CACurrentMediaTime()
+        let originalOutputURL = withLockedState { $0.originalOutputURL }
         // Detach the movie output but deliberately do NOT stop the shared session — the
         // launcher preview (or the next recording) picks it right back up with no fresh
         // device negotiation. This is the crux of the warm-start fix.
@@ -169,6 +176,9 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
             CameraSessionHubLive.shared.unlockGraphForRecording()
         }
         self.movieOutput = nil
+        if let originalOutputURL {
+            await logAnchorCrossCheck(outputURL: originalOutputURL, stopHostTime: stopHostTime)
+        }
         if let unexpectedFinishError = withLockedState({ $0.unexpectedFinishError }) {
             FileLog.log("CameraTrackRecorderLive.stop: surfacing earlier unexpected finalize as failure: \(String(describing: unexpectedFinishError))")
             throw RecordingError.writerFailed("камера: запись завершилась раньше времени — \(unexpectedFinishError.localizedDescription)")
@@ -377,6 +387,35 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
             FileLog.log("CameraTrackRecorderLive.attemptAnomalyRestart: restarting into \(continuationURL.lastPathComponent)")
             output.startRecording(to: continuationURL, recordingDelegate: self)
         }
+    }
+
+    /// Safety net for the camera's live anchor (stamped in `fileOutput(_:didStartRecordingTo:
+    /// from:)` above from `didStartRecordingTo` — AVFoundation's documented "first data
+    /// written" signal, the best PER-FRAME signal this recorder has). Even that signal can
+    /// still land measurably before the actual first sample landed in the file — a live
+    /// repro (`20260812-145046.qreataproj`, a clean/simultaneous stop) measured camera.mp4
+    /// 4.29s SHORTER than its live anchor implied. Deliberately does NOT overwrite
+    /// `startedAtHostTime` (unlike `MicTrackRecorderLive.stop()`'s mandatory correction —
+    /// see its doc comment for why the mic case is different): a mid-recording anomaly
+    /// restart (`attemptAnomalyRestart`) can leave `originalOutputURL`'s file shorter than
+    /// the live anchor for entirely legitimate reasons unrelated to anchor accuracy, so
+    /// blindly trusting `stopHostTime - fileDuration` here could make a CORRECT anchor
+    /// worse. This only LOGS the discrepancy loudly, so a bad camera anchor can always be
+    /// spotted from `qreata.log` (or `RecordingSession.stop()`'s own automatic sync-check —
+    /// see its doc comment) instead of only surfacing as a silent freeze/drift in the editor.
+    private func logAnchorCrossCheck(outputURL: URL, stopHostTime: Double) async {
+        guard let claimedAnchor = startedAtHostTime else { return }
+        guard let fileDuration = await MediaDurationProbe.duration(at: outputURL) else {
+            FileLog.log("CameraTrackRecorderLive.stop: could not probe camera.mp4 duration for anchor cross-check")
+            return
+        }
+        let correction = AnchorCorrection.correct(claimedAnchor: claimedAnchor, stopHostTime: stopHostTime,
+                                                   fileDurationSeconds: fileDuration)
+        FileLog.log(String(format: """
+            CameraTrackRecorderLive.stop: anchor cross-check — live=%.6f post-hoc estimate=%.6f \
+            delta=%+.3fs (stopHostTime=%.6f fileDuration=%.3fs)%@
+            """, claimedAnchor, correction.correctedAnchor, correction.deltaSeconds,
+            stopHostTime, fileDuration, abs(correction.deltaSeconds) > 0.05 ? " — MISMATCH, camera anchor may be inaccurate" : ""))
     }
 
     /// `didFinishRecordingTo` can report a non-nil `error` even when the file is complete

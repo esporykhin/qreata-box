@@ -85,6 +85,72 @@ final class SyncCheckTests: XCTestCase {
         XCTAssertEqual(camera.mappedRangeEnd, 5)
     }
 
+    // MARK: - 20260812-145046.qreataproj (clean/simultaneous stop; live host-time anchor bug)
+
+    /// Real numbers from the user's `20260812-145046.qreataproj` recording — a clean stop,
+    /// no anomalies — used both here (verdict logic) and in `AnchorCorrectionTests` (the
+    /// post-hoc correction math that fixes the camera/mic anchors this bug produced).
+    private func cleanStopManifest() -> ProjectManifest {
+        ProjectManifest(version: 1, createdAt: "2026-08-12T14:50:46Z",
+                        screenFile: "screen.mp4", cameraFile: "camera.mp4", micFile: "mic.m4a",
+                        cursorFile: "cursor.json",
+                        durationSeconds: 25.703,
+                        width: 1920, height: 1080, fps: 30,
+                        screenStartHostTime: 42428.997,
+                        cameraStartHostTime: 42429.512,
+                        micStartHostTime: 42428.505,
+                        sessionStartHostTime: 42430.685)
+    }
+
+    private func cleanStopFileDurations() -> [String: Double?] {
+        ["screen.mp4": 27.665, "camera.mp4": 22.591, "mic.m4a": 27.433]
+    }
+
+    /// `ScreenTrackRecorderLive` anchors from the actual first-frame PTS already — this is
+    /// the one track that should report OK, both before and after the camera/mic anchor fix.
+    func testCleanStopScreenTrackIsOK() {
+        let rows = SyncCheck.rows(manifest: cleanStopManifest(), fileDurations: cleanStopFileDurations())
+        guard let screen = rows.first(where: { $0.name == "screen.mp4" }) else {
+            return XCTFail("expected a screen.mp4 row")
+        }
+        XCTAssertFalse(screen.exceedsFileDuration)
+        XCTAssertTrue(screen.verdictLine.hasSuffix("OK"), screen.verdictLine)
+    }
+
+    /// The confirmed root cause this whole fix wave targets: the camera's LIVE anchor was
+    /// stamped ~4.29s before the file's actual first frame, so the mapped range runs past
+    /// the file's real (probed) 22.591s duration — a manifest with this uncorrected anchor
+    /// (an OLD recording, never rewritten) must keep reporting DESYNC.
+    func testCleanStopCameraTrackIsDesync() {
+        let rows = SyncCheck.rows(manifest: cleanStopManifest(), fileDurations: cleanStopFileDurations())
+        guard let camera = rows.first(where: { $0.name == "camera.mp4" }) else {
+            return XCTFail("expected a camera.mp4 row")
+        }
+        XCTAssertTrue(camera.exceedsFileDuration)
+        XCTAssertTrue(camera.verdictLine.hasSuffix("DESYNC"), camera.verdictLine)
+    }
+
+    /// The audible desync: mic's live anchor was stamped ~0.45s early, same shape of bug as
+    /// the camera's, just smaller.
+    func testCleanStopMicTrackIsDesync() {
+        let rows = SyncCheck.rows(manifest: cleanStopManifest(), fileDurations: cleanStopFileDurations())
+        guard let mic = rows.first(where: { $0.name == "mic.m4a" }) else {
+            return XCTFail("expected a mic.m4a row")
+        }
+        XCTAssertTrue(mic.exceedsFileDuration)
+        XCTAssertTrue(mic.verdictLine.hasSuffix("DESYNC"), mic.verdictLine)
+    }
+
+    func testVerdictLineFormatsNameDurationLeadInAndMappedRange() {
+        let rows = SyncCheck.rows(manifest: cleanStopManifest(), fileDurations: cleanStopFileDurations())
+        guard let mic = rows.first(where: { $0.name == "mic.m4a" }) else {
+            return XCTFail("expected a mic.m4a row")
+        }
+        XCTAssertTrue(mic.verdictLine.contains("mic.m4a:"), mic.verdictLine)
+        XCTAssertTrue(mic.verdictLine.contains("fileDuration=27.433s"), mic.verdictLine)
+        XCTAssertTrue(mic.verdictLine.contains("leadIn=+2.180s"), mic.verdictLine)
+    }
+
     func testMissingHostTimeAnchorsYieldNilLeadInAndZeroOffsetMapping() {
         let manifest = ProjectManifest(version: 1, createdAt: "t", screenFile: "screen.mp4",
                                        cameraFile: nil, micFile: nil, cursorFile: nil,

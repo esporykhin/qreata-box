@@ -247,10 +247,35 @@ public final class RecordingSession {
         try store.create(at: projectURL, manifest: manifest, initialCameraLayer: initialCameraLayer,
                          initialCursorLayer: initialCursorLayer)
         try store.saveCursorTimeline(cursor.timeline, to: projectURL)
+        await logSyncCheckVerdict(projectURL: projectURL, manifest: manifest)
         if let firstError {
             throw firstError
         }
         return projectURL
+    }
+
+    /// Runs the same validation `qreata-smoke sync-check` reports on-demand, automatically,
+    /// right after every recording — so a desynced track (a bad host-time anchor, or a file
+    /// that finalized shorter than the session for any other reason) is visible in
+    /// `qreata.log` immediately, without the user needing to notice drift in the editor
+    /// first and complain before anyone investigates. Pure verdict math lives in
+    /// `EditModel.SyncCheck` (already unit-tested against real project fixtures in
+    /// `SyncCheckTests`); this just probes each track's actual on-disk duration (the one
+    /// part that needs `AVAsset`, hence living here rather than in `EditModel`) and logs one
+    /// line per track plus an overall verdict. Best-effort: never throws, so a probe/logging
+    /// failure can never turn a successful recording into a failed `stop()`.
+    private func logSyncCheckVerdict(projectURL: URL, manifest: ProjectManifest) async {
+        var fileDurations: [String: Double?] = [:]
+        for (_, name) in activeTracks() {
+            let url = store.mediaURL(in: projectURL, file: name)
+            fileDurations[name] = await MediaDurationProbe.duration(at: url)
+        }
+        let rows = SyncCheck.rows(manifest: manifest, fileDurations: fileDurations)
+        for row in rows {
+            FileLog.log("RecordingSession.stop: sync-check \(row.verdictLine)")
+        }
+        let verdict = rows.contains(where: { $0.exceedsFileDuration }) ? "DESYNC" : "OK"
+        FileLog.log("RecordingSession.stop: sync-check VERDICT \(verdict)")
     }
 
     /// Aborts an in-progress recording: stops the tracks (best-effort — errors are swallowed
