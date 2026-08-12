@@ -178,7 +178,8 @@ public struct PreviewPlayerView: View {
         // exactly fills it either way — this is defensive, so a future geometry change
         // scales instead of silently cropping again rather than relying on the aspects
         // happening to match.
-        PlayerLayerView(player: player.screenPlayer, videoGravity: .resizeAspect)
+        PlayerLayerView(player: player.screenPlayer, videoGravity: .resizeAspect,
+                        cornerRadius: layout.cornerRadius)
             .frame(width: layout.videoRect.width, height: layout.videoRect.height)
             .scaleEffect(layout.zoomScale, anchor: .center)
             .offset(x: layout.zoomOffset.x, y: layout.zoomOffset.y)
@@ -208,9 +209,11 @@ public struct PreviewPlayerView: View {
 
         return ZStack(alignment: .bottom) {
             if let background = camera.background {
-                // Real effect rendering, not just a badge — mirrors the recorder's own
-                // live bubble (`CameraPreviewWindowController`) so what the user drags
-                // around here is what export will actually produce.
+                // Real effect rendering — mirrors the recorder's own live bubble
+                // (`CameraPreviewWindowController`) so what the user drags around here is
+                // what export will actually produce. No overlay badge: this preview IS
+                // the actual effect, not a stand-in for one (the pre-`EditorCameraBubbleCompositor`
+                // era's "can't render the effect live yet" indicator is gone for good).
                 CameraBubbleEffectView(player: player, background: background, isVisible: isVisible)
                     .frame(width: rect.width, height: rect.height)
                     .clipShape(cameraShape(shape))
@@ -218,10 +221,6 @@ public struct PreviewPlayerView: View {
                 PlayerLayerView(player: cameraPlayer)
                     .frame(width: rect.width, height: rect.height)
                     .clipShape(cameraShape(shape))
-            }
-
-            if camera.background != nil {
-                cameraBackgroundBadge
             }
         }
         .frame(width: rect.width, height: rect.height)
@@ -240,21 +239,6 @@ public struct PreviewPlayerView: View {
                     cameraDragStartPercent = nil
                 }
         )
-    }
-
-    /// A tiny icon-only cue that a virtual-background effect is selected — now that
-    /// `CameraBubbleEffectView` renders the effect for real, this is just a hint of WHAT
-    /// kind of layer is under the cursor (rather than the v1 badge-only compromise's text
-    /// label, which explained a compositing gap that no longer exists). Non-interactive —
-    /// must never eat the bubble's own drag gesture.
-    private var cameraBackgroundBadge: some View {
-        Image(systemName: "person.and.background.dotted")
-            .font(.caption2)
-            .foregroundStyle(.white)
-            .padding(6)
-            .background(Circle().fill(Color.black.opacity(0.78)))
-            .padding(.bottom, 6)
-            .allowsHitTesting(false)
     }
 
     // MARK: - Cursor overlay
@@ -472,11 +456,25 @@ struct PlayerLayerView: NSViewRepresentable {
     /// video, where the geometry is designed to make cropping unnecessary (and undesired
     /// if it ever did happen — see `PreviewPlayerView.body`'s doc comment on `outputFrame`).
     var videoGravity: AVLayerVideoGravity = .resizeAspectFill
+    /// Rounds the `AVPlayerLayer` itself (`cornerRadius`/`masksToBounds` set directly on
+    /// the layer, not just a SwiftUI `.clipShape` mask layered on top of it). An
+    /// `AVPlayerLayer` composites actively-decoded video through its own render path —
+    /// on some GPU/driver configurations that path does not reliably respect an
+    /// externally-applied `CALayer.mask`, so `videoLayer(layout:)`'s `.clipShape` alone
+    /// was silently failing to round live video during playback even though it rounds a
+    /// static/placeholder frame correctly (verified via `ImageRenderer` snapshots, which
+    /// don't exercise the live hardware-decode path — see `PreviewRadiusSnapshotTests`).
+    /// Setting `cornerRadius` on the layer itself clips in the SAME compositing pass as
+    /// the video content, which is the standard reliable fix. Defaults to 0 (no rounding,
+    /// matching prior behavior) — only the screen-video layer opts in.
+    var cornerRadius: CGFloat = 0
 
     func makeNSView(context: Context) -> PlayerLayerHostView {
         let view = PlayerLayerHostView()
         view.playerLayer.player = player
         view.playerLayer.videoGravity = videoGravity
+        view.playerLayer.cornerRadius = cornerRadius
+        view.playerLayer.masksToBounds = cornerRadius > 0
         return view
     }
 
@@ -485,6 +483,8 @@ struct PlayerLayerView: NSViewRepresentable {
             nsView.playerLayer.player = player
         }
         nsView.playerLayer.videoGravity = videoGravity
+        nsView.playerLayer.cornerRadius = cornerRadius
+        nsView.playerLayer.masksToBounds = cornerRadius > 0
     }
 }
 
