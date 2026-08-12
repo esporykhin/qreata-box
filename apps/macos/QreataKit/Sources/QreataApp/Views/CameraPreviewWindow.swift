@@ -98,12 +98,38 @@ final class CameraPreviewWindowController {
     /// busy" (background work that started but never finished) versus the normal, brief
     /// true-then-false of a healthy frame.
     private var processingStartedAt: Date?
-    /// Vision segmentation is throttled to every other frame (real-time person
-    /// segmentation on every single frame is unnecessary for a small bubble and wastes
-    /// CPU); the frames in between reuse this cached mask.
+    /// Vision segmentation is throttled — real-time person segmentation on every single
+    /// frame is unnecessary for a small bubble and wastes CPU — and, since the perf fix
+    /// below, computed fully OFF the display critical path; every frame in between (and
+    /// any frame whose recompute hasn't finished yet) reuses this cached mask.
     private var lastMask: CIImage?
     private var frameIndex = 0
+    /// `true` while a Vision segmentation recompute is in flight on `frameProcessingQueue`
+    /// — guards against queuing a second one before the first finishes (Vision itself is
+    /// the slow part; overlapping calls would only make each other slower, not the mask
+    /// fresher). Frame COMPOSITING never waits on this — see `updateFrame`'s doc comment.
+    private var isMaskRecomputing = false
+    /// How often (in ACCEPTED frames, i.e. after the 30fps cap) to kick a fresh Vision
+    /// segmentation recompute — every 4th accepted frame is roughly a 7.5Hz mask refresh
+    /// at a steady 30fps bubble, which is imperceptible for a slow-moving person/background
+    /// boundary while cutting Vision's CPU share to a quarter of running it every frame.
+    /// Larger than the previous "every other frame" throttle because recompute is now
+    /// decoupled from display (this only trades mask FRESHNESS for CPU, not frame smoothness)
+    /// — NOT re-measured against a live camera by this change (see PR notes: mask/composite/
+    /// delivered/displayed numbers must be confirmed from `~/Library/Logs/Qreata/qreata.log`
+    /// after a real recording), so treat this constant as the first thing to tune if the
+    /// mask visibly lags a fast-moving subject.
+    private static let maskRecomputeFrameInterval = 4
     private let frameProcessingQueue = DispatchQueue(label: "camera.preview.compositor")
+    /// Separate serial queue for Vision segmentation recomputes — deliberately NOT the
+    /// same queue as `frameProcessingQueue`. If mask recompute ran on `frameProcessingQueue`
+    /// itself (even dispatched as a distinct work item, after this frame's composite), it
+    /// would still be a SERIAL queue: the next incoming frame's downscale/composite would
+    /// queue up BEHIND the in-flight Vision call and inherit its latency anyway, just via
+    /// queue contention instead of the `isProcessingFrame` busy-flag. Running Vision on its
+    /// own queue lets it execute truly concurrently with frame compositing, so a slow
+    /// recompute delays only the MASK's freshness, never a frame's display.
+    private let maskQueue = DispatchQueue(label: "camera.preview.mask")
     private let ciContext: CIContext = {
         if let device = MTLCreateSystemDefaultDevice() { return CIContext(mtlDevice: device) }
         return CIContext()
@@ -136,16 +162,29 @@ final class CameraPreviewWindowController {
     /// update.
     private var lastAcceptedFrameAt: Date?
     private static let previewFrameInterval: TimeInterval = 1.0 / 30.0
-    /// `.fast` — this is the LIVE preview path; a slightly softer mask edge is a fair trade
-    /// for staying smooth on a 30fps feed (Defect C). Export (`RenderLoopLive`) and the
-    /// editor's scrub preview (`PreviewPlayerView`) keep `PersonSegmentationLive`'s default
-    /// `.balanced` quality — this instance's choice has no effect on them.
-    private let segmentation = PersonSegmentationLive(quality: .fast)
+    /// `.fast` quality AND a smaller Vision input cap (200px long side, vs. the type's own
+    /// 384px default) — this is the LIVE preview path; a slightly softer mask edge is a
+    /// fair trade for staying smooth on a 30fps feed (Defect C). The 384px default was
+    /// sized for full recording-quality segmentation; at the bubble's own ~360px diameter
+    /// it was barely downscaling Vision's input at all. 200px keeps the same "mask is
+    /// low-frequency, upscaling it back is visually free" reasoning `PersonSegmentationLive`
+    /// already documents, just applied more aggressively for a UI element this small.
+    /// Export (`RenderLoopLive`) and the editor's scrub preview (`PreviewPlayerView`) keep
+    /// `PersonSegmentationLive`'s own defaults (`.balanced`, 384px) — this instance's
+    /// choices have no effect on them.
+    private let segmentation = PersonSegmentationLive(quality: .fast, maxDownscaledDimension: 200)
     /// Per-frame timing counters (Defect C diagnosability) — logged every 60 frames rather
     /// than every frame so `~/Library/Logs/Qreata/qreata.log` gets a steady trickle of
     /// numbers instead of a flood.
     private var perfFrameCount = 0
+    /// Mask timing is now tallied SEPARATELY from the per-displayed-frame counters below —
+    /// recompute no longer happens once per displayed frame (it's decoupled, see
+    /// `updateFrame`'s doc comment), so `perfMaskMillis / perfMaskRecomputeCount` (not
+    /// `/ perfFrameCount`) is the right average of "how long did an actual Vision call
+    /// take", and `perfMaskRecomputeCount` itself is useful signal (how often a recompute
+    /// actually completed within the window vs. `maskRecomputeFrameInterval`'s target).
     private var perfMaskMillis: Double = 0
+    private var perfMaskRecomputeCount = 0
     private var perfCompositeMillis: Double = 0
     /// Frame-arrival vs. frame-DISPLAY counters for the same periodic perf line — added
     /// alongside the stall watchdog so a stall (or the busy-flag force-reset) is
@@ -296,6 +335,7 @@ final class CameraPreviewWindowController {
         lastMask = nil
         frameIndex = 0
         isProcessingFrame = false
+        isMaskRecomputing = false
         hasLoggedFirstEffectFrame = false
     }
 
@@ -356,6 +396,18 @@ final class CameraPreviewWindowController {
     /// frame rate. Any failure along the way (Vision finds no person, `CIContext` fails to
     /// render) degrades to showing the raw frame rather than dropping it, matching
     /// `RenderLoopLive`'s own error-resilience policy for this effect.
+    ///
+    /// Perf fix (mask off the critical path): every frame used to composite with WHATEVER
+    /// mask `recomputeMask` decided on for THAT frame — meaning one frame in every pair paid
+    /// Vision's full cost (measured 7-23ms) synchronously before that frame could display at
+    /// all. Combined with composite's own cost, a recompute frame's total (mask+composite)
+    /// could exceed the 33ms/frame budget a 30fps bubble has, and `isProcessingFrame`
+    /// backpressure would then drop the NEXT frame outright while still "busy" — exactly
+    /// the `delivered=131 displayed=60` pattern from a live repro. Now every frame composites
+    /// immediately against `lastMask` (whatever's cached, however old) and displays without
+    /// ever waiting on Vision; a fresh mask is recomputed separately, on its own cadence
+    /// (`maskRecomputeFrameInterval`), and simply overwrites `lastMask` for FUTURE frames once
+    /// it finishes — "a late mask reuses the previous one rather than delaying the frame."
     func updateFrame(_ pixelBuffer: CVPixelBuffer) {
         guard isBubbleVisible else { return }
         // Arrival tracking for the stall watchdog — deliberately BEFORE the effect/
@@ -378,20 +430,29 @@ final class CameraPreviewWindowController {
         isProcessingFrame = true
         processingStartedAt = Date()
         frameIndex += 1
-        let recomputeMask = lastMask == nil || frameIndex.isMultiple(of: 2)
+        // Only kick a recompute if one isn't already in flight — Vision itself is the slow
+        // part, so an overlapping second call would just contend with the first, not
+        // produce a fresher mask any sooner.
+        let shouldRecomputeMask = !isMaskRecomputing
+            && (lastMask == nil || frameIndex.isMultiple(of: Self.maskRecomputeFrameInterval))
+        if shouldRecomputeMask { isMaskRecomputing = true }
         // None of `CVPixelBuffer`, `CameraBackgroundEffect`, `PersonSegmentationLive`, or
         // `CALayer` are `Sendable` — bundled into one `@unchecked Sendable` box (this
         // method's own guards establish nothing else touches them concurrently) so the
         // background closure below can capture them without a pile of individual opt-outs.
+        // `maskQueue` is grabbed here (on the main actor, where this stored property lives)
+        // rather than read as `self?.maskQueue` inside the background closure below — this
+        // type is `@MainActor`-isolated, so reading one of its stored properties from a
+        // non-isolated queue would itself be an actor-isolation violation. `DispatchQueue`
+        // is `Sendable`, so it rides along in the same box as everything else here.
         let input = UncheckedSendableBox((pixelBuffer: pixelBuffer, effect: effect,
                                           cachedMask: lastMask, seg: segmentation, layer: layer,
-                                          renderer: bubbleRenderer, targetSize: bubblePixelSize))
+                                          renderer: bubbleRenderer, targetSize: bubblePixelSize,
+                                          maskQueue: maskQueue))
         let context = ciContext
 
         frameProcessingQueue.async { [weak self] in
-            let (pixelBuffer, effect, cachedMask, seg, layer, renderer, targetSize) = input.value
-            var mask = cachedMask
-            var maskMillis: Double = 0
+            let (pixelBuffer, effect, cachedMask, seg, layer, renderer, targetSize, maskQueue) = input.value
             var compositeMillis: Double = 0
             var displayBuffer: CVPixelBuffer?
 
@@ -399,20 +460,17 @@ final class CameraPreviewWindowController {
             // early return a future edit might add — goes through this one `defer`, so
             // `isProcessingFrame` can never leak `true` past the closure's lifetime. This
             // still can't save us from a true hang INSIDE `seg.mask(for:)` (a starved
-            // capture session can block Vision indefinitely, with the closure never
-            // reaching even this `defer`) — that residual case is what
+            // capture session can block Vision indefinitely) — that residual case is what
             // `forceResetStuckBusyFlagIfNeeded()`'s periodic check on the main-actor side
-            // is for.
+            // is for, and it's why the mask recompute below is fully decoupled from this
+            // `defer`/frame-display path rather than gating it.
             defer {
-                let finalMask = mask
                 let finalBuffer = displayBuffer
-                let finalMaskMillis = maskMillis
                 let finalCompositeMillis = compositeMillis
                 Task { @MainActor in
                     guard let self else { return }
                     self.isProcessingFrame = false
                     self.processingStartedAt = nil
-                    if let finalMask { self.lastMask = finalMask }
                     if let finalBuffer, let surface = CVPixelBufferGetIOSurface(finalBuffer) {
                         // Zero-copy display: the composited frame's IOSurface goes straight
                         // onto the layer, no per-frame `CGImage`/CPU pixel copy at all.
@@ -426,7 +484,7 @@ final class CameraPreviewWindowController {
                             FileLog.log("CameraPreviewWindowController.updateFrame: first composited frame displayed (effect=\(Self.describe(effect)))")
                         }
                     }
-                    self.recordPerf(maskMillis: finalMaskMillis, compositeMillis: finalCompositeMillis)
+                    self.recordFramePerf(compositeMillis: finalCompositeMillis)
                 }
             }
 
@@ -438,11 +496,32 @@ final class CameraPreviewWindowController {
                 return
             }
 
-            if recomputeMask {
+            // Composite THIS frame immediately with whatever mask is already cached — never
+            // wait on a fresh Vision pass (see this method's doc comment). `cachedMask` may
+            // be several frames stale; that's the intended trade.
+            let compositeStart = CFAbsoluteTimeGetCurrent()
+            let source = CIImage(cvPixelBuffer: smallBuffer)
+            let composed = CameraEffectCompositor.apply(effect, to: source, mask: cachedMask)
+            displayBuffer = renderer.renderForDisplay(composed, context: context)
+            compositeMillis = (CFAbsoluteTimeGetCurrent() - compositeStart) * 1000
+
+            guard shouldRecomputeMask else { return }
+            // Dispatched to `maskQueue` (NOT continued inline here) — this closure is about
+            // to return, which fires the `defer` above and displays THIS frame immediately;
+            // Vision's cost runs concurrently, on a different queue, and only ever updates
+            // `lastMask` for FUTURE frames once it's done. See `maskQueue`'s doc comment for
+            // why a separate queue (not just a separate work item on this one) is what
+            // actually keeps frame display decoupled from Vision's latency.
+            // `[weak self]` declared fresh on THIS closure (not relying on the outer
+            // `frameProcessingQueue.async` closure's own weak capture) — capturing an
+            // already-weak `self` binding across another concurrency boundary is exactly
+            // the "captured var in concurrently-executing code" hazard the Swift 6 mode
+            // flags as an error; a fresh weak capture at each boundary avoids it.
+            maskQueue.async { [weak self] in
                 let maskStart = CFAbsoluteTimeGetCurrent()
-                mask = seg.mask(for: smallBuffer)
-                maskMillis = (CFAbsoluteTimeGetCurrent() - maskStart) * 1000
-                if mask == nil {
+                let newMask = seg.mask(for: smallBuffer)
+                let maskMillis = (CFAbsoluteTimeGetCurrent() - maskStart) * 1000
+                if newMask == nil {
                     // Diagnosability: this is exactly the state a "фон не применяется"
                     // report looks like from the user's side — Vision found no person (bad
                     // lighting/framing) or the request itself failed. Logged every time a
@@ -450,37 +529,56 @@ final class CameraPreviewWindowController {
                     // failure (flickering effect) is itself useful signal.
                     FileLog.log("CameraPreviewWindowController.updateFrame: segmentation returned no mask (effect=\(Self.describe(effect)))")
                 }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.isMaskRecomputing = false
+                    if let newMask { self.lastMask = newMask }
+                    self.recordMaskPerf(maskMillis: maskMillis)
+                }
             }
-            let compositeStart = CFAbsoluteTimeGetCurrent()
-            let source = CIImage(cvPixelBuffer: smallBuffer)
-            let composed = CameraEffectCompositor.apply(effect, to: source, mask: mask)
-            displayBuffer = renderer.renderForDisplay(composed, context: context)
-            compositeMillis = (CFAbsoluteTimeGetCurrent() - compositeStart) * 1000
         }
     }
 
-    /// Defect C diagnosability: accumulates per-frame mask/composite timings and logs the
-    /// average every 60 frames, so the next performance report has actual numbers instead
-    /// of "feels laggy". `maskMillis` is 0 on frames that reused the cached mask (every
-    /// other frame, per `recomputeMask` above) — averaged in as-is since that's still
-    /// accurate for "how much of this frame's total budget went to segmentation". Also
-    /// reports the delivered-vs-displayed counters (see their doc comment) so a stall is
-    /// attributable from this one line rather than needing to cross-reference the separate
-    /// stall-detected log.
-    private func recordPerf(maskMillis: Double, compositeMillis: Double) {
+    /// Defect C diagnosability: accumulates per-DISPLAYED-frame composite timing and logs
+    /// the average every 60 frames, so the next performance report has actual numbers
+    /// instead of "feels laggy". Also reports the delivered-vs-displayed counters (see
+    /// their doc comment) so a stall is attributable from this one line rather than needing
+    /// to cross-reference the separate stall-detected log. Mask timing is tallied
+    /// separately (`recordMaskPerf`) since recompute no longer happens once per displayed
+    /// frame.
+    private func recordFramePerf(compositeMillis: Double) {
         perfFrameCount += 1
-        perfMaskMillis += maskMillis
         perfCompositeMillis += compositeMillis
         guard perfFrameCount >= 60 else { return }
-        let avgMask = perfMaskMillis / Double(perfFrameCount)
-        let avgComposite = perfCompositeMillis / Double(perfFrameCount)
-        FileLog.log(String(format: "CameraPreviewWindowController.perf: avg mask=%.2fms composite=%.2fms over %d frames, delivered=%d displayed=%d",
-                            avgMask, avgComposite, perfFrameCount, perfFramesDelivered, perfFramesDisplayed))
+        logPerfLine()
         perfFrameCount = 0
-        perfMaskMillis = 0
         perfCompositeMillis = 0
         perfFramesDelivered = 0
         perfFramesDisplayed = 0
+    }
+
+    /// Tallies one completed Vision recompute — decoupled from `recordFramePerf` because
+    /// recompute now runs on its own cadence (`maskRecomputeFrameInterval`), not once per
+    /// displayed frame. Does NOT reset the display-frame counters (`recordFramePerf` owns
+    /// that); the two independently flush into the same log line via `logPerfLine()`
+    /// whenever either side happens to trip its own count.
+    private func recordMaskPerf(maskMillis: Double) {
+        perfMaskMillis += maskMillis
+        perfMaskRecomputeCount += 1
+    }
+
+    /// Shared by both perf counters above — logs the current averages and clears the mask
+    /// side too, so a mismatched flush cadence between "60 displayed frames" and "however
+    /// many recomputes happened in that span" never double-counts into the next line.
+    private func logPerfLine() {
+        let avgMask = perfMaskRecomputeCount > 0 ? perfMaskMillis / Double(perfMaskRecomputeCount) : 0
+        let avgComposite = perfFrameCount > 0 ? perfCompositeMillis / Double(perfFrameCount) : 0
+        FileLog.log(String(format: """
+            CameraPreviewWindowController.perf: avg mask=%.2fms (n=%d recomputes) composite=%.2fms \
+            over %d frames, delivered=%d displayed=%d
+            """, avgMask, perfMaskRecomputeCount, avgComposite, perfFrameCount, perfFramesDelivered, perfFramesDisplayed))
+        perfMaskMillis = 0
+        perfMaskRecomputeCount = 0
     }
 
     // MARK: - Frame-stall watchdog (implementation)
