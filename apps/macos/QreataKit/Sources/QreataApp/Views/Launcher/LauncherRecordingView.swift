@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import CoreImage
 import SwiftUI
@@ -11,11 +12,10 @@ import SwiftUI
 struct LauncherRecordingView: View {
     @ObservedObject var viewModel: RecorderViewModel
     let cameraFrameMulticast: Multicast<CVPixelBuffer>
-    @Environment(\.openWindow) private var openWindow
 
     @StateObject private var feed = LauncherCameraFeedController()
 
-    private static let previewHeight: CGFloat = 170
+    private static let previewHeight: CGFloat = 220
 
     var body: some View {
         VStack(spacing: Theme.Spacing.md) {
@@ -28,25 +28,24 @@ struct LauncherRecordingView: View {
 
             previewArea
 
+            Button(action: performStop) {
+                ZStack {
+                    Circle().fill(Theme.danger)
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(.white)
+                        .frame(width: 20, height: 20)
+                }
+                .frame(width: 56, height: 56)
+            }
+            .buttonStyle(.plain)
+            .help("Стоп")
+
             HStack {
                 Button(action: performCancel) {
                     Image(systemName: "trash")
                 }
                 .buttonStyle(.qreataCircularSecondary)
-
-                Spacer()
-
-                Button(action: performStop) {
-                    ZStack {
-                        Circle().fill(Theme.danger)
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(.white)
-                            .frame(width: 20, height: 20)
-                    }
-                    .frame(width: 56, height: 56)
-                }
-                .buttonStyle(.plain)
-                .help("Стоп")
+                .help("Отменить")
 
                 Spacer()
 
@@ -54,6 +53,15 @@ struct LauncherRecordingView: View {
                     Image(systemName: viewModel.isPaused ? "play.fill" : "pause.fill")
                 }
                 .buttonStyle(.qreataCircularSecondary)
+                .help(viewModel.isPaused ? "Продолжить" : "Пауза")
+
+                Spacer()
+
+                Button(action: performRestart) {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                }
+                .buttonStyle(.qreataCircularSecondary)
+                .help("Перезапустить")
             }
         }
         .padding(Theme.Spacing.md)
@@ -83,16 +91,43 @@ struct LauncherRecordingView: View {
             .clipped()
     }
 
+    /// Confirms before discarding — same "Удалить запись?" dialog the floating bubble's
+    /// hover pill uses (`CameraPreviewWindowController.performCancelWithConfirm`), so the
+    /// two paths to "cancel a recording" behave identically regardless of which control
+    /// the user reaches for.
     private func performCancel() {
+        let alert = NSAlert()
+        alert.messageText = "Удалить запись?"
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Удалить")
+        alert.addButton(withTitle: "Оставить")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
         Task { await viewModel.cancelRecording() }
     }
 
     private func performStop() {
         Task {
             if let url = await viewModel.stopRecording() {
-                openWindow(value: url)
+                viewModel.openEditorAfterStop?(url)
             }
         }
+    }
+
+    /// Confirms before discarding the current take, same as `performCancel` above — a
+    /// restart is just as destructive to the take-in-progress (it's cancelled outright,
+    /// see `RecorderViewModel.restartRecording()`) and deserves the same guard against an
+    /// accidental click.
+    private func performRestart() {
+        let alert = NSAlert()
+        alert.messageText = "Начать запись заново?"
+        alert.informativeText = "Текущая запись будет удалена."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Начать заново")
+        alert.addButton(withTitle: "Отмена")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        Task { await viewModel.restartRecording() }
     }
 
     private func togglePause() {

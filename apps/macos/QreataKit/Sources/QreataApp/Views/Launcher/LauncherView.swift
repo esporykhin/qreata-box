@@ -3,29 +3,25 @@ import AVFoundation
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Loom-style launcher: the menu-bar popover's whole content. A compact vertical panel
-/// (~320pt wide) whose content swaps entirely based on `RecorderViewModel.phase` — idle
-/// (live camera self-preview + compact setting rows + "Записать"), recording (large
-/// timer + preview + Отмена/Пауза/СТОП), or an error message. Replaces the previous
-/// two-screen flow (`MenuBarView` showing a plain idle list, with a separate
-/// `RecordSetupView` screen swapped in for settings) — every setting now lives on the one
-/// idle screen, Loom-style.
+/// Loom-style launcher: the standalone launcher window's whole content (see
+/// `LauncherWindowController`, which hosts this in its own `NSPanel` — this used to be a
+/// `MenuBarExtra(.window)` popover; that hosting changed, this view's job (swap content
+/// entirely based on `RecorderViewModel.phase`) did not). Idle (live camera self-preview +
+/// big round record button + compact setting rows), recording (large timer + preview +
+/// СТОП + Отмена/Пауза/Перезапустить), or an error message.
 ///
-/// `MenuBarExtra` renders as an `NSMenu` by default, which can't host a `.sheet` — a
-/// sheet presented from menu content just closes the menu with nothing shown. `QreataApp`
-/// opts into `.menuBarExtraStyle(.window)` so the popover is a real window, and every
-/// phase's content is swapped in-place here rather than sheeted.
+/// No `\.openWindow` environment here anymore — this view isn't hosted inside a SwiftUI
+/// `Scene` (a standalone `NSPanel` isn't one), so `viewModel.openEditorAfterStop` is wired
+/// once, by `AppDelegate`, straight to `EditorWindowManager.open(projectURL:)` instead of
+/// being wired here on `onAppear` the way it was when the launcher was scene-hosted.
 public struct LauncherView: View {
     @ObservedObject var viewModel: RecorderViewModel
     /// Tee'd to the launcher's recording-state preview (`LauncherRecordingView`) — the
     /// SAME live camera frames the floating bubble shows, via
-    /// `RecorderViewModel.cameraFrameSink`. See `QreataApp`'s wiring.
+    /// `RecorderViewModel.cameraFrameSink`. See `AppDelegate`'s wiring.
     let cameraFrameMulticast: Multicast<CVPixelBuffer>
 
     @StateObject private var selfPreview = SelfPreviewController()
-    @Environment(\.openWindow) private var openWindow
-
-    private static let panelWidth: CGFloat = 320
 
     public init(viewModel: RecorderViewModel, cameraFrameMulticast: Multicast<CVPixelBuffer>) {
         self.viewModel = viewModel
@@ -43,31 +39,27 @@ public struct LauncherView: View {
             case .preparing:
                 Text("Подготовка…")
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, Theme.Spacing.md)
-                    .padding(.bottom, Theme.Spacing.md)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .recording:
                 LauncherRecordingView(viewModel: viewModel, cameraFrameMulticast: cameraFrameMulticast)
             case .error(let message):
                 errorView(message: message)
             }
         }
-        .frame(width: Self.panelWidth, alignment: .leading)
-        // Lets the camera bubble's hover pill and the camera-off HUD pill (both AppKit,
-        // no `openWindow` environment of their own) reuse this exact "open the finished
-        // project" flow — see `CameraPreviewWindowController.performStop`.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(Theme.editorBackground)
         .onAppear {
-            viewModel.openEditorAfterStop = { url in openWindow(value: url) }
             // The CRITICAL ordering (self-preview's camera fully released before a real
             // recording tries to claim it) goes through this awaited handoff, not the
             // reactive `onChange(of: viewModel.phase)` below — that one is only a backup
             // for every other way the panel can leave the idle state (closing the
-            // popover, toggling the camera off, switching devices), where nothing is
+            // window, toggling the camera off, switching devices), where nothing is
             // racing to grab the same device a moment later.
             viewModel.preRecordingHandoff = { await selfPreview.stop() }
             updateSelfPreview()
         }
         // Backup path: self-preview must never run once the panel isn't showing idle
-        // (camera toggled off, popover closed, or — redundantly with `preRecordingHandoff`
+        // (camera toggled off, window closed, or — redundantly with `preRecordingHandoff`
         // above — a recording starting). Fire-and-forget is fine here: by the time any of
         // these fire during an actual recording start, `preRecordingHandoff` has already
         // awaited the SAME teardown to completion; this is just cleanup for every other
@@ -96,6 +88,8 @@ public struct LauncherView: View {
     @ViewBuilder
     private func errorView(message: String) -> some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            Spacer()
+
             Text(message)
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.danger)
@@ -112,13 +106,11 @@ public struct LauncherView: View {
             }
             .buttonStyle(.qreataPrimary)
 
-            Button("Выход") { NSApplication.shared.terminate(nil) }
-                .buttonStyle(.plain)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
+            Spacer()
         }
         .padding(.horizontal, Theme.Spacing.md)
         .padding(.bottom, Theme.Spacing.md)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// Idle-only, camera-toggle-only: the self-preview session is torn down for every
@@ -147,6 +139,6 @@ public struct LauncherView: View {
         // the panel can open behind other windows / not take key focus.
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        openWindow(value: url)
+        viewModel.openEditorAfterStop?(url)
     }
 }

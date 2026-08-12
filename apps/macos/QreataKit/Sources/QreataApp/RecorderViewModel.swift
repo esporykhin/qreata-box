@@ -273,6 +273,18 @@ public final class RecorderViewModel: ObservableObject {
         isPaused = session.isPaused
     }
 
+    /// Discards the current recording and immediately starts a fresh one with the same
+    /// settings — the launcher panel's "Перезапустить" control. Just `cancelRecording()`
+    /// followed by `startRecording()`; every setting (`preset`, `cameraEnabled`,
+    /// `cameraBackground`, etc.) is a `@Published` property already carried on `self`, so
+    /// nothing extra needs to be threaded through. A no-op (falls straight through to
+    /// `startRecording()`, which itself no-ops outside idle/error) when nothing is
+    /// currently recording.
+    public func restartRecording() async {
+        await cancelRecording()
+        await startRecording()
+    }
+
     /// Elapsed recording time (frozen while paused), sourced from the session's own clock
     /// rather than wall-clock math against `phase`'s `started: Date` — so timer views built
     /// on this keep reading correctly across a pause/resume instead of just counting up.

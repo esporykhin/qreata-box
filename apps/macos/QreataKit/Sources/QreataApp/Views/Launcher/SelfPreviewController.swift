@@ -18,6 +18,16 @@ import SwiftUI
 ///
 /// `Live`-ish: thin AVFoundation IO wrapper, excluded from the coverage gate (same
 /// rationale as `CameraTrackRecorderLive`/`CameraPreviewWindowController`).
+/// Camera authorization state as it matters to the self-preview UI — coarser than
+/// `AVAuthorizationStatus` (folds `.restricted` into `.denied`, they render identically:
+/// "нет доступа" + "Открыть настройки").
+enum SelfPreviewAuthorization: Equatable {
+    /// No decision yet — `start(deviceID:)` is mid-`requestAccess`.
+    case unknown
+    case authorized
+    case denied
+}
+
 @MainActor
 final class SelfPreviewController: ObservableObject {
     private let session = AVCaptureSession()
@@ -25,6 +35,15 @@ final class SelfPreviewController: ObservableObject {
     private var currentInput: AVCaptureDeviceInput?
     private var currentDeviceID: String?
     @Published private(set) var isRunning = false
+    /// Drives `LauncherIdleView`'s self-preview area: `.denied` renders the "Нет доступа к
+    /// камере" placeholder + "Открыть настройки" instead of a permanently-blank preview.
+    /// See this file's doc comment — the root cause `start(deviceID:)` used to paper over
+    /// silently.
+    @Published private(set) var authorization: SelfPreviewAuthorization = .unknown
+    /// Guards against two overlapping `start(deviceID:)` calls (e.g. a rapid device-picker
+    /// change while a `requestAccess` from the previous call is still in flight) racing
+    /// each other's authorization checks.
+    private var startGeneration = 0
 
     /// Non-nil (and running) only once `start(deviceID:)` has actually resolved a
     /// device — `SelfPreviewLayerView` wraps this in an `AVCaptureVideoPreviewLayer`.
@@ -33,8 +52,56 @@ final class SelfPreviewController: ObservableObject {
     /// Starts (or, if already running against a different device, restarts) the preview
     /// session against `deviceID` (`nil` = system default camera). A no-op if already
     /// running against the SAME device — cheap to call on every SwiftUI `onChange`.
+    ///
+    /// ROOT CAUSE this authorization check fixes: this used to open the capture device
+    /// directly, with no TCC check at all. `CameraTrackRecorderLive` only requests camera
+    /// access at actual recording time — on a fresh install (permission state
+    /// `.notDetermined`), the self-preview here would call `AVCaptureSession
+    /// .startRunning()` against a device the process has no authorization for yet, which
+    /// AVFoundation fails SILENTLY (no thrown error, no delegate callback — the session
+    /// just never produces frames), so the preview area stayed permanently blank with
+    /// nothing in the log to explain why.
     func start(deviceID: String?) {
         if isRunning, currentDeviceID == deviceID { return }
+        startGeneration += 1
+        let generation = startGeneration
+        let status = AVCaptureDevice.authorizationStatus(for: .video)
+        FileLog.log("SelfPreviewController.start: authorizationStatus=\(Self.describe(status))")
+
+        switch status {
+        case .authorized:
+            authorization = .authorized
+            startSession(deviceID: deviceID)
+        case .notDetermined:
+            Task {
+                let granted = await AVCaptureDevice.requestAccess(for: .video)
+                FileLog.log("SelfPreviewController.start: requestAccess granted=\(granted)")
+                guard generation == self.startGeneration else { return }
+                if granted {
+                    self.authorization = .authorized
+                    self.startSession(deviceID: deviceID)
+                } else {
+                    self.authorization = .denied
+                }
+            }
+        case .denied, .restricted:
+            authorization = .denied
+        @unknown default:
+            authorization = .denied
+        }
+    }
+
+    private nonisolated static func describe(_ status: AVAuthorizationStatus) -> String {
+        switch status {
+        case .authorized: "authorized"
+        case .denied: "denied"
+        case .restricted: "restricted"
+        case .notDetermined: "notDetermined"
+        @unknown default: "unknown"
+        }
+    }
+
+    private func startSession(deviceID: String?) {
         // Fire-and-forget teardown of whatever was running before — NOT awaited (`start`
         // itself stays synchronous, matching every call site's expectations), but still
         // correctly ordered ahead of the new session config below: both are enqueued onto
@@ -47,6 +114,7 @@ final class SelfPreviewController: ObservableObject {
             FileLog.log("SelfPreviewController.start: no camera device resolved for id=\(deviceID ?? "default")")
             return
         }
+        FileLog.log("SelfPreviewController.start: opening device name=\(device.localizedName)")
         do {
             let input = try AVCaptureDeviceInput(device: device)
             currentInput = input
@@ -67,6 +135,7 @@ final class SelfPreviewController: ObservableObject {
                 }
                 session.commitConfiguration()
                 session.startRunning()
+                FileLog.log("SelfPreviewController.start: session started running=\(session.isRunning)")
             }
         } catch {
             FileLog.log("SelfPreviewController.start: failed to open device: \(error.localizedDescription)")
