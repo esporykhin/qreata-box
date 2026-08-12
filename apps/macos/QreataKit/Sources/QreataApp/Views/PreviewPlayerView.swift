@@ -208,9 +208,11 @@ public struct PreviewPlayerView: View {
 
         return ZStack(alignment: .bottom) {
             if let background = camera.background {
-                // Real effect rendering, not just a badge — mirrors the recorder's own
-                // live bubble (`CameraPreviewWindowController`) so what the user drags
-                // around here is what export will actually produce.
+                // Real effect rendering — mirrors the recorder's own live bubble
+                // (`CameraPreviewWindowController`) so what the user drags around here is
+                // what export will actually produce. No overlay badge: this preview IS
+                // the actual effect, not a stand-in for one (the pre-`EditorCameraBubbleCompositor`
+                // era's "can't render the effect live yet" indicator is gone for good).
                 CameraBubbleEffectView(player: player, background: background, isVisible: isVisible)
                     .frame(width: rect.width, height: rect.height)
                     .clipShape(cameraShape(shape))
@@ -218,10 +220,6 @@ public struct PreviewPlayerView: View {
                 PlayerLayerView(player: cameraPlayer)
                     .frame(width: rect.width, height: rect.height)
                     .clipShape(cameraShape(shape))
-            }
-
-            if camera.background != nil {
-                cameraBackgroundBadge
             }
         }
         .frame(width: rect.width, height: rect.height)
@@ -240,21 +238,6 @@ public struct PreviewPlayerView: View {
                     cameraDragStartPercent = nil
                 }
         )
-    }
-
-    /// A tiny icon-only cue that a virtual-background effect is selected — now that
-    /// `CameraBubbleEffectView` renders the effect for real, this is just a hint of WHAT
-    /// kind of layer is under the cursor (rather than the v1 badge-only compromise's text
-    /// label, which explained a compositing gap that no longer exists). Non-interactive —
-    /// must never eat the bubble's own drag gesture.
-    private var cameraBackgroundBadge: some View {
-        Image(systemName: "person.and.background.dotted")
-            .font(.caption2)
-            .foregroundStyle(.white)
-            .padding(6)
-            .background(Circle().fill(Color.black.opacity(0.78)))
-            .padding(.bottom, 6)
-            .allowsHitTesting(false)
     }
 
     // MARK: - Cursor overlay
