@@ -19,8 +19,6 @@ import SwiftUI
 /// controller in this directory.
 @MainActor
 final class EditorWindowManager: NSObject, NSWindowDelegate {
-    private static let defaultSize = NSSize(width: 1100, height: 720)
-
     private var windows: [URL: NSWindow] = [:]
 
     func open(projectURL: URL) {
@@ -30,15 +28,17 @@ final class EditorWindowManager: NSObject, NSWindowDelegate {
             return
         }
 
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.defaultSize),
+        let visibleFrame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? CGRect(origin: .zero, size: EditorWindowGeometry.idealMaximum)
+        let window = NSWindow(contentRect: EditorWindowGeometry.contentRect(forVisibleFrame: visibleFrame),
                                styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                backing: .buffered,
                                defer: false)
         window.title = "Редактор"
         window.isReleasedWhenClosed = false
         window.delegate = self
+        window.contentMinSize = EditorWindowGeometry.minimumSize
         window.contentView = NSHostingView(rootView: EditorWindowLoaderView(projectURL: projectURL))
-        window.center()
 
         windows[projectURL] = window
         NSApp.activate(ignoringOtherApps: true)
