@@ -101,10 +101,14 @@ final class RecordingSessionTests: XCTestCase {
         }
     }
 
-    /// Explicit ordering assertion for the perf fix itself: camera/mic must be asked to
-    /// `start()` before the screen track, so the screen recorder — the cheap one — never
-    /// sits waiting on slow camera/mic device negotiation before it even begins rolling.
-    func testStartOrdersCameraAndMicBeforeScreen() async throws {
+    /// Superseded ordering assertion: `start()` used to await camera/mic/screen one after
+    /// another, so which one got asked to start FIRST mattered (see the old doc comment,
+    /// preserved in git history). Now every track starts CONCURRENTLY (`withTaskGroup` in
+    /// `RecordingSession.start`), so invocation order across tracks is no longer
+    /// meaningful or guaranteed — this test now just asserts every track actually got
+    /// asked to start. `testConcurrentStartRunsTracksInParallelNotSequentially` below is
+    /// the one that actually proves the perf property this used to stand in for.
+    func testStartAsksEveryTrackToStart() async throws {
         final class OrderTrackingRecorder: TrackRecorder {
             let name: String
             let log: OrderLog
@@ -114,8 +118,15 @@ final class RecordingSessionTests: XCTestCase {
             func stop() async throws {}
         }
         final class OrderLog: @unchecked Sendable {
-            private(set) var order: [String] = []
-            func record(_ name: String) { order.append(name) }
+            // Tracks now start CONCURRENTLY (the whole point of this fix wave), so this
+            // fake's own bookkeeping has to be thread-safe too — an unguarded `append`
+            // from three simultaneous tasks silently lost writes here (observed as
+            // `["camera", "screen"]` missing `"mic"`), which is a race in THIS TEST helper,
+            // not in `RecordingSession` itself.
+            private let lock = NSLock()
+            private var _order: [String] = []
+            var order: [String] { lock.withLock { _order } }
+            func record(_ name: String) { lock.withLock { _order.append(name) } }
         }
         let log = OrderLog()
         let screen = OrderTrackingRecorder(name: "screen", log: log)
@@ -127,7 +138,38 @@ final class RecordingSessionTests: XCTestCase {
             configuration: RecordingConfiguration(captureCamera: true, captureMic: true),
             clock: { 100 })
         try await s.start(projectURL: dir, dimensions: Dimensions(width: 100, height: 100))
-        XCTAssertEqual(log.order, ["camera", "mic", "screen"])
+        XCTAssertEqual(Set(log.order), Set(["camera", "mic", "screen"]))
+    }
+
+    /// The perf fix itself, proven directly: three tracks that each take 300ms to
+    /// `start()` (simulating camera/mic/screen device negotiation) must finish in well
+    /// under their 900ms SUM — sequential awaiting would take ~900ms+, concurrent
+    /// (`withTaskGroup`) takes ~max(300ms) plus scheduling slack. A live repro measured
+    /// 9373+688+3108=13169ms of pure sequential summing; this test is the regression
+    /// guard for that never coming back.
+    func testConcurrentStartRunsTracksInParallelNotSequentially() async throws {
+        final class SleepyRecorder: TrackRecorder {
+            let delayNanoseconds: UInt64
+            init(delayMilliseconds: UInt64) { self.delayNanoseconds = delayMilliseconds * 1_000_000 }
+            var startedAtHostTime: Double?
+            func start(outputURL: URL) async throws {
+                try await Task.sleep(nanoseconds: delayNanoseconds)
+            }
+            func stop() async throws {}
+        }
+        let screen = SleepyRecorder(delayMilliseconds: 300)
+        let camera = SleepyRecorder(delayMilliseconds: 300)
+        let mic = SleepyRecorder(delayMilliseconds: 300)
+        let s = RecordingSession(
+            store: ProjectStore(),
+            tracks: RecordingTracks(screen: screen, camera: camera, mic: mic),
+            configuration: RecordingConfiguration(captureCamera: true, captureMic: true),
+            clock: { 100 })
+        let started = Date()
+        try await s.start(projectURL: dir, dimensions: Dimensions(width: 100, height: 100))
+        let elapsedMillis = Date().timeIntervalSince(started) * 1000
+        XCTAssertLessThan(elapsedMillis, 900,
+            "three 300ms tracks starting concurrently must finish well under their 900ms sum (measured \(elapsedMillis)ms)")
     }
 
     func testStopCarriesTrackHostTimeAnchorsIntoManifest() async throws {
