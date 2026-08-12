@@ -623,7 +623,7 @@ private struct RecordingPillView: View {
                 .monospacedDigit()
 
             Rectangle()
-                .fill(Color.white.opacity(0.2))
+                .fill(Color(hex: "#94A3B8").opacity(0.20))
                 .frame(width: 1, height: 18)
 
             Button(action: togglePause) {
@@ -632,18 +632,8 @@ private struct RecordingPillView: View {
             .buttonStyle(.plain)
             .help(viewModel.isPaused ? "Продолжить" : "Пауза")
 
-            Button(action: onStop) {
-                ZStack {
-                    Circle()
-                        .fill(Color.red)
-                        .frame(width: 28, height: 28)
-                    Rectangle()
-                        .fill(Color.white)
-                        .frame(width: 10, height: 10)
-                }
-            }
-            .buttonStyle(.plain)
-            .help("Стоп")
+            StopButton(action: onStop)
+                .help("Стоп")
 
             Button(action: onRestart) {
                 iconTapTarget(systemName: "arrow.triangle.2.circlepath")
@@ -671,14 +661,17 @@ private struct RecordingPillView: View {
                 .help("Фон камеры: \(backgroundLabelText)")
             }
         }
-        .foregroundStyle(.white)
+        // Flat dark pill per the app's design canon (apps/web/app/globals.css): no
+        // gradients/glows anywhere — #191919 at 88% opacity, radius 999 (a `Capsule` IS
+        // that radius), 1px hairline border at white 10%.
+        .foregroundStyle(Color.white.opacity(0.92))
         .padding(.horizontal, 10)
         .frame(height: 40)
         .fixedSize()
         .background(
             Capsule()
-                .fill(Color.black.opacity(0.72))
-                .overlay(Capsule().stroke(Color.white.opacity(0.08), lineWidth: 0.5))
+                .fill(Color(hex: "#191919").opacity(0.88))
+                .overlay(Capsule().stroke(Color.white.opacity(0.10), lineWidth: 1))
         )
         .onReceive(timer) { _ in elapsed = viewModel.currentElapsed() }
         .onAppear { elapsed = viewModel.currentElapsed() }
@@ -692,6 +685,29 @@ private struct RecordingPillView: View {
             .font(.system(size: 15))
             .frame(width: 28, height: 28)
             .contentShape(Rectangle())
+    }
+
+    /// Flat accent-red circular Stop control — deliberately no gradient/shadow, per the
+    /// app's design canon (apps/web/app/globals.css): `#F43F5E` flat fill, darkening to
+    /// `#BE123C` on hover, both flat, with a plain white square glyph.
+    private struct StopButton: View {
+        let action: () -> Void
+        @State private var isHovering = false
+
+        var body: some View {
+            Button(action: action) {
+                ZStack {
+                    Circle()
+                        .fill(isHovering ? Color(hex: "#BE123C") : Color(hex: "#F43F5E"))
+                        .frame(width: 28, height: 28)
+                    Rectangle()
+                        .fill(Color.white)
+                        .frame(width: 10, height: 10)
+                }
+            }
+            .buttonStyle(.plain)
+            .onHover { isHovering = $0 }
+        }
     }
 
     private var formattedElapsed: String {
