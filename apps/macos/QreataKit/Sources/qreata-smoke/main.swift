@@ -1,11 +1,13 @@
 import AppKit
 import ApplicationServices
 import AVFoundation
+import CoreML
 import Foundation
 import EditModel
 import Recorder
 import RenderEngine
 import Transcription
+import WhisperKit
 
 // MARK: - Errors
 
@@ -356,6 +358,12 @@ func runExport(_ args: [String]) async throws {
 
 // MARK: - transcribe
 
+/// `MLComputeUnits` isn't `CustomStringConvertible`; matches back against
+/// `ComputeUnitsOption` for a readable benchmark label.
+func describeComputeUnits(_ units: MLComputeUnits) -> String {
+    ComputeUnitsOption.allCases.first { $0.mlComputeUnits == units }?.rawValue ?? "unknown"
+}
+
 func runTranscribe(_ args: [String]) async throws {
     var path: String?
     var model = WhisperKitEngineLive.defaultModel
@@ -365,6 +373,11 @@ func runTranscribe(_ args: [String]) async throws {
     // offline-bundled path be exercised/proven from the CLI by pointing it at a built
     // `Qreata.app`'s Resources/Models (or any Vendor/Models-shaped folder) directly.
     var bundledResourcesPath: String?
+    // Benchmark seam: overrides the encoder/decoder compute units per run so
+    // cold/warm-load and decode time can be measured across `MLComputeUnits`
+    // configurations (see `ComputeUnitsOption`) without touching the app's default.
+    var audioCompute: ComputeUnitsOption?
+    var textCompute: ComputeUnitsOption?
     var iterator = args.makeIterator()
     while let arg = iterator.next() {
         switch arg {
@@ -378,6 +391,16 @@ func runTranscribe(_ args: [String]) async throws {
                 throw SmokeError.usage("--bundled requires a path to a Resources/Models-shaped folder")
             }
             bundledResourcesPath = value
+        case "--audio-compute":
+            guard let value = iterator.next(), let option = ComputeUnitsOption(rawValue: value) else {
+                throw SmokeError.usage("--audio-compute requires one of \(ComputeUnitsOption.allCases.map(\.rawValue))")
+            }
+            audioCompute = option
+        case "--text-compute":
+            guard let value = iterator.next(), let option = ComputeUnitsOption(rawValue: value) else {
+                throw SmokeError.usage("--text-compute requires one of \(ComputeUnitsOption.allCases.map(\.rawValue))")
+            }
+            textCompute = option
         default:
             guard path == nil else { throw SmokeError.usage("unexpected argument: \(arg)") }
             path = arg
@@ -399,11 +422,18 @@ func runTranscribe(_ args: [String]) async throws {
 
     let bundledResourcesFolder = bundledResourcesPath.map { URL(fileURLWithPath: $0) }
         ?? WhisperKitEngineLive.defaultBundledResourcesFolder
-    let engine = WhisperKitEngineLive(model: model, bundledResourcesFolder: bundledResourcesFolder)
+    let defaultCompute = WhisperKitEngineLive.defaultComputeOptions
+    let computeOptions = ModelComputeOptions(
+        melCompute: defaultCompute.melCompute,
+        audioEncoderCompute: audioCompute?.mlComputeUnits ?? defaultCompute.audioEncoderCompute,
+        textDecoderCompute: textCompute?.mlComputeUnits ?? defaultCompute.textDecoderCompute)
+    let engine = WhisperKitEngineLive(model: model, bundledResourcesFolder: bundledResourcesFolder,
+                                       computeOptions: computeOptions)
     let locale = "ru-RU"
 
     print("Engine: WhisperKitEngineLive (WhisperKit, CoreML, on-device)")
     print("Model: \(model), locale \(locale), models cached at \(engine.modelFolder.path)")
+    print("Compute: audio=\(describeComputeUnits(computeOptions.audioEncoderCompute)), text=\(describeComputeUnits(computeOptions.textDecoderCompute))")
     print("Bundled resources: \(bundledResourcesFolder?.path ?? "none (download path)")")
     print("Audio: \(micURL.lastPathComponent), duration \(String(format: "%.2f", audioDuration))s")
 

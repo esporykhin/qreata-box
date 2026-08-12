@@ -72,14 +72,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // afterward.
         windowController.show()
 
-        // Background prewarm: loading/specializing the CoreML transcription pipeline
-        // dominates wall time until it's been loaded from this exact bundled path a
-        // couple of times (measured ~383s cold / ~83s second load / ~8s steady-state —
-        // see `WhisperKitEngineLive.prewarm()`). Kicking this off now, low-priority and
-        // off the main actor, means the editor's "Расшифровка" panel is far more likely
-        // to hit an already-warm pipeline later instead of paying that cost inline.
-        // Best-effort: errors are swallowed here, `TranscriptionViewModel` surfaces a
-        // proper Russian error message if the real transcribe call ever fails.
+        // Background prewarm: loading the CoreML transcription pipeline still takes a
+        // few seconds even on the fast `.cpuAndGPU` compute-unit default (measured ~8s
+        // cold / ~5s warm — see `WhisperKitEngineLive.defaultComputeOptions` for the full
+        // benchmark that picked it over the ANE default's ~211s cold load). Kicking this
+        // off now, low-priority and off the main actor, means the editor's "Расшифровка"
+        // panel is more likely to hit an already-loaded pipeline later instead of paying
+        // that cost inline. Best-effort: errors are swallowed here,
+        // `TranscriptionViewModel` surfaces a proper Russian error message if the real
+        // transcribe call ever fails, and `TranscriptionSection` shows a real "loading
+        // the model" state for whatever wait remains even when prewarm hasn't won yet.
         Task.detached(priority: .background) {
             await WhisperKitEngineLive().prewarm()
         }
