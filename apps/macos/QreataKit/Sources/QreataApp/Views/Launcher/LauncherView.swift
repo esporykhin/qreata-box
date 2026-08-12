@@ -54,13 +54,20 @@ public struct LauncherView: View {
         .frame(width: LauncherWindowController.contentWidth, alignment: .leading)
         .background(Theme.Launcher.background)
         .onAppear {
-            // The CRITICAL ordering (self-preview's camera fully released before a real
-            // recording tries to claim it) goes through this awaited handoff, not the
-            // reactive `onChange(of: viewModel.phase)` below — that one is only a backup
-            // for every other way the panel can leave the idle state (closing the
-            // window, toggling the camera off, switching devices), where nothing is
-            // racing to grab the same device a moment later.
-            viewModel.preRecordingHandoff = { await selfPreview.stop() }
+            // Warm-start (perf fix): this used to be an AWAITED full `selfPreview.stop()`
+            // — tear the preview's camera down completely before `CameraTrackRecorderLive`
+            // negotiated a brand-new session from scratch, paying device negotiation
+            // twice per "Записать" click (confirmed ~13s lost to exactly this on a live
+            // recording). `releaseForRecording()` instead just hands off which consumer
+            // owns the shared `CameraSessionHubLive` session's frame slot — the session
+            // itself stays running, so the recording track picks it up warm. Synchronous
+            // (no hardware teardown to await), so this still safely precedes the reactive
+            // `onChange(of: viewModel.phase)` below, which stays a full `stop()` — that one
+            // is the backup for every OTHER way the panel can leave the idle state (closing
+            // the window, toggling the camera off, switching devices), where nothing is
+            // racing to grab the same device a moment later and the device really should be
+            // released.
+            viewModel.preRecordingHandoff = { selfPreview.releaseForRecording() }
             updateSelfPreview()
         }
         // Backup path: self-preview must never run once the panel isn't showing idle

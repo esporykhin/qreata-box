@@ -126,15 +126,40 @@ public final class RecordingSession {
         }
     }
 
+    /// Total wall-clock latency from `start()` being called to `sessionStartHostTime`
+    /// actually being set (i.e. every track live) — logged by `FileLog` in `start()` below.
+    /// Exposed (not just logged) so a caller that wants to report/assert on it can, without
+    /// scraping the log file.
+    public private(set) var lastStartLatencyMillis: Double?
+
     public func start(projectURL: URL, dimensions: Dimensions) async throws {
         self.projectURL = projectURL
         self.dimensions = dimensions
         try FileManager.default.createDirectory(at: projectURL,
                                                 withIntermediateDirectories: true)
+        // Wall-clock (`CACurrentMediaTime()` directly, NOT the injected `clock` closure)
+        // for the FileLog diagnostics below — purely for human-readable timing, so it must
+        // never perturb how many times `clock()` itself is called: tests inject a
+        // deterministic, finite sequence of `clock()` readings (`elapsed()`/`stop()`'s
+        // duration math depends on exactly one `clock()` call landing in `startTime`
+        // below), and extra calls here would silently consume values meant for later ones.
+        let overallStart = CACurrentMediaTime()
         var started: [TrackRecorder] = []
         do {
-            for (recorder, file) in activeTracks() {
+            // Slow-to-negotiate tracks (camera device negotiation, mic device open) start
+            // FIRST; the screen track — cheap to start, and the one every extra second of
+            // lead-in shows up as dead time at the head of — starts LAST. A live repro
+            // showed screen.mp4 carrying 14s of pre-session lead-in purely because it was
+            // started first while camera/mic negotiation was still the long pole: by the
+            // time camera+mic were actually live, screen had already been rolling for that
+            // whole span. Reordering doesn't change WHEN the session is considered started
+            // (still measured below, after every track is live, via the injected `clock`)
+            // — it only shrinks how much of each file is unusable lead-in.
+            for (recorder, file) in startOrderedTracks() {
+                let trackStart = CACurrentMediaTime()
                 try await recorder.start(outputURL: projectURL.appendingPathComponent(file))
+                let trackMillis = (CACurrentMediaTime() - trackStart) * 1000
+                FileLog.log(String(format: "RecordingSession.start: %@ live after %.0fms", file, trackMillis))
                 started.append(recorder)
             }
         } catch {
@@ -145,6 +170,21 @@ public final class RecordingSession {
         // recorders (SCK stream setup, camera session configuration) don't get counted into
         // the recording's elapsed duration or shift cursor timestamps relative to the media.
         startTime = clock()
+        let totalMillis = (CACurrentMediaTime() - overallStart) * 1000
+        lastStartLatencyMillis = totalMillis
+        FileLog.log(String(format: "RecordingSession.start: all tracks live, total start latency %.0fms", totalMillis))
+    }
+
+    /// `activeTracks()`'s screen-first order, but camera/mic moved ahead of screen — see
+    /// `start()`'s doc comment for why. Kept separate from `activeTracks()` itself:
+    /// `stop()`/`logFinalizedFileSizes()` still want screen-first (unrelated to this
+    /// startup-latency fix, no reason to disturb their own ordering).
+    private func startOrderedTracks() -> [(TrackRecorder, String)] {
+        var list: [(TrackRecorder, String)] = []
+        if let camera = tracks.camera { list.append((camera, "camera.mp4")) }
+        if let mic = tracks.mic { list.append((mic, "mic.m4a")) }
+        list.append((tracks.screen, "screen.mp4"))
+        return list
     }
 
     /// Stops every active track — continuing through the rest even if one throws (or hangs

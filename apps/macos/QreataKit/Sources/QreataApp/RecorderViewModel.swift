@@ -2,6 +2,7 @@ import AVFoundation
 import CoreGraphics
 import EditModel
 import Foundation
+import QuartzCore
 import Recorder
 
 /// State of the recording UI in the menu bar.
@@ -145,14 +146,14 @@ public final class RecorderViewModel: ObservableObject {
     public var openEditorAfterStop: ((URL) -> Void)?
 
     /// Awaited right before `sessionFactory` is called, at the start of every recording —
-    /// lets a caller release something that might otherwise compete with the real
-    /// recording for a resource. Concretely: `LauncherView` wires this to
-    /// `SelfPreviewController.stop()`, so the launcher panel's own (recording-independent)
-    /// camera preview session is FULLY torn down — not just asked to stop, actually
-    /// confirmed stopped — before `CameraTrackRecorderLive.configureSession()` tries to
-    /// open the same device. Without awaiting this, the self-preview's asynchronous
-    /// teardown could still be holding the camera when the recording session grabs it,
-    /// surfacing as a `deviceUnavailable` error right when the user clicks "Записать".
+    /// lets a caller hand off a resource to the real recording before it starts competing
+    /// for it. Concretely: `LauncherView` wires this to `SelfPreviewController
+    /// .releaseForRecording()`, which relinquishes the launcher panel's claim on the
+    /// shared `CameraSessionHubLive` camera session WITHOUT stopping it — the session
+    /// stays warm/running so `CameraTrackRecorderLive` picks it straight back up instead
+    /// of paying full device negotiation again from cold (previously this was a full,
+    /// awaited `SelfPreviewController.stop()` — tearing the camera all the way down only
+    /// to reopen it a moment later, a confirmed multi-second chunk of "Записать" latency).
     /// `nil` (tests, and any caller with nothing to hand off) is a no-op.
     public var preRecordingHandoff: (() async -> Void)?
 
@@ -200,6 +201,9 @@ public final class RecorderViewModel: ObservableObject {
         }
 
         phase = .preparing
+        // Total "Записать"-to-live latency (perf fix target: < 1.5s with camera+mic on —
+        // see `CameraSessionHubLive`'s doc comment for the warm-start fix this measures).
+        let clickedAt = CACurrentMediaTime()
         let configuration = RecordingConfiguration(preset: preset, fps: 30,
                                                     captureCamera: cameraEnabled,
                                                     captureMic: micEnabled,
@@ -225,6 +229,8 @@ public final class RecorderViewModel: ObservableObject {
             isPaused = false
             phase = .recording(started: now())
             recordingHUDPresenter?(true)
+            let totalMillis = (CACurrentMediaTime() - clickedAt) * 1000
+            FileLog.log(String(format: "RecorderViewModel.startRecording: \"Записать\" to live session in %.0fms", totalMillis))
             // Deliberately NOT calling `cameraPreviewPresenter?(handle.cameraPreviewSession)`
             // here anymore — see `cameraPreviewPresenter`'s doc comment for why. Showing the
             // bubble is now `SessionHandleLive`'s responsibility, from inside `start()`
