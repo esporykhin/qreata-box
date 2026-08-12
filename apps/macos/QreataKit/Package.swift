@@ -27,7 +27,8 @@ let package = Package(
             "EditModel",
             .product(name: "WhisperKit", package: "WhisperKit")
         ]),
-        .executableTarget(name: "qreata-smoke", dependencies: ["Recorder", "EditModel", "RenderEngine", "Transcription"],
+        .executableTarget(name: "qreata-smoke", dependencies: ["Recorder", "EditModel", "RenderEngine", "Transcription",
+                                                                .product(name: "WhisperKit", package: "WhisperKit")],
                           linkerSettings: [
                               .unsafeFlags(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT",
                                             "-Xlinker", "__info_plist",

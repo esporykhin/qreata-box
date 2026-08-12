@@ -34,11 +34,26 @@ struct TranscriptionSection: View {
                 .foregroundStyle(.secondary)
 
         case .running(let progress):
+            // `WhisperKitEngineLive.transcribe` reports progress(0.05) right away, then
+            // doesn't move again until the CoreML pipeline has finished loading (0.4) —
+            // model load, not decode, is what a first-run/cold-cache user actually waits
+            // on (see `WhisperKitEngineLive.defaultComputeOptions`). Below that threshold
+            // a determinate bar sitting still at 5% reads as frozen, so this shows an
+            // indeterminate spinner with a caption naming the load step instead; past it,
+            // a determinate bar tracks real decode progress.
             VStack(alignment: .leading, spacing: 6) {
-                ProgressView(value: progress)
-                Text("Расшифровываем речь…")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if progress < 0.4 {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Готовим модель распознавания речи (обычно несколько секунд, чуть дольше при первом запуске)…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ProgressView(value: progress)
+                    Text("Расшифровываем речь…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
         case .done(let transcript):
