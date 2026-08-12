@@ -3,6 +3,17 @@ import QuartzCore
 import EditModel
 import os
 
+/// One track's outcome from the concurrent `start()` fan-out in `RecordingSession.start`
+/// — `recorder`/`file` identify which track this is (for logging/cleanup), `result` is
+/// either the elapsed startup time (ms) or the error it threw. Plain `Result` isn't used
+/// standalone because `withTaskGroup` needs a single concrete `Sendable` return type per
+/// child task, and this bundles the recorder+file identity alongside it.
+private struct TrackStartOutcome: @unchecked Sendable {
+    let recorder: TrackRecorder
+    let file: String
+    let result: Result<Double, Error>
+}
+
 public struct RecordingTracks {
     public let screen: TrackRecorder
     public let camera: TrackRecorder?
@@ -144,27 +155,52 @@ public final class RecordingSession {
         // duration math depends on exactly one `clock()` call landing in `startTime`
         // below), and extra calls here would silently consume values meant for later ones.
         let overallStart = CACurrentMediaTime()
-        var started: [TrackRecorder] = []
-        do {
-            // Slow-to-negotiate tracks (camera device negotiation, mic device open) start
-            // FIRST; the screen track — cheap to start, and the one every extra second of
-            // lead-in shows up as dead time at the head of — starts LAST. A live repro
-            // showed screen.mp4 carrying 14s of pre-session lead-in purely because it was
-            // started first while camera/mic negotiation was still the long pole: by the
-            // time camera+mic were actually live, screen had already been rolling for that
-            // whole span. Reordering doesn't change WHEN the session is considered started
-            // (still measured below, after every track is live, via the injected `clock`)
-            // — it only shrinks how much of each file is unusable lead-in.
-            for (recorder, file) in startOrderedTracks() {
-                let trackStart = CACurrentMediaTime()
-                try await recorder.start(outputURL: projectURL.appendingPathComponent(file))
-                let trackMillis = (CACurrentMediaTime() - trackStart) * 1000
-                FileLog.log(String(format: "RecordingSession.start: %@ live after %.0fms", file, trackMillis))
-                started.append(recorder)
+        // Every track's `start()` used to be awaited one after another — a live repro
+        // measured camera (9.4s) + mic (0.7s) + screen (3.1s) summing to the ENTIRE
+        // 13.2s total start latency, because that's literally what sequential awaiting
+        // does: total = sum(track), not max(track). Tracks don't depend on each other to
+        // start (each negotiates its own device/session), so they now start CONCURRENTLY
+        // — total ends up ≈ max(track) instead. `startTime` is still stamped only once
+        // EVERY track has confirmed live (below, after this whole block), and a failure
+        // in any one track still stops every track that DID succeed before rethrowing —
+        // same invariants as the old sequential version, just parallel underneath.
+        let orderedTracks = startOrderedTracks()
+        let outcomes = await withTaskGroup(of: TrackStartOutcome.self) { group in
+            for (recorder, file) in orderedTracks {
+                let boxedRecorder = UncheckedSendableBox(recorder)
+                group.addTask {
+                    let trackStart = CACurrentMediaTime()
+                    do {
+                        try await boxedRecorder.value.start(outputURL: projectURL.appendingPathComponent(file))
+                        let trackMillis = (CACurrentMediaTime() - trackStart) * 1000
+                        return TrackStartOutcome(recorder: boxedRecorder.value, file: file, result: .success(trackMillis))
+                    } catch {
+                        return TrackStartOutcome(recorder: boxedRecorder.value, file: file, result: .failure(error))
+                    }
+                }
             }
-        } catch {
-            for recorder in started.reversed() { try? await recorder.stop() }
-            throw error
+            var collected: [TrackStartOutcome] = []
+            for await outcome in group { collected.append(outcome) }
+            return collected
+        }
+
+        var succeeded: [TrackRecorder] = []
+        var firstError: Error?
+        for outcome in outcomes {
+            switch outcome.result {
+            case .success(let trackMillis):
+                FileLog.log(String(format: "RecordingSession.start: %@ live after %.0fms", outcome.file, trackMillis))
+                succeeded.append(outcome.recorder)
+            case .failure(let error):
+                FileLog.log("RecordingSession.start: \(outcome.file) failed to start: \(String(describing: error))")
+                if firstError == nil { firstError = error }
+            }
+        }
+        if let firstError {
+            // Best-effort: stop whatever DID start so nothing is left running/writing —
+            // same "no orphaned tracks" contract the old sequential catch block had.
+            for recorder in succeeded.reversed() { try? await recorder.stop() }
+            throw firstError
         }
         // Measured after every track has actually started writing, so slow-to-initialize
         // recorders (SCK stream setup, camera session configuration) don't get counted into
