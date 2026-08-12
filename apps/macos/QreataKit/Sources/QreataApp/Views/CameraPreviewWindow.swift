@@ -29,6 +29,11 @@ final class CameraPreviewWindowController {
     private static let diameter: CGFloat = 180
     private static let margin: CGFloat = 24
     private static let hudSize = NSSize(width: 220, height: 60)
+    /// Gap between the bottom of the circle and the top of the controls pill (Defect B —
+    /// the pill now lives BELOW the circle, in its own panel-space, instead of being drawn
+    /// inside it and clipped by the circular mask).
+    private static let pillGap: CGFloat = 8
+    private static let pillHeight: CGFloat = 40
 
     /// Weak: this controller is retained by `QreataApp` for the app's lifetime; the view
     /// model isn't retained back the other way to avoid a cycle. Wired once in
@@ -36,6 +41,16 @@ final class CameraPreviewWindowController {
     weak var viewModel: RecorderViewModel?
 
     private var panel: NSPanel?
+    /// The panel's whole content view — sized to the bounding box of circle + pill, never
+    /// clipped, and NEVER torn down/rebuilt while the bubble is showing. Hosts both
+    /// `circleContainerView` and `pillHostingView` as permanent sibling subviews so neither
+    /// the hover tracking area (installed on this view) nor the pill can be orphaned by an
+    /// effect-driven content-layer swap (see `rebuildContentLayer()` — Defect A).
+    private var contentContainerView: HoverTrackingView?
+    /// The masked circular sub-view that hosts ONLY the video content layer
+    /// (`previewLayer`/`effectLayer`). `rebuildContentLayer()` swaps sublayers of THIS
+    /// view's layer, never of `contentContainerView`'s — so it can never touch the pill.
+    private var circleContainerView: NSView?
     private var previewLayer: AVCaptureVideoPreviewLayer?
     private var pillHostingView: NSHostingView<RecordingPillView>?
     private var isBubbleVisible = false
@@ -78,7 +93,17 @@ final class CameraPreviewWindowController {
         if let device = MTLCreateSystemDefaultDevice() { return CIContext(mtlDevice: device) }
         return CIContext()
     }()
-    private let segmentation = PersonSegmentationLive()
+    /// `.fast` — this is the LIVE preview path; a slightly softer mask edge is a fair trade
+    /// for staying smooth on a 30fps feed (Defect C). Export (`RenderLoopLive`) and the
+    /// editor's scrub preview (`PreviewPlayerView`) keep `PersonSegmentationLive`'s default
+    /// `.balanced` quality — this instance's choice has no effect on them.
+    private let segmentation = PersonSegmentationLive(quality: .fast)
+    /// Per-frame timing counters (Defect C diagnosability) — logged every 60 frames rather
+    /// than every frame so `~/Library/Logs/Qreata/qreata.log` gets a steady trickle of
+    /// numbers instead of a flood.
+    private var perfFrameCount = 0
+    private var perfMaskMillis: Double = 0
+    private var perfCompositeMillis: Double = 0
     /// Diagnosability (user smoke feedback: "background doesn't apply" reports were hard
     /// to root-cause from the log alone) — reset whenever `effect` changes, set once the
     /// first composited frame for the CURRENT effect actually lands in `effectLayer`, so
@@ -139,8 +164,8 @@ final class CameraPreviewWindowController {
         FileLog.log("CameraPreviewWindowController.show: effect=\(Self.describe(effect))")
 
         rebuildContentLayer()
-
-        positionBottomRight(panel, size: NSSize(width: Self.diameter, height: Self.diameter))
+        ensurePillHostingView()
+        layoutPanel()
         panel.orderFrontRegardless()
     }
 
@@ -188,9 +213,22 @@ final class CameraPreviewWindowController {
 
     /// Builds whichever content layer the current `effect` needs and swaps it in — shared
     /// by `show(session:)` (first display) and `setEffect(_:)` (mid-recording switch).
+    ///
+    /// Defect A fix: this used to wipe EVERY sublayer of the panel's content view (`panel
+    /// .contentView?.layer?.sublayers?.forEach { $0.removeFromSuperlayer() }`). Because
+    /// `pillHostingView` was a SUBVIEW of that same content view, AppKit backs it with its
+    /// own `CALayer` that becomes one of those sublayers too — so toggling the effect
+    /// silently detached the pill's backing layer from the layer tree, permanently, with no
+    /// code path that ever re-added it. The pill's NSView stayed in the view hierarchy
+    /// (hit-testing/tracking looked fine on paper) but nothing visible ever rendered again,
+    /// which is exactly "controls stop appearing after turning the background off" from the
+    /// bug report. Fixed by only ever touching the two layers THIS method owns
+    /// (`previewLayer`/`effectLayer`), added to a dedicated masked `circleContainerView`
+    /// that holds nothing else — never the shared container that also hosts the pill.
     private func rebuildContentLayer() {
-        guard let panel, let currentSession else { return }
-        panel.contentView?.layer?.sublayers?.forEach { $0.removeFromSuperlayer() }
+        guard let circleContainerView, let currentSession else { return }
+        previewLayer?.removeFromSuperlayer()
+        effectLayer?.removeFromSuperlayer()
         previewLayer = nil
         effectLayer = nil
 
@@ -200,13 +238,13 @@ final class CameraPreviewWindowController {
             let layer = CALayer()
             layer.frame = CGRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter)
             layer.contentsGravity = .resizeAspectFill
-            panel.contentView?.layer?.addSublayer(layer)
+            circleContainerView.layer?.addSublayer(layer)
             effectLayer = layer
         } else {
             let layer = AVCaptureVideoPreviewLayer(session: currentSession)
             layer.videoGravity = .resizeAspectFill
             layer.frame = CGRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter)
-            panel.contentView?.layer?.addSublayer(layer)
+            circleContainerView.layer?.addSublayer(layer)
             previewLayer = layer
         }
     }
@@ -246,8 +284,11 @@ final class CameraPreviewWindowController {
         frameProcessingQueue.async { [weak self] in
             let (pixelBuffer, effect, cachedMask, seg, layer) = input.value
             var mask = cachedMask
+            var maskMillis: Double = 0
             if recomputeMask {
+                let maskStart = CFAbsoluteTimeGetCurrent()
                 mask = seg.mask(for: pixelBuffer)
+                maskMillis = (CFAbsoluteTimeGetCurrent() - maskStart) * 1000
                 if mask == nil {
                     // Diagnosability: this is exactly the state a "фон не применяется"
                     // report looks like from the user's side — Vision found no person (bad
@@ -257,9 +298,11 @@ final class CameraPreviewWindowController {
                     FileLog.log("CameraPreviewWindowController.updateFrame: segmentation returned no mask (effect=\(Self.describe(effect)))")
                 }
             }
+            let compositeStart = CFAbsoluteTimeGetCurrent()
             let source = CIImage(cvPixelBuffer: pixelBuffer)
             let composed = CameraEffectCompositor.apply(effect, to: source, mask: mask)
             let cgImage = context.createCGImage(composed, from: composed.extent)
+            let compositeMillis = (CFAbsoluteTimeGetCurrent() - compositeStart) * 1000
 
             Task { @MainActor in
                 guard let self else { return }
@@ -272,8 +315,28 @@ final class CameraPreviewWindowController {
                         FileLog.log("CameraPreviewWindowController.updateFrame: first composited frame displayed (effect=\(Self.describe(effect)))")
                     }
                 }
+                self.recordPerf(maskMillis: maskMillis, compositeMillis: compositeMillis)
             }
         }
+    }
+
+    /// Defect C diagnosability: accumulates per-frame mask/composite timings and logs the
+    /// average every 60 frames, so the next performance report has actual numbers instead
+    /// of "feels laggy". `maskMillis` is 0 on frames that reused the cached mask (every
+    /// other frame, per `recomputeMask` above) — averaged in as-is since that's still
+    /// accurate for "how much of this frame's total budget went to segmentation".
+    private func recordPerf(maskMillis: Double, compositeMillis: Double) {
+        perfFrameCount += 1
+        perfMaskMillis += maskMillis
+        perfCompositeMillis += compositeMillis
+        guard perfFrameCount >= 60 else { return }
+        let avgMask = perfMaskMillis / Double(perfFrameCount)
+        let avgComposite = perfCompositeMillis / Double(perfFrameCount)
+        FileLog.log(String(format: "CameraPreviewWindowController.perf: avg mask=%.2fms composite=%.2fms over %d frames",
+                            avgMask, avgComposite, perfFrameCount))
+        perfFrameCount = 0
+        perfMaskMillis = 0
+        perfCompositeMillis = 0
     }
 
     /// Just hides the panel — deliberately does NOT touch `previewLayer.session`.
@@ -300,6 +363,14 @@ final class CameraPreviewWindowController {
         setPillVisible(false, animated: false)
     }
 
+    /// Builds the panel's permanent view scaffold: a top-level, UNCLIPPED container
+    /// (`HoverTrackingView`, whose hover tracking area is reinstalled — never orphaned — on
+    /// every `updateTrackingAreas()` pass) holding a masked circular sub-view for the video
+    /// content. The pill is added later, as a further sibling, once `viewModel` is
+    /// available (`ensurePillHostingView()`) — it is NEVER a subview of the circle, so
+    /// nothing that swaps the circle's content (`rebuildContentLayer()`) can ever reach it.
+    /// Actual sizing/positioning (which depends on the pill's fitted width once it exists)
+    /// happens in `layoutPanel()`, called after this.
     private func makePanel() -> NSPanel {
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter),
                              styleMask: [.borderless, .nonactivatingPanel],
@@ -313,41 +384,91 @@ final class CameraPreviewWindowController {
         panel.isMovableByWindowBackground = true
         panel.ignoresMouseEvents = false
 
-        let content = HoverTrackingView(frame: NSRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter))
-        content.wantsLayer = true
-        content.layer?.cornerRadius = Self.diameter / 2
-        content.layer?.masksToBounds = true
-        content.onHoverChange = { [weak self] hovering in
+        let container = HoverTrackingView(frame: NSRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter))
+        container.wantsLayer = true
+        // Deliberately NOT masked/cornered here (Defect B) — this view's bounds are the
+        // full circle+pill bounding box, and clipping it would cut the pill off exactly
+        // like the old in-circle layout did.
+        container.onHoverChange = { [weak self] hovering in
             self?.setPillVisible(hovering, animated: true)
         }
-        panel.contentView = content
+        panel.contentView = container
+        contentContainerView = container
+
+        let circle = NSView(frame: NSRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter))
+        circle.wantsLayer = true
+        circle.layer?.cornerRadius = Self.diameter / 2
+        circle.layer?.masksToBounds = true
+        container.addSubview(circle)
+        circleContainerView = circle
 
         return panel
     }
 
-    /// Shows/hides the hover-triggered controls pill overlaid on the camera bubble,
-    /// building it lazily (it needs `viewModel`, which may not be set yet the very first
-    /// time `show(session:)` runs during app startup wiring).
-    private func setPillVisible(_ visible: Bool, animated: Bool) {
-        guard let panel, let content = panel.contentView else { return }
+    /// Builds the controls pill as a permanent sibling of the circle inside
+    /// `contentContainerView`, lazily — it needs `viewModel`, which may not be set yet the
+    /// very first time `show(session:)` runs during app startup wiring. Once built it is
+    /// never removed/rebuilt for the lifetime of the panel (Defect A) — only its `alphaValue`
+    /// is toggled, by `setPillVisible(_:animated:)`.
+    private func ensurePillHostingView() {
+        guard pillHostingView == nil, let container = contentContainerView, let viewModel else { return }
+        let pill = RecordingPillView(
+            viewModel: viewModel,
+            onStop: { [weak self] in self?.performStop() },
+            onCancel: { [weak self] in self?.performCancelWithConfirm() },
+            onRestart: { [weak self] in self?.performRestartWithConfirm() },
+            // `nil` on the camera-OFF standalone HUD pill (`makeHUDPanel`) — there's no
+            // camera video for a background effect to apply to there.
+            onCycleBackground: { [weak self] in self?.performCycleBackground() })
+        let hosting = NSHostingView(rootView: pill)
+        hosting.alphaValue = 0
+        container.addSubview(hosting)
+        pillHostingView = hosting
+    }
 
-        if visible, pillHostingView == nil, let viewModel {
-            let pill = RecordingPillView(
-                viewModel: viewModel,
-                onStop: { [weak self] in self?.performStop() },
-                onCancel: { [weak self] in self?.performCancelWithConfirm() },
-                onRestart: { [weak self] in self?.performRestartWithConfirm() },
-                // `nil` on the camera-OFF standalone HUD pill (`makeHUDPanel`) — there's
-                // no camera video for a background effect to apply to there.
-                onCycleBackground: { [weak self] in self?.performCycleBackground() })
-            let hosting = NSHostingView(rootView: pill)
-            hosting.frame = pillFrame(in: content.bounds)
-            hosting.autoresizingMask = [.width, .minXMargin, .maxXMargin]
-            hosting.alphaValue = 0
-            content.addSubview(hosting)
-            pillHostingView = hosting
+    /// Sizes and positions the panel, its container, the circle, and the pill (Defect B):
+    /// the panel frame becomes the bounding box of circle + pill — never smaller than the
+    /// pill's own fitted width, so the pill is never clipped — with the pill centered
+    /// horizontally below the circle, separated by `pillGap`. Called once, right after the
+    /// pill is (or fails to be) built in `show(session:)`; re-positions at the default
+    /// bottom-right spot each time, same as before this fix (dragging already reset on
+    /// every `show(session:)` call prior to this change too).
+    private func layoutPanel() {
+        guard let panel, let container = contentContainerView, let circle = circleContainerView else { return }
+
+        let pillWidth: CGFloat
+        if let pillHostingView {
+            pillHostingView.frame.size = pillHostingView.fittingSize
+            pillWidth = max(pillHostingView.fittingSize.width, Self.diameter * 0.5)
+        } else {
+            pillWidth = 0
+        }
+        let hasPill = pillHostingView != nil
+        let totalWidth = max(Self.diameter, pillWidth)
+        let totalHeight = Self.diameter + (hasPill ? Self.pillGap + Self.pillHeight : 0)
+
+        panel.setContentSize(NSSize(width: totalWidth, height: totalHeight))
+        container.frame = NSRect(x: 0, y: 0, width: totalWidth, height: totalHeight)
+
+        let circleOriginY = hasPill ? Self.pillHeight + Self.pillGap : 0
+        circle.frame = NSRect(x: (totalWidth - Self.diameter) / 2, y: circleOriginY,
+                               width: Self.diameter, height: Self.diameter)
+
+        if let pillHostingView {
+            let width = pillHostingView.fittingSize.width
+            pillHostingView.frame = NSRect(x: (totalWidth - width) / 2, y: 0,
+                                            width: width, height: Self.pillHeight)
         }
 
+        positionBottomRight(panel, size: NSSize(width: totalWidth, height: totalHeight))
+    }
+
+    /// Shows/hides the hover-triggered controls pill positioned below the camera bubble.
+    /// The pill itself is a PERMANENT sibling view (built once by `ensurePillHostingView()`,
+    /// never rebuilt) — this only toggles `alphaValue`, so nothing here can orphan it the
+    /// way the old effect-toggle rebuild did (Defect A).
+    private func setPillVisible(_ visible: Bool, animated: Bool) {
+        ensurePillHostingView()
         guard let hosting = pillHostingView else { return }
         let apply = { hosting.alphaValue = visible ? 1 : 0 }
         if animated {
@@ -358,12 +479,6 @@ final class CameraPreviewWindowController {
         } else {
             apply()
         }
-    }
-
-    private func pillFrame(in bounds: CGRect) -> CGRect {
-        let width = bounds.width - 16
-        let height: CGFloat = 32
-        return CGRect(x: 8, y: 8, width: width, height: height)
     }
 
     private func makeHUDPanel(with viewModel: RecorderViewModel) -> NSPanel {
@@ -496,11 +611,51 @@ private struct RecordingPillView: View {
     @State private var backgroundFlashVisible = false
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
+    /// Defect B: this used to be drawn INSIDE the circular bubble, so its ~6 tiny glyphs
+    /// got cut off by the circle's mask ("настройки в нём обрезаются внутри"). The
+    /// controller now sizes and positions this pill as its own view BELOW the circle
+    /// (`CameraPreviewWindowController.layoutPanel()`), so here it only needs to lay itself
+    /// out to its natural content size — nothing clips it anymore.
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Text(formattedElapsed)
-                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .font(.system(size: 13, weight: .semibold, design: .monospaced))
                 .monospacedDigit()
+
+            Rectangle()
+                .fill(Color.white.opacity(0.2))
+                .frame(width: 1, height: 18)
+
+            Button(action: togglePause) {
+                iconTapTarget(systemName: viewModel.isPaused ? "play.fill" : "pause.fill")
+            }
+            .buttonStyle(.plain)
+            .help(viewModel.isPaused ? "Продолжить" : "Пауза")
+
+            Button(action: onStop) {
+                ZStack {
+                    Circle()
+                        .fill(Color.red)
+                        .frame(width: 28, height: 28)
+                    Rectangle()
+                        .fill(Color.white)
+                        .frame(width: 10, height: 10)
+                }
+            }
+            .buttonStyle(.plain)
+            .help("Стоп")
+
+            Button(action: onRestart) {
+                iconTapTarget(systemName: "arrow.triangle.2.circlepath")
+            }
+            .buttonStyle(.plain)
+            .help("Перезапуск")
+
+            Button(action: onCancel) {
+                iconTapTarget(systemName: "trash")
+            }
+            .buttonStyle(.plain)
+            .help("Отмена")
 
             if let onCycleBackground {
                 if backgroundFlashVisible {
@@ -510,42 +665,33 @@ private struct RecordingPillView: View {
                 }
 
                 Button(action: { cycleBackground(onCycleBackground) }) {
-                    Image(systemName: "person.and.background.dotted")
+                    iconTapTarget(systemName: "person.and.background.dotted")
                 }
                 .buttonStyle(.plain)
                 .help("Фон камеры: \(backgroundLabelText)")
             }
-
-            Button(action: togglePause) {
-                Image(systemName: viewModel.isPaused ? "play.fill" : "pause.fill")
-            }
-            .buttonStyle(.plain)
-            .help(viewModel.isPaused ? "Продолжить" : "Пауза")
-
-            Button(action: onStop) {
-                Image(systemName: "stop.fill")
-            }
-            .buttonStyle(.plain)
-            .help("Стоп")
-
-            Button(action: onCancel) {
-                Image(systemName: "xmark")
-            }
-            .buttonStyle(.plain)
-            .help("Отменить")
-
-            Button(action: onRestart) {
-                Image(systemName: "arrow.triangle.2.circlepath")
-            }
-            .buttonStyle(.plain)
-            .help("Перезапустить")
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(Capsule().fill(Color.black.opacity(0.78)))
+        .frame(height: 40)
+        .fixedSize()
+        .background(
+            Capsule()
+                .fill(Color.black.opacity(0.72))
+                .overlay(Capsule().stroke(Color.white.opacity(0.08), lineWidth: 0.5))
+        )
         .onReceive(timer) { _ in elapsed = viewModel.currentElapsed() }
         .onAppear { elapsed = viewModel.currentElapsed() }
+    }
+
+    /// Icons render at 15pt, but every button's actual hit target is padded out to at
+    /// least 28x28pt — the icon glyph alone is too small a click target for a floating
+    /// panel like this.
+    private func iconTapTarget(systemName: String) -> some View {
+        Image(systemName: systemName)
+            .font(.system(size: 15))
+            .frame(width: 28, height: 28)
+            .contentShape(Rectangle())
     }
 
     private var formattedElapsed: String {
