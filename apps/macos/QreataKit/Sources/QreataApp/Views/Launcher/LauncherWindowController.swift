@@ -15,40 +15,18 @@ import SwiftUI
 /// `"launcherWindowFrame"`), so the window reopens wherever the user last left it. Shown
 /// automatically once at launch (`AppDelegate`) — it's the app's primary surface, like Loom.
 ///
-/// RECORDING: this window only ever shows the idle/settings or error content — it hides
-/// itself the moment `viewModel.phase` becomes `.recording` (see the `phaseCancellable`
+/// RECORDING: this window only ever shows onboarding/idle/error content — it hides itself
+/// the moment `viewModel.phase` becomes `.recording` (see the `phaseCancellable`
 /// subscription in `makePanel()`), so there is never a moment with both the settings panel
 /// AND the floating camera bubble/HUD visible at once. All recording-time controls
 /// (timer, pause/resume, stop, cancel, restart, background switcher) live on the bubble's
 /// hover pill / the camera-off HUD pill instead (`CameraPreviewWindow.swift`).
 ///
-/// SIZE: unlike the old fixed 320×560 panel — which clipped its own content the moment
-/// the settings block grew past that height — this panel's height is entirely
-/// content-driven. `hostingView` is an `NSHostingView<LauncherView>` at a fixed
-/// `contentWidth` (300pt); `resizeToFitContent()` reads `hostingView.fittingSize` (SwiftUI's
-/// own ideal size for that width) and applies it to the panel, keeping the panel's TOP edge
-/// fixed (so it grows/shrinks downward, not around its center or top-left corner jumping).
-/// It's called once synchronously right after the panel/hosting view are created (so the
-/// very first `restoreOrDefaultPosition`/`show()` already use a correct height, not a
-/// placeholder guess), and again — via `resizeCancellable`, subscribed to
-/// `viewModel.objectWillChange` and deferred one runloop turn with `DispatchQueue.main.async`
-/// so SwiftUI has actually re-laid-out the view first — every time a `@Published` recorder
-/// property changes (phase switches, camera/mic toggled, camera-background kind changed:
-/// exactly the state that adds or removes settings rows).
-///
-/// SIZE TARGET: collapsed (no accordion section open — see `LauncherIdleView`'s chip row),
-/// the panel is deliberately compact, ≈300×305. Tapping a chip expands an in-app accordion
-/// section BELOW the chip row inside this same window (never a system `NSMenu`/popover —
-/// see `LauncherIdleView.AccordionCard`'s doc comment), which grows the panel further; that
-/// expand/collapse is wrapped in `withAnimation` on the SwiftUI side (`LauncherIdleView
-/// .toggleSection`) and `resizeToFitContent(preservingTop: true)` below animates the
-/// AppKit-level frame change to match.
-///
-/// SHORT SCREENS: `resizeToFitContent()` still caps the applied height at
-/// `min(screen.visibleFrame.height - screenHeightMargin, maxContentHeight)` as a hard
-/// backstop against an expanded section (or some future content addition) pushing the
-/// window off the bottom of an unusually short screen — the original bug report this
-/// whole cap mechanism exists for.
+/// SIZE (Tella-style): a FIXED `contentWidth` × `contentHeight` (340×470) — the live
+/// camera preview fills the entire window edge to edge (`TellaLauncherView`), so unlike
+/// the old chip-based layout there's no content-driven resize to do at all; settings live
+/// in floating flat menus drawn ON TOP of the fixed-size video instead of growing the
+/// window underneath it (see `TellaLauncherView.FlatMenuOverlay`'s doc comment).
 ///
 /// `Live`-ish/AppKit controller: excluded from the coverage gate via the `Views` path
 /// segment (see `scripts/check-coverage.sh`'s `-ignore-filename-regex`) — this is a thin
@@ -56,40 +34,25 @@ import SwiftUI
 /// as `CameraPreviewWindowController`.
 @MainActor
 final class LauncherWindowController: NSObject, NSWindowDelegate {
-    /// Fixed panel width — the compact chip-based layout (see `LauncherIdleView`) is sized
-    /// to fit at this width. Referenced by `LauncherView` too, so its root `.frame(width:)`
-    /// and this controller's panel width can never drift apart. Target overall panel is
-    /// ≈300×330 — small enough to sit unobtrusively near the status item instead of eating
-    /// most of the screen.
-    static let contentWidth: CGFloat = 300
-    /// Only used for the panel's very first `NSPanel(contentRect:)` before any real SwiftUI
-    /// layout has happened — `resizeToFitContent()` immediately replaces it with the real
-    /// measured height in `makePanel()`/`show()`.
-    private static let placeholderHeight: CGFloat = 330
+    /// Fixed panel size (Tella-style): the live camera preview fills the ENTIRE window
+    /// edge to edge, so — unlike the old chip-based layout — there's no content-driven
+    /// resize to do at all; the window is always exactly this size. Portrait, ~340×470,
+    /// matching the reference recorder window.
+    static let contentWidth: CGFloat = 340
+    static let contentHeight: CGFloat = 470
     private static let frameDefaultsKey = "launcherWindowFrame"
     /// `Theme.Launcher.Radius.window` — kept as its own constant (rather than referencing
     /// `Theme` directly) since this file is a plain AppKit controller, not a SwiftUI view.
-    /// `fileprivate` (not `private`) so `RoundedCornerHostingView`, below in this same
-    /// file, can read it too.
-    fileprivate static let cornerRadius: CGFloat = 28
-    /// Headroom kept below the window on short screens (menu bar clearance, Dock, etc.)
-    /// when capping the content-driven height.
-    private static let screenHeightMargin: CGFloat = 40
-    /// Hard ceiling on the applied panel height regardless of screen size. Collapsed (no
-    /// accordion section open) the content sits around 305pt — well under this. Expanded
-    /// (an accordion section open under the chip row — see `LauncherIdleView`), the tallest
-    /// case (camera section with several devices listed plus the background swatch row) can
-    /// reasonably reach into the 600s; this ceiling is sized for that, not for the collapsed
-    /// case alone, since there's still no internal scrolling anywhere in this layout.
-    private static let maxContentHeight: CGFloat = 640
-    private static let minContentHeight: CGFloat = 260
+    /// Internal (not `private`) so `RoundedCornerHostingView` below, and `TellaLauncherView`
+    /// (which clips its own root to match, since it draws full-bleed video edge to edge),
+    /// can both read it.
+    static let cornerRadius: CGFloat = 24
 
     private var panel: NSPanel?
     private var hostingView: RoundedCornerHostingView<LauncherView>?
-    private var resizeCancellable: AnyCancellable?
     /// Auto-hides the panel the instant a recording actually starts (Loom-style: only the
     /// floating camera bubble/HUD stays on screen while recording — see this type's own
-    /// doc comment). Subscribed once, in `makePanel()`, alongside `resizeCancellable`.
+    /// doc comment). Subscribed once, in `makePanel()`.
     private var phaseCancellable: AnyCancellable?
     private let viewModel: RecorderViewModel
 
@@ -112,7 +75,6 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
     func show() {
         let panel = self.panel ?? makePanel()
         self.panel = panel
-        resizeToFitContent(preservingTop: false)
         restoreOrDefaultPosition(panel)
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
@@ -124,8 +86,8 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
 
     private func makePanel() -> NSPanel {
         let panel = NSPanel(contentRect: NSRect(origin: .zero,
-                                                 size: NSSize(width: Self.contentWidth, height: Self.placeholderHeight)),
-                             styleMask: [.titled, .fullSizeContentView, .closable, .resizable],
+                                                 size: NSSize(width: Self.contentWidth, height: Self.contentHeight)),
+                             styleMask: [.titled, .fullSizeContentView, .closable],
                              backing: .buffered,
                              defer: false)
         panel.titleVisibility = .hidden
@@ -153,7 +115,8 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         panel.isMovableByWindowBackground = true
         panel.isFloatingPanel = true
         panel.becomesKeyOnlyIfNeeded = false
-        panel.minSize = NSSize(width: Self.contentWidth, height: Self.minContentHeight)
+        panel.minSize = NSSize(width: Self.contentWidth, height: Self.contentHeight)
+        panel.maxSize = NSSize(width: Self.contentWidth, height: Self.contentHeight)
         panel.delegate = self
 
         let container = RoundedCornerHostingView(rootView: LauncherView(viewModel: viewModel))
@@ -162,17 +125,6 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         container.layer?.masksToBounds = true
         panel.contentView = container
         hostingView = container
-
-        // Re-measure whenever any recorder state that can change this content's height
-        // changes (phase, camera/mic toggles, camera-background kind, …). Deferred one
-        // runloop turn so SwiftUI has already re-laid-out `hostingView` with the new state
-        // by the time `fittingSize` is read — `objectWillChange` itself fires BEFORE the
-        // triggering property actually changes.
-        resizeCancellable = viewModel.objectWillChange
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                DispatchQueue.main.async { self?.resizeToFitContent(preservingTop: true) }
-            }
 
         // Loom-style: the instant a recording actually starts, the settings panel gets out
         // of the way — only the floating camera bubble (or the HUD pill when the camera is
@@ -188,44 +140,6 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         return panel
     }
 
-    /// Reads `hostingView.fittingSize` (SwiftUI's ideal size for `contentWidth`) and applies
-    /// it to the panel, capped to fit the current screen. `preservingTop: true` keeps the
-    /// panel's top edge stationary while its height changes (so it grows/shrinks downward,
-    /// matching how the record button and settings card sit below the header) — used for
-    /// every resize after the window is already positioned. `preservingTop: false` just
-    /// applies the size without touching the origin, since `show()` repositions the whole
-    /// panel right afterward via `restoreOrDefaultPosition`.
-    ///
-    /// Also doubles as `animate:`: `preservingTop: true` only ever runs from
-    /// `resizeCancellable` (i.e. some already-visible state change, most visibly the
-    /// settings-accordion expand/collapse — see `LauncherIdleView.toggleSection`, wrapped in
-    /// its own `withAnimation`), so animating the AppKit-level frame change here keeps the
-    /// panel's own resize visually in step with that SwiftUI animation instead of snapping
-    /// while the content fades in/out. `preservingTop: false` (the very first placement in
-    /// `show()`) stays instant — nothing should visibly animate into place on first open.
-    private func resizeToFitContent(preservingTop: Bool) {
-        guard let panel, let hostingView else { return }
-        hostingView.layoutSubtreeIfNeeded()
-        let fitting = hostingView.fittingSize
-        let screenHeight = (panel.screen ?? NSScreen.main)?.visibleFrame.height ?? fitting.height
-        let cappedHeight = max(Self.minContentHeight,
-                                min(fitting.height, screenHeight - Self.screenHeightMargin, Self.maxContentHeight))
-        let newSize = NSSize(width: Self.contentWidth, height: cappedHeight)
-
-        let currentFrame = panel.frame
-        guard abs(newSize.height - currentFrame.height) > 0.5 || abs(newSize.width - currentFrame.width) > 0.5 else {
-            return
-        }
-
-        let origin: NSPoint
-        if preservingTop {
-            origin = NSPoint(x: currentFrame.minX, y: currentFrame.maxY - newSize.height)
-        } else {
-            origin = currentFrame.origin
-        }
-        panel.setFrame(NSRect(origin: origin, size: newSize), display: true, animate: preservingTop)
-    }
-
     /// First run (no saved frame yet) or the saved frame no longer lands anywhere reachable
     /// (external display disconnected, resolution/arrangement changed since last quit): near
     /// the top-right of the main screen, close to where the menu-bar icon that opens it
@@ -239,18 +153,16 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         let resolved = LauncherWindowPlacement.resolve(
             saved: saved,
             screens: NSScreen.screens.map(\.visibleFrame),
-            defaultFor: defaultRect(on: NSScreen.main, currentHeight: panel.frame.height))
+            defaultFor: defaultRect(on: NSScreen.main))
         panel.setFrame(resolved, display: false)
     }
 
-    /// `currentHeight` is whatever `resizeToFitContent` just measured for the panel — using
-    /// the real content-driven height here (instead of a fixed constant) keeps the default
-    /// top-right placement's bottom edge from drifting off-screen on first launch.
-    ///
     /// Default position sits near the status-item icon that opens this window: 16pt in from
-    /// the right edge of the main screen's visible frame, 8pt below the menu bar.
-    private func defaultRect(on screen: NSScreen?, currentHeight: CGFloat) -> NSRect {
-        let size = NSSize(width: Self.contentWidth, height: currentHeight)
+    /// the right edge of the main screen's visible frame, 8pt below the menu bar. The panel
+    /// is a fixed size now (see `contentWidth`/`contentHeight`), so there's no measured
+    /// height to thread through here the way the old content-driven layout needed.
+    private func defaultRect(on screen: NSScreen?) -> NSRect {
+        let size = NSSize(width: Self.contentWidth, height: Self.contentHeight)
         guard let screenFrame = screen?.visibleFrame else {
             return NSRect(origin: .zero, size: size)
         }

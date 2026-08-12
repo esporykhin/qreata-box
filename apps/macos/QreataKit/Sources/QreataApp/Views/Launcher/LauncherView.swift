@@ -2,15 +2,20 @@ import AppKit
 import AVFoundation
 import SwiftUI
 
-/// Loom-style launcher: the standalone launcher window's whole content (see
-/// `LauncherWindowController`, which hosts this in its own `NSPanel` — this used to be a
-/// `MenuBarExtra(.window)` popover; that hosting changed, this view's job did not). Idle
-/// (live camera self-preview + big round record button + compact setting rows) or an error
-/// message — never recording-state UI: `LauncherWindowController` hides this whole window
-/// the instant `viewModel.phase` becomes `.recording`, so the `.recording` case below only
-/// ever renders for the single frame between that phase change firing and the window
-/// actually hiding. All recording-time controls now live on the floating camera bubble's
-/// hover pill / camera-off HUD pill instead (`CameraPreviewWindow.swift`).
+/// Tella-style launcher: the standalone launcher window's whole content (see
+/// `LauncherWindowController`, which hosts this in its own fixed-size `NSPanel`). Two
+/// top-level screens, mutually exclusive:
+///
+/// 1. `PermissionsOnboardingView` — shown until every onboarding permission (camera,
+///    microphone, screen recording) has been granted at least once (see
+///    `OnboardingViewModel.shouldShowOnboarding`), then never again.
+/// 2. The recorder screen — full-bleed camera preview + record button + bottom bar
+///    (`TellaLauncherView`) while idle, or a compact error state. Never recording-state
+///    UI: `LauncherWindowController` hides this whole window the instant
+///    `viewModel.phase` becomes `.recording`, so the `.recording` case below only ever
+///    renders for the single frame between that phase change firing and the window
+///    actually hiding. All recording-time controls live on the floating camera bubble's
+///    hover pill / camera-off HUD pill instead (`CameraPreviewWindow.swift`).
 ///
 /// No `\.openWindow` environment here anymore — this view isn't hosted inside a SwiftUI
 /// `Scene` (a standalone `NSPanel` isn't one), so `viewModel.openEditorAfterStop` is wired
@@ -20,39 +25,58 @@ public struct LauncherView: View {
     @ObservedObject var viewModel: RecorderViewModel
 
     @StateObject private var selfPreview = SelfPreviewController()
+    @StateObject private var onboarding = OnboardingViewModel(permissions: PermissionsServiceLive())
 
     public init(viewModel: RecorderViewModel) {
         self.viewModel = viewModel
     }
 
-    /// Shown only as a tooltip on the footer's "Выход" item now (see `LauncherIdleView
-    /// .footerRow`) — the old always-visible "QREATA / 0.1.0" header row was removed
-    /// entirely per direct user feedback ("вот эта часть зачем? кучу места съедает"): it
-    /// was pure decoration costing ~26pt of the panel's already-tight vertical budget for
-    /// information nobody needed to see every time the panel was open.
     static let versionString = "Qreata 0.1.0"
 
     public var body: some View {
+        Group {
+            if onboarding.shouldShowOnboarding {
+                PermissionsOnboardingView(viewModel: onboarding)
+            } else {
+                recorderContent
+            }
+        }
+        .frame(width: LauncherWindowController.contentWidth, height: LauncherWindowController.contentHeight)
+        .background(Theme.Launcher.background)
+        // Permission cards update live while the panel is open (polled here) and also the
+        // instant the app regains focus — the common path for both camera/mic (TCC sheet)
+        // and screen recording (System Settings deep link) is the user granting access in
+        // another app/sheet, then switching back to Qreata.
+        .onAppear { onboarding.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            onboarding.refresh()
+        }
+        .onReceive(Timer.publish(every: 1.5, on: .main, in: .common).autoconnect()) { _ in
+            if onboarding.shouldShowOnboarding { onboarding.refresh() }
+        }
+    }
+
+    @ViewBuilder
+    private var recorderContent: some View {
         VStack(alignment: .leading, spacing: 0) {
             switch viewModel.phase {
             case .idle:
-                LauncherIdleView(viewModel: viewModel, selfPreview: selfPreview)
+                TellaLauncherView(viewModel: viewModel, selfPreview: selfPreview)
             case .preparing:
                 Text("Подготовка…")
                     .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 200)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(Theme.Spacing.md)
             case .recording:
                 // Transient: `LauncherWindowController` hides this whole window the moment
                 // `phase` becomes `.recording` — this frame renders, at most, for the single
                 // beat between that state change and the window actually ordering out.
-                Color.clear.frame(maxWidth: .infinity, minHeight: 200)
+                Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
             case .error(let message):
                 errorView(message: message)
             }
         }
-        .frame(width: LauncherWindowController.contentWidth, alignment: .leading)
-        .background(Theme.Launcher.background)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .onAppear {
             // Warm-start (perf fix): this used to be an AWAITED full `selfPreview.stop()`
             // — tear the preview's camera down completely before `CameraTrackRecorderLive`

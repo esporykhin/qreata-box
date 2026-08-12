@@ -125,4 +125,66 @@ final class OnboardingViewModelTests: XCTestCase {
 
         XCTAssertEqual(fake.openedSettingsFor, [.accessibility])
     }
+
+    // MARK: - First-run onboarding state machine
+
+    private func freshDefaults() -> UserDefaults {
+        UserDefaults(suiteName: "OnboardingViewModelTests.\(UUID().uuidString)")!
+    }
+
+    func test_shouldShowOnboarding_isTrue_beforeAnyRefresh() {
+        let sut = OnboardingViewModel(permissions: FakePermissionsChecking(), defaults: freshDefaults())
+
+        XCTAssertTrue(sut.shouldShowOnboarding)
+    }
+
+    func test_allOnboardingGranted_isFalse_whenAnyCardPermissionMissing() {
+        let fake = FakePermissionsChecking()
+        fake.states = [.screen: .granted, .camera: .granted, .microphone: .denied, .accessibility: .granted]
+        let sut = OnboardingViewModel(permissions: fake, defaults: freshDefaults())
+        sut.refresh()
+
+        XCTAssertFalse(sut.allOnboardingGranted)
+        XCTAssertTrue(sut.shouldShowOnboarding)
+    }
+
+    func test_shouldShowOnboarding_becomesFalse_onceAllThreeCardsGranted() {
+        let fake = FakePermissionsChecking()
+        fake.states = [.screen: .granted, .camera: .granted, .microphone: .granted, .accessibility: .denied]
+        let sut = OnboardingViewModel(permissions: fake, defaults: freshDefaults())
+
+        sut.refresh()
+
+        XCTAssertTrue(sut.allOnboardingGranted)
+        XCTAssertFalse(sut.shouldShowOnboarding)
+        XCTAssertTrue(sut.hasCompletedOnce)
+    }
+
+    func test_hasCompletedOnce_staysTrue_evenIfAPermissionIsLaterRevoked() {
+        let fake = FakePermissionsChecking()
+        fake.states = [.screen: .granted, .camera: .granted, .microphone: .granted, .accessibility: .denied]
+        let sut = OnboardingViewModel(permissions: fake, defaults: freshDefaults())
+        sut.refresh()
+        XCTAssertFalse(sut.shouldShowOnboarding)
+
+        fake.states[.camera] = .denied
+        sut.refresh()
+
+        XCTAssertFalse(sut.shouldShowOnboarding)
+        XCTAssertFalse(sut.allOnboardingGranted)
+    }
+
+    func test_hasCompletedOnce_persistsAcrossInstances_viaSharedDefaults() {
+        let defaults = freshDefaults()
+        let fake = FakePermissionsChecking()
+        fake.states = [.screen: .granted, .camera: .granted, .microphone: .granted, .accessibility: .denied]
+        let first = OnboardingViewModel(permissions: fake, defaults: defaults)
+        first.refresh()
+        XCTAssertTrue(first.hasCompletedOnce)
+
+        let second = OnboardingViewModel(permissions: FakePermissionsChecking(), defaults: defaults)
+
+        XCTAssertFalse(second.shouldShowOnboarding)
+        XCTAssertTrue(second.hasCompletedOnce)
+    }
 }

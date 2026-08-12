@@ -51,7 +51,9 @@ final class SelfPreviewController: ObservableObject {
     private var startGeneration = 0
 
     /// Non-nil (and running) only once `start(deviceID:)` has actually resolved a
-    /// device — `SelfPreviewLayerView` wraps this in an `AVCaptureVideoPreviewLayer`.
+    /// device. No longer used to build an `AVCaptureVideoPreviewLayer` (see
+    /// `compositedFrame`'s doc comment for why) — kept for callers that only need to know
+    /// a session exists.
     var captureSession: AVCaptureSession? { isRunning ? CameraSessionHubLive.shared.captureSession : nil }
 
     // MARK: - Virtual-background compositor (launcher preview)
@@ -74,10 +76,15 @@ final class SelfPreviewController: ObservableObject {
     private var lastMask: CIImage?
     private var frameIndex = 0
 
-    /// The current composited frame, published for `LauncherIdleView` to draw — non-nil
-    /// only while `effect` is set and at least one frame has been through the compositor.
-    /// `SelfPreviewLayerView` (the raw `AVCaptureVideoPreviewLayer` path) is used instead
-    /// whenever this is `nil`.
+    /// The current frame, published for the launcher's full-bleed video layer to draw —
+    /// composited through the virtual-background pipeline when an `effect` is set, or the
+    /// raw camera frame otherwise. Deliberately just a `CGImage` drawn via `Image
+    /// (decorative:)`/a plain `CALayer`, NOT an `AVCaptureVideoPreviewLayer` attached
+    /// directly to `CameraSessionHubLive`'s session — a second live consumer of that
+    /// capture graph's output connections is exactly the class of bug that starved the
+    /// recording bubble of frames mid-recording before (see `CameraSessionHubLive`'s doc
+    /// comment); reading frames through the hub's existing `frameHandler` callback instead
+    /// keeps the capture graph itself untouched by this preview.
     @Published private(set) var compositedFrame: CGImage?
 
     /// Selects (or clears) the virtual-background effect applied to the preview — called
@@ -229,30 +236,38 @@ final class SelfPreviewController: ObservableObject {
         await CameraSessionHubLive.shared.stop()
     }
 
-    /// Composites one live frame through the same `CameraEffectCompositor.apply(...)` +
-    /// `PersonSegmentationLive` pipeline `CameraPreviewWindowController` uses for the live
-    /// recording bubble — see this type's "Virtual-background compositor" doc comment.
-    /// A no-op whenever no effect is selected (the raw `AVCaptureVideoPreviewLayer` handles
-    /// that case on its own) or a previous frame is still being composited (backpressure:
-    /// drop rather than queue).
+    /// Processes one live frame from the hub's `frameHandler` into `compositedFrame` —
+    /// through `CameraEffectCompositor.apply(...)` + `PersonSegmentationLive` when an
+    /// `effect` is selected (same pipeline `CameraPreviewWindowController` uses for the
+    /// live recording bubble), or as a plain passthrough `CGImage` otherwise, so the
+    /// full-bleed launcher preview always has a frame to draw without ever touching
+    /// `AVCaptureVideoPreviewLayer`/the capture session's own connections. A no-op while a
+    /// previous frame is still being processed (backpressure: drop rather than queue).
     private func process(_ pixelBuffer: CVPixelBuffer) {
-        guard let effect, !isProcessingFrame else { return }
+        guard !isProcessingFrame else { return }
         isProcessingFrame = true
         frameIndex += 1
-        let recomputeMask = lastMask == nil || frameIndex.isMultiple(of: 2)
-        let input = UncheckedSendableBox((pixelBuffer: pixelBuffer, effect: effect,
+        let currentEffect = effect
+        let recomputeMask = currentEffect != nil && (lastMask == nil || frameIndex.isMultiple(of: 2))
+        let input = UncheckedSendableBox((pixelBuffer: pixelBuffer, effect: currentEffect,
                                           cachedMask: lastMask, seg: segmentation))
         let context = ciContext
 
         frameProcessingQueue.async { [weak self] in
             let (pixelBuffer, effect, cachedMask, seg) = input.value
-            var mask = cachedMask
-            if recomputeMask {
-                mask = seg.mask(for: pixelBuffer)
-            }
             let source = CIImage(cvPixelBuffer: pixelBuffer)
-            let composed = CameraEffectCompositor.apply(effect, to: source, mask: mask)
-            let cgImage = context.createCGImage(composed, from: composed.extent)
+            var mask = cachedMask
+            let output: CIImage
+            if let effect {
+                if recomputeMask {
+                    mask = seg.mask(for: pixelBuffer)
+                }
+                output = CameraEffectCompositor.apply(effect, to: source, mask: mask)
+            } else {
+                mask = nil
+                output = source
+            }
+            let cgImage = context.createCGImage(output, from: output.extent)
 
             Task { @MainActor in
                 guard let self else { return }
@@ -265,27 +280,4 @@ final class SelfPreviewController: ObservableObject {
         }
     }
 
-}
-
-/// Hosts an `AVCaptureVideoPreviewLayer` bound to `session` as the view's own layer, via
-/// `NSViewRepresentable` — the launcher-panel counterpart to `CameraPreviewWindowController`'s
-/// own preview layer, `PreviewPlayerView.PlayerLayerView`'s `AVPlayerLayer` sibling.
-struct SelfPreviewLayerView: NSViewRepresentable {
-    let session: AVCaptureSession
-
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        view.wantsLayer = true
-        let layer = AVCaptureVideoPreviewLayer(session: session)
-        layer.videoGravity = .resizeAspectFill
-        view.layer = layer
-        return view
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        guard let layer = nsView.layer as? AVCaptureVideoPreviewLayer else { return }
-        if layer.session !== session {
-            layer.session = session
-        }
-    }
 }
