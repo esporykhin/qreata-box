@@ -30,15 +30,15 @@ struct RecordingsMenuButton: View {
             }
         } label: {
             Text("Мои записи")
-                .font(.system(size: 13))
+                .font(.system(size: 11))
                 .foregroundStyle(Theme.Launcher.textMuted)
                 .underline(isHovering)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 6)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .frame(height: 34)
+        .frame(height: 24)
         .onHover { isHovering = $0 }
     }
 

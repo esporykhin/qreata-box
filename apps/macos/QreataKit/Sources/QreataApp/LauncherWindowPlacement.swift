@@ -47,24 +47,31 @@ enum LauncherWindowPlacement {
         }
     }
 
-    /// Shifts `rect` so it sits fully inside `screen`, preserving `rect`'s size — unless
-    /// `rect` is itself larger than `screen` along an axis, in which case it's pinned to that
-    /// screen's origin on that axis (there's no shift that would make an oversized rect fit).
+    /// Shifts `rect` so it sits fully inside `screen`, preserving `rect`'s size on an axis
+    /// where it already fits — but when `rect` is itself larger than `screen` along an axis
+    /// (a saved frame from a taller/wider screen that no longer applies, e.g. a stale
+    /// pre-redesign frame from before the panel shrank), that axis's size is clamped DOWN to
+    /// the screen's size and pinned to that screen's origin on that axis, so the resolved
+    /// rect is always fully containable — never just "pinned but still overhanging".
     private static func clamp(_ rect: CGRect, to screen: CGRect) -> CGRect {
+        var size = rect.size
+        size.width = min(size.width, screen.width)
+        size.height = min(size.height, screen.height)
+
         var origin = rect.origin
 
         if rect.width >= screen.width {
             origin.x = screen.minX
         } else {
-            origin.x = min(max(rect.minX, screen.minX), screen.maxX - rect.width)
+            origin.x = min(max(rect.minX, screen.minX), screen.maxX - size.width)
         }
 
         if rect.height >= screen.height {
             origin.y = screen.minY
         } else {
-            origin.y = min(max(rect.minY, screen.minY), screen.maxY - rect.height)
+            origin.y = min(max(rect.minY, screen.minY), screen.maxY - size.height)
         }
 
-        return CGRect(origin: origin, size: rect.size)
+        return CGRect(origin: origin, size: size)
     }
 }

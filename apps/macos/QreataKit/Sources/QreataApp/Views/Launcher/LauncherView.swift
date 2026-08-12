@@ -74,17 +74,17 @@ public struct LauncherView: View {
     private var titleRow: some View {
         HStack {
             Text("QREATA")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 10, weight: .semibold))
                 .tracking(1.2)
                 .foregroundStyle(Theme.Launcher.textMuted)
             Spacer()
             Text("0.1.0")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(Theme.Launcher.textMuted)
         }
-        .padding(.horizontal, Theme.Spacing.md)
-        .padding(.top, Theme.Spacing.md)
-        .padding(.bottom, 4)
+        .frame(height: 18)
+        .padding(.horizontal, LauncherIdleView.outerPadding)
+        .padding(.top, LauncherIdleView.outerPadding)
     }
 
     @ViewBuilder
