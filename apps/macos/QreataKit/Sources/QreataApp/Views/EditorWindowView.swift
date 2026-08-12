@@ -59,7 +59,7 @@ public struct EditorWindowView: View {
                 .background(Theme.editorBackground)
 
                 EffectsPanelView(viewModel: viewModel, transcription: transcriptionViewModel, player: player)
-                    .frame(width: 320)
+                    .frame(width: 340)
             }
         }
         .frame(minWidth: 900, minHeight: 600)

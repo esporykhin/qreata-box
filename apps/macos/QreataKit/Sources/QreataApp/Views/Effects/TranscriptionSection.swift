@@ -2,16 +2,21 @@ import AppKit
 import Transcription
 import SwiftUI
 
-/// "Расшифровка" effects-panel card: shows background-transcription progress while it
-/// runs, a scrollable segment list (clicking a segment seeks the preview's playhead)
-/// once done, an error message on failure, or a "no mic track" notice. `player` is used
-/// only to seek on tap — the panel doesn't otherwise drive playback.
+/// "Транскрипт" tab content: shows background-transcription progress while it runs, a
+/// scrollable timestamped segment list (clicking a segment seeks the preview's
+/// playhead) once done, an error message on failure, or a "no mic track" notice.
+/// `player` is used only to seek on tap — the panel doesn't otherwise drive playback.
+///
+/// Un-carded (no `qreataSectionCard()` wrapper) since this is now the sole content of
+/// its own tab (`EditorPanelTab.transcript`), not one card competing for space among
+/// several — giving the segment list the full tab width and height to breathe, per the
+/// user's report that transcription belonged on its own tab.
 struct TranscriptionSection: View {
     @ObservedObject var transcription: TranscriptionViewModel
     let player: PlayerController
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+        VStack(alignment: .leading, spacing: Theme.Spacing.md) {
             Theme.sectionHeader("Расшифровка", icon: "text.bubble")
 
             if !transcription.hasMicTrack {
@@ -22,16 +27,21 @@ struct TranscriptionSection: View {
                 content
             }
         }
-        .qreataSectionCard()
     }
 
     @ViewBuilder
     private var content: some View {
         switch transcription.phase {
         case .idle:
-            Text("Расшифровка ещё не запущена")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+                Text("Расшифровка ещё не запущена")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button("Начать расшифровку") {
+                    transcription.start()
+                }
+                .buttonStyle(.qreataPrimary)
+            }
 
         case .running(let progress):
             // `WhisperKitEngineLive.transcribe` reports progress(0.05) right away, then

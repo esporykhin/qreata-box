@@ -26,12 +26,22 @@ struct CameraSection: View {
             Toggle("Включить", isOn: cameraEnabledBinding)
 
             if let camera = viewModel.state.cameraLayer, camera.enabled {
+                // Root cause of Defect 2's clipping: this picker used to render its
+                // "Форма" label inline (the default for a non-`.labelsHidden()` macOS
+                // `Picker`) AND spell out "Прямоугольник" in full — together the widest
+                // row in the whole panel, wide enough to overflow past the panel's right
+                // edge at both 320pt and 340pt. `.labelsHidden()` (already used by every
+                // other segmented picker in this panel — see `BackgroundSection`) plus a
+                // same-length abbreviation as "Скругл." fixes it without losing meaning
+                // (a shape picker's own segment icons/labels are self-explanatory next
+                // to the "Форма" section header two lines up).
                 Picker("Форма", selection: cameraShapeBinding) {
                     Text("Кружок").tag(CameraShape.circle)
                     Text("Скругл.").tag(CameraShape.rounded)
-                    Text("Прямоугольник").tag(CameraShape.square)
+                    Text("Прямоуг.").tag(CameraShape.square)
                 }
                 .pickerStyle(.segmented)
+                .labelsHidden()
 
                 HStack {
                     Text("Размер")

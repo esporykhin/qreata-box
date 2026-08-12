@@ -438,22 +438,26 @@ final class CameraPreviewWindowController {
         return pickerPanel
     }
 
-    /// Anchors the picker just above the bubble panel (the bubble itself defaults to the
-    /// bottom-right of the screen — see `positionBottomRight` — so "above" is almost always
-    /// the direction with room), horizontally aligned to the bubble's left edge, clamped to
-    /// stay fully on-screen either way. Being a separate window, nothing here can ever clip
-    /// its content — the clamping is purely about not drifting off the visible screen area.
+    /// Anchors the picker directly adjacent to the bubble panel — above/below/left/right,
+    /// whichever side actually has room (the bubble can be dragged anywhere via
+    /// `isMovableByWindowBackground`, so it's never safe to assume "above" always fits —
+    /// root cause of the "выбор фона... появляется где-то хуй пойми где" report when the
+    /// bubble sat close to a screen edge) — then clamped fully on-screen. All the actual
+    /// math lives in `BackgroundPickerPlacement.origin(...)`, a pure function with no
+    /// AppKit dependency, unit-tested independently including edge-of-screen cases; this
+    /// method only converts AppKit types (`NSPanel`/`NSScreen`) to/from the plain
+    /// `CGRect`/`CGSize`/`CGPoint` that function takes. Falls back to the bubble's own
+    /// origin when it isn't yet associated with any screen (shouldn't happen in
+    /// practice — `showBackgroundPicker()` only runs while the bubble is already
+    /// on-screen — but keeps this total rather than a no-op).
     private func positionBackgroundPicker(_ pickerPanel: NSPanel, anchorTo bubblePanel: NSPanel, size: NSSize) {
-        let bubbleFrame = bubblePanel.frame
-        let gap: CGFloat = 8
-        var origin = NSPoint(x: bubbleFrame.minX, y: bubbleFrame.maxY + gap)
-        if let screenFrame = bubblePanel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame {
-            origin.x = min(max(origin.x, screenFrame.minX + 8), screenFrame.maxX - size.width - 8)
-            if origin.y + size.height > screenFrame.maxY {
-                origin.y = screenFrame.maxY - size.height - 8
-            }
-            origin.y = max(origin.y, screenFrame.minY + 8)
+        guard let screenFrame = bubblePanel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame else {
+            pickerPanel.setFrameOrigin(bubblePanel.frame.origin)
+            return
         }
+        let origin = BackgroundPickerPlacement.origin(bubbleFrame: bubblePanel.frame,
+                                                       pickerSize: size,
+                                                       screenVisibleFrame: screenFrame)
         pickerPanel.setFrameOrigin(origin)
     }
 
