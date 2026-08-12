@@ -55,6 +55,10 @@ public final class CameraSessionHubLive {
     private var currentDeviceID: String?
     private var movieOutput: AVCaptureMovieFileOutput?
     private var startGeneration = 0
+    /// Structural immutability backstop — see `CaptureGraphLock`'s doc comment. Locked by
+    /// `CameraTrackRecorderLive` for the entire span a recording is in progress; both
+    /// `reconfigure` and `stop` below refuse to touch the session's graph while locked.
+    private var graphLock = CaptureGraphLock()
 
     public private(set) var isRunning = false
     public private(set) var authorization: CameraHubAuthorization = .unknown
@@ -72,6 +76,40 @@ public final class CameraSessionHubLive {
     public var captureSession: AVCaptureSession? { isRunning ? session : nil }
 
     private init() {}
+
+    /// Locks the session graph against any further `beginConfiguration`/`addOutput`/
+    /// `removeOutput`/`addInput`/`removeInput` (or preview-layer construction) — called by
+    /// `CameraTrackRecorderLive.beginRecording` right before `output.startRecording`, so the
+    /// window during which the graph must stay immutable starts exactly when AVFoundation
+    /// actually begins writing, not merely when `start()` was called.
+    public func lockGraphForRecording() {
+        graphLock.lockForRecording()
+        FileLog.log("CameraSessionHubLive.lockGraphForRecording: capture graph locked")
+    }
+
+    /// Unlocks the session graph — called once a recording has fully stopped, or a start
+    /// attempt failed before ever locking (idempotent either way).
+    public func unlockGraphForRecording() {
+        graphLock.unlockAfterRecording()
+        FileLog.log("CameraSessionHubLive.unlockGraphForRecording: capture graph unlocked")
+    }
+
+    /// The single choke point every graph-mutating call in this type goes through first.
+    /// Internal (not private) so `RecorderTests` can exercise this exact guard — the one
+    /// that proves an effect toggle (or any other caller) cannot mutate the session graph
+    /// while a recording is in progress — without needing real camera hardware. Returns
+    /// `false` (and refuses LOUDLY, repeatedly, via `FileLog` — deliberately NOT
+    /// `assertionFailure`/`precondition`, which would abort the process; this must degrade
+    /// to "recording keeps working, mutation just doesn't happen" even in production, not
+    /// crash the app) instead of ever letting the caller proceed.
+    @discardableResult
+    func assertGraphMutationAllowed(_ label: String) -> Bool {
+        guard graphLock.mayMutate else {
+            FileLog.log("CameraSessionHubLive.\(label): REFUSED — capture graph is locked for an in-progress recording")
+            return false
+        }
+        return true
+    }
 
     /// Idempotent, fire-and-forget warm start — call as soon as the camera is known to be
     /// wanted (the launcher panel appearing) so device negotiation is paid BEFORE
@@ -153,6 +191,9 @@ public final class CameraSessionHubLive {
     /// `attachMovieOutput()` is just a property read — no graph reconfiguration, no
     /// negotiation, no seconds-long stall.
     private func reconfigure(device: AVCaptureDevice, deviceID: String?) async throws {
+        guard assertGraphMutationAllowed("reconfigure") else {
+            throw RecordingError.deviceUnavailable("камера: session graph locked (recording in progress)")
+        }
         let input = try AVCaptureDeviceInput(device: device)
         let previousInput = currentInput
         currentInput = input
@@ -249,6 +290,7 @@ public final class CameraSessionHubLive {
     /// opens it (mirrors `SelfPreviewController.stop()`'s old contract) can rely on it.
     public func stop() async {
         guard isRunning else { return }
+        guard assertGraphMutationAllowed("stop") else { return }
         isRunning = false
         let input = currentInput
         currentInput = nil
