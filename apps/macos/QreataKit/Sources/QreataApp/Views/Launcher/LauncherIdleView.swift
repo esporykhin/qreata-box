@@ -4,37 +4,50 @@ import Recorder
 import SwiftUI
 
 /// The idle-state content of the Loom-style launcher panel (`LauncherView`): a live
-/// self-preview, a full-width "Записать" capsule button, a settings card grouping every
-/// recording option, and a footer with "Открыть проект…"/"Выход". Every row's height is
-/// driven purely by its content — no fixed window size clips it (see
-/// `LauncherWindowController`, which measures and resizes the panel to fit this view).
+/// self-preview (raw camera, or composited through the chosen virtual background — see
+/// `SelfPreviewController`), a full-width "Записать" button, four labelled setting groups
+/// ("ИСТОЧНИК" / "КАМЕРА" / "ЗВУК" / "ЗАПИСЬ"), and a footer with "Мои записи"/"Выход".
+/// Visuals follow `Theme.Launcher` — the flat/light design system mirrored from
+/// `apps/web/app/globals.css` (cream background, solid white cards, flat accent fills, no
+/// gradients). Every row's height is driven purely by its content — no fixed window size
+/// clips it (see `LauncherWindowController`, which measures and resizes the panel to fit
+/// this view).
 struct LauncherIdleView: View {
     @ObservedObject var viewModel: RecorderViewModel
     @ObservedObject var selfPreview: SelfPreviewController
-    let onOpenExistingProject: () -> Void
 
     @State private var cameras: [CaptureDevice] = []
     @State private var microphones: [CaptureDevice] = []
     @State private var displays: [DisplayInfo] = []
 
     private static let previewWidth: CGFloat = 328
-    private static let previewHeight: CGFloat = 184
+    private static let previewHeight: CGFloat = previewWidth * 9 / 16
+    private static let cameraOffRowHeight: CGFloat = 44
+    private static let outerPadding: CGFloat = 18
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: Theme.Launcher.Spacing.sectionGap) {
             selfPreviewArea
 
             recordButton
 
-            settingsCard
+            VStack(spacing: Theme.Launcher.Spacing.sectionGap) {
+                sourceSection
+                cameraSection
+                soundSection
+                recordingSection
+            }
 
             footerRow
         }
-        .padding(16)
+        .padding(Self.outerPadding)
         .onAppear {
             cameras = DeviceCatalog.cameras()
             microphones = DeviceCatalog.microphones()
             Task { await loadDisplays() }
+        }
+        .onChange(of: viewModel.cameraBackground) { _, newValue in
+            selfPreview.setEffect(newValue)
         }
     }
 
@@ -49,22 +62,15 @@ struct LauncherIdleView: View {
                     .fill(Color.white)
                     .frame(width: 12, height: 12)
                 Text("Записать")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
                 if isPreparing {
                     ProgressView()
                         .controlSize(.small)
                         .tint(.white)
                 }
             }
-            .frame(maxWidth: .infinity)
-            .frame(height: 46)
-            .background(Theme.accent)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.launcherPrimary)
         .disabled(isPreparing)
-        .opacity(isPreparing ? 0.7 : 1)
         .keyboardShortcut(.defaultAction)
         .help(isPreparing ? "Подготовка…" : "Записать")
         .accessibilityLabel(isPreparing ? "Подготовка…" : "Записать")
@@ -79,128 +85,155 @@ struct LauncherIdleView: View {
 
     @ViewBuilder
     private var selfPreviewArea: some View {
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .fill(Theme.canvasBackground)
-            .frame(width: Self.previewWidth, height: Self.previewHeight)
-            .overlay {
-                if !viewModel.cameraEnabled {
-                    cameraOffPlaceholder
-                } else if selfPreview.authorization == .denied {
-                    cameraNoAccessPlaceholder
-                } else if let session = selfPreview.captureSession {
-                    SelfPreviewLayerView(session: session)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                } else {
-                    ProgressView()
+        if !viewModel.cameraEnabled {
+            cameraOffRow
+        } else {
+            // The preview itself stays a neutral dark surface regardless of the panel's
+            // light theme — it's showing live camera video, which needs its own dark
+            // "screen" the way a viewfinder does, not a cream card. Only its chrome
+            // (radius, border) follows the design system.
+            RoundedRectangle(cornerRadius: Theme.Launcher.Radius.card, style: .continuous)
+                .fill(Color(hex: "#111114"))
+                .frame(width: Self.previewWidth, height: Self.previewHeight)
+                .overlay {
+                    if selfPreview.authorization == .denied {
+                        cameraNoAccessPlaceholder
+                    } else if let composited = selfPreview.compositedFrame {
+                        // Virtual-background effect active — composited through the same
+                        // `CameraEffectCompositor`/`PersonSegmentationLive` pipeline the
+                        // live recording bubble uses (see `SelfPreviewController`), so what
+                        // the user sees here is what actually gets recorded.
+                        Image(decorative: composited, scale: 1)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                    } else if let session = selfPreview.captureSession {
+                        SelfPreviewLayerView(session: session)
+                    } else {
+                        ProgressView()
+                    }
                 }
-            }
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Launcher.Radius.card, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Launcher.Radius.card, style: .continuous)
+                        .strokeBorder(Theme.Launcher.line, lineWidth: 1)
+                )
+        }
     }
 
-    private var cameraOffPlaceholder: some View {
-        VStack(spacing: 8) {
+    /// Compact placeholder shown instead of the full 16:9 preview box when the camera is
+    /// off — a huge empty rectangle with nothing in it read as broken/amateur.
+    private var cameraOffRow: some View {
+        HStack(spacing: 10) {
             Image(systemName: "video.slash")
-                .font(.system(size: 22))
-                .foregroundStyle(.tertiary)
+                .font(.system(size: 14))
+                .foregroundStyle(Theme.Launcher.textMuted)
             Text("Камера выключена")
                 .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.Launcher.textMuted)
+            Spacer()
             Button("Включить") {
                 viewModel.cameraEnabled = true
             }
-            .buttonStyle(.qreataSecondary)
+            .buttonStyle(.launcherSecondary)
             .controlSize(.small)
             .fixedSize()
         }
+        .padding(.horizontal, 12)
+        .frame(height: Self.cameraOffRowHeight)
+        .background(Theme.Launcher.surface)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Launcher.Radius.control, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Launcher.Radius.control, style: .continuous)
+                .strokeBorder(Theme.Launcher.line, lineWidth: 1)
+        )
     }
 
     private var cameraNoAccessPlaceholder: some View {
         VStack(spacing: 8) {
             Image(systemName: "video.slash")
                 .font(.system(size: 22))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.white.opacity(0.5))
             Text("Нет доступа к камере")
                 .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.white.opacity(0.7))
             Button("Открыть настройки") {
                 PermissionsServiceLive().openSettings(for: .camera)
             }
-            .buttonStyle(.qreataSecondary)
+            .buttonStyle(.launcherSecondary)
             .controlSize(.small)
             .fixedSize()
         }
-        .padding(.horizontal, Theme.Spacing.md)
+        .padding(.horizontal, 16)
     }
 
-    // MARK: - Settings card
+    // MARK: - Section groups
 
-    private var settingsCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private var sourceSection: some View {
+        LauncherSectionCard(title: "ИСТОЧНИК") {
             LauncherSettingsRow(label: "Экран") {
-                Picker("", selection: $viewModel.selectedDisplayID) {
-                    ForEach(displays, id: \.displayID) { display in
-                        Text(display.name).tag(Optional(display.displayID))
-                    }
-                }
-                .labelsHidden()
-                .controlSize(.small)
-                .qreataPickerChrome()
+                LauncherMenuField(
+                    items: displays.map { .init(Optional($0.displayID), $0.name) },
+                    selection: $viewModel.selectedDisplayID,
+                    placeholder: "Нет дисплеев"
+                )
             }
+        }
+    }
 
-            Theme.separator
-
+    private var cameraSection: some View {
+        LauncherSectionCard(title: "КАМЕРА") {
             LauncherSettingsRow(label: "Камера") {
                 Toggle("", isOn: $viewModel.cameraEnabled)
                     .labelsHidden()
                     .toggleStyle(.switch)
-                    .tint(Theme.accent)
+                    .tint(Theme.Launcher.accent)
             }
             if viewModel.cameraEnabled {
+                Theme.Launcher.separator
                 devicePicker(devices: cameras, selection: $viewModel.selectedCameraID)
                 cameraBackgroundRow
             }
+        }
+    }
 
-            Theme.separator
-
+    private var soundSection: some View {
+        LauncherSectionCard(title: "ЗВУК") {
             LauncherSettingsRow(label: "Микрофон") {
                 Toggle("", isOn: $viewModel.micEnabled)
                     .labelsHidden()
                     .toggleStyle(.switch)
-                    .tint(Theme.accent)
+                    .tint(Theme.Launcher.accent)
             }
             if viewModel.micEnabled {
+                Theme.Launcher.separator
                 devicePicker(devices: microphones, selection: $viewModel.selectedMicID)
             }
+        }
+    }
 
-            Theme.separator
-
+    private var recordingSection: some View {
+        LauncherSectionCard(title: "ЗАПИСЬ") {
             LauncherSettingsRow(label: "Качество") {
-                Picker("", selection: $viewModel.preset) {
-                    ForEach(QualityPreset.allCases, id: \.self) { preset in
-                        Text(presetLabel(preset)).tag(preset)
-                    }
-                }
-                .labelsHidden()
-                .controlSize(.small)
-                .qreataPickerChrome()
+                LauncherMenuField(
+                    items: QualityPreset.allCases.map { .init($0, presetLabel($0)) },
+                    selection: $viewModel.preset
+                )
             }
-
+            Theme.Launcher.separator
             LauncherSettingsRow(label: "Курсор") {
                 Toggle("", isOn: $viewModel.cursorEnabled)
                     .labelsHidden()
                     .toggleStyle(.switch)
-                    .tint(Theme.accent)
+                    .tint(Theme.Launcher.accent)
             }
         }
-        .padding(12)
-        .background(Theme.sidebarBackground)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sectionCard, style: .continuous))
     }
 
     // MARK: - Footer
 
     private var footerRow: some View {
         HStack {
-            FooterLinkButton(title: "Открыть проект…", action: onOpenExistingProject)
+            RecordingsMenuButton(viewModel: viewModel)
             Spacer()
             FooterLinkButton(title: "Выход") {
                 NSApplication.shared.terminate(nil)
@@ -213,7 +246,7 @@ struct LauncherIdleView: View {
 
     private enum CameraBackgroundKind: Hashable { case none, blur, color }
 
-    private static let cameraBackgroundColorPresets = ["#141418", "#0F172A", "#F43F5E", "#FFFFFF", "#1E293B"]
+    private static let cameraBackgroundColorPresets = ["#191919", "#0F172A", "#F43F5E", "#FFFFFF", "#1E293B"]
 
     private var cameraBackgroundRow: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -225,25 +258,28 @@ struct LauncherIdleView: View {
             case .none: EmptyView()
             case .blur:
                 HStack {
-                    Text("Интенсивность").font(.caption2).foregroundStyle(.secondary)
+                    Text("Интенсивность")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.Launcher.textMuted)
                     Slider(value: cameraBlurIntensityBinding, in: 0.3...1.0, step: 0.05)
+                        .tint(Theme.Launcher.accent)
                 }
-                .padding(.leading, Theme.Spacing.md)
+                .padding(.leading, 16)
             case .color:
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     ForEach(Self.cameraBackgroundColorPresets, id: \.self) { hex in
                         cameraBackgroundColorSwatch(hex)
                     }
                 }
-                .padding(.leading, Theme.Spacing.md)
+                .padding(.leading, 16)
             }
         }
     }
 
     /// Custom capsule segmented control — the system `.pickerStyle(.segmented)` renders in
     /// system blue, which clashes with the brand rose everywhere else in this panel; this
-    /// matches the accent instead (selected segment filled `Theme.accent`, unselected
-    /// transparent with a dim label).
+    /// matches the accent instead (selected segment filled `Theme.Launcher.accent`,
+    /// unselected transparent with a muted label).
     private var cameraBackgroundSegmentedControl: some View {
         HStack(spacing: 2) {
             cameraBackgroundSegment(title: "Нет", kind: .none)
@@ -251,8 +287,9 @@ struct LauncherIdleView: View {
             cameraBackgroundSegment(title: "Цвет", kind: .color)
         }
         .padding(3)
-        .background(Color.white.opacity(0.06))
+        .background(Theme.Launcher.background)
         .clipShape(Capsule())
+        .overlay(Capsule().strokeBorder(Theme.Launcher.line, lineWidth: 1))
     }
 
     private func cameraBackgroundSegment(title: String, kind: CameraBackgroundKind) -> some View {
@@ -262,10 +299,10 @@ struct LauncherIdleView: View {
         } label: {
             Text(title)
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(selected ? .white : .white.opacity(0.65))
+                .foregroundStyle(selected ? .white : Theme.Launcher.textMuted)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
-                .background(selected ? Theme.accent : Color.clear)
+                .background(selected ? Theme.Launcher.accent : Color.clear)
                 .clipShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -278,10 +315,11 @@ struct LauncherIdleView: View {
         } label: {
             Circle()
                 .fill(Color(hex: hex))
-                .frame(width: 24, height: 24)
+                .frame(width: 26, height: 26)
                 .overlay(
                     Circle()
-                        .stroke(selected ? Theme.accent : Color.white.opacity(0.2), lineWidth: selected ? 2 : 1)
+                        .stroke(selected ? Theme.Launcher.textPrimary : Theme.Launcher.line,
+                                lineWidth: selected ? 2 : 1)
                 )
         }
         .buttonStyle(.plain)
@@ -333,15 +371,11 @@ struct LauncherIdleView: View {
 
     private func devicePicker(devices: [CaptureDevice], selection: Binding<String?>) -> some View {
         LauncherSettingsRow(label: "Устройство", indented: true) {
-            Picker("", selection: selection) {
-                Text("По умолчанию").tag(String?.none)
-                ForEach(devices) { device in
-                    Text(device.name).tag(String?.some(device.id))
-                }
-            }
-            .labelsHidden()
-            .controlSize(.small)
-            .qreataPickerChrome()
+            LauncherMenuField(
+                items: [LauncherMenuField<String?>.Item(nil, "По умолчанию")]
+                    + devices.map { .init($0.id, $0.name) },
+                selection: selection
+            )
         }
     }
 
@@ -355,10 +389,9 @@ struct LauncherIdleView: View {
     }
 }
 
-/// One label+control row in the launcher's settings card — the single reusable building
-/// block every settings row goes through (`LauncherIdleView.settingsCard`), so spacing and
-/// alignment can't drift row to row. `indented` pushes "Устройство"/"Фон камеры" sub-rows
-/// in under their parent toggle by `Theme.Spacing.md`.
+/// One label+control row inside a `LauncherSectionCard` — the single reusable building
+/// block every settings row goes through, so spacing and alignment can't drift row to row.
+/// `indented` pushes "Устройство"/"Фон камеры" sub-rows in under their parent toggle.
 struct LauncherSettingsRow<Content: View>: View {
     let label: String
     var indented: Bool = false
@@ -368,33 +401,44 @@ struct LauncherSettingsRow<Content: View>: View {
         HStack(spacing: 0) {
             Text(label)
                 .font(.system(size: indented ? 12 : 13))
-                .foregroundStyle(indented ? .white.opacity(0.62) : .white.opacity(0.92))
+                .foregroundStyle(indented ? Theme.Launcher.textMuted : Theme.Launcher.textPrimary)
             Spacer(minLength: 12)
             content()
-                .frame(maxWidth: 190, alignment: .trailing)
+                .frame(maxWidth: 200, alignment: .trailing)
         }
-        .padding(.leading, indented ? Theme.Spacing.md : 0)
+        .frame(minHeight: 34)
+        .padding(.leading, indented ? 16 : 0)
     }
 }
 
-/// Wraps a `Picker` with brand chrome — `.menu` style (never the default `.automatic`,
-/// which can render as a bare-text control with no visible affordance), a white tint so
-/// the disclosure/value reads clearly against the dark panel, and a subtle rounded
-/// background so it reads as a control rather than plain text sitting in the row.
-private extension View {
-    func qreataPickerChrome() -> some View {
-        self
-            .pickerStyle(.menu)
-            .tint(.white)
-            .padding(.horizontal, 8)
-            .frame(height: 28)
-            .background(Color.white.opacity(0.06))
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+/// One labelled settings group ("ИСТОЧНИК" / "КАМЕРА" / "ЗВУК" / "ЗАПИСЬ") — an uppercase,
+/// tracked, muted section label above its own solid-white card, replacing the single flat
+/// dark settings card every row used to be crammed into.
+private struct LauncherSectionCard<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Theme.Launcher.sectionLabel(title)
+                .padding(.leading, 2)
+
+            VStack(alignment: .leading, spacing: 6) {
+                content()
+            }
+            .padding(14)
+            .background(Theme.Launcher.surface)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Launcher.Radius.card, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.Launcher.Radius.card, style: .continuous)
+                    .strokeBorder(Theme.Launcher.line, lineWidth: 1)
+            )
+        }
     }
 }
 
-/// Footer link ("Открыть проект…" / "Выход") — a real, readable button (13pt, 70% white)
-/// with a hover highlight, replacing the earlier near-invisible tertiary-opacity text.
+/// Footer link ("Мои записи" / "Выход") — a real, readable button (13pt, muted text) with a
+/// hover underline, replacing the earlier near-invisible tertiary-opacity text.
 private struct FooterLinkButton: View {
     let title: String
     let action: () -> Void
@@ -404,11 +448,10 @@ private struct FooterLinkButton: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 13))
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(Theme.Launcher.textMuted)
+                .underline(isHovering)
                 .padding(.horizontal, 8)
                 .frame(height: 34)
-                .background(isHovering ? Color.white.opacity(0.08) : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }

@@ -1,7 +1,6 @@
 import AppKit
 import AVFoundation
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Loom-style launcher: the standalone launcher window's whole content (see
 /// `LauncherWindowController`, which hosts this in its own `NSPanel` — this used to be a
@@ -32,8 +31,7 @@ public struct LauncherView: View {
 
             switch viewModel.phase {
             case .idle:
-                LauncherIdleView(viewModel: viewModel, selfPreview: selfPreview,
-                                 onOpenExistingProject: openExistingProject)
+                LauncherIdleView(viewModel: viewModel, selfPreview: selfPreview)
             case .preparing:
                 Text("Подготовка…")
                     .foregroundStyle(.secondary)
@@ -49,7 +47,7 @@ public struct LauncherView: View {
             }
         }
         .frame(width: LauncherWindowController.contentWidth, alignment: .leading)
-        .background(Theme.editorBackground)
+        .background(Theme.Launcher.background)
         .onAppear {
             // The CRITICAL ordering (self-preview's camera fully released before a real
             // recording tries to claim it) goes through this awaited handoff, not the
@@ -78,11 +76,11 @@ public struct LauncherView: View {
             Text("QREATA")
                 .font(.system(size: 11, weight: .semibold))
                 .tracking(1.2)
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(Theme.Launcher.textMuted)
             Spacer()
             Text("0.1.0")
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(Theme.Launcher.textMuted)
         }
         .padding(.horizontal, Theme.Spacing.md)
         .padding(.top, Theme.Spacing.md)
@@ -94,19 +92,19 @@ public struct LauncherView: View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
             Text(message)
                 .font(.system(size: 12))
-                .foregroundStyle(Theme.danger)
+                .foregroundStyle(Theme.Launcher.danger)
 
             if viewModel.lastErrorKind == .permission {
                 Button("Открыть настройки") {
                     PermissionsServiceLive().openSettings(for: .screen)
                 }
-                .buttonStyle(.qreataSecondary)
+                .buttonStyle(.launcherSecondary)
             }
 
             Button("Записать") {
                 Task { await viewModel.startRecording() }
             }
-            .buttonStyle(.qreataPrimary)
+            .buttonStyle(.launcherPrimary)
         }
         .padding(.horizontal, Theme.Spacing.md)
         .padding(.vertical, Theme.Spacing.md)
@@ -123,21 +121,5 @@ public struct LauncherView: View {
             return
         }
         selfPreview.start(deviceID: viewModel.selectedCameraID)
-    }
-
-    private func openExistingProject() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Открыть"
-        if let qreataProjectType = UTType(filenameExtension: "qreataproj", conformingTo: .folder) {
-            panel.allowedContentTypes = [qreataProjectType]
-        }
-        // This is an `LSUIElement` (menu-bar-only) app, so without an explicit activation
-        // the panel can open behind other windows / not take key focus.
-        NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        viewModel.openEditorAfterStop?(url)
     }
 }

@@ -153,6 +153,12 @@ public final class RecorderViewModel: ObservableObject {
             .appendingPathComponent("Qreata")
     }
 
+    /// Where THIS view model's recordings actually land — `defaultProjectDirectory` unless
+    /// overridden at init (tests point it at a temp directory). Read by the launcher's "Мои
+    /// записи" list (`RecordingsLibrary.entries(in:)`) so it scans the same place recordings
+    /// are actually written, not a hardcoded `~/Movies/Qreata`.
+    public var projectsDirectory: URL { projectDirectory }
+
     public init(sessionFactory: @escaping (RecordingConfiguration) throws -> SessionHandle,
                 projectDirectory: URL = RecorderViewModel.defaultProjectDirectory,
                 now: @escaping () -> Date = Date.init) {

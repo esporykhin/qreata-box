@@ -58,7 +58,11 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
     /// measured height in `makePanel()`/`show()`.
     private static let placeholderHeight: CGFloat = 560
     private static let frameDefaultsKey = "launcherWindowFrame"
-    private static let cornerRadius: CGFloat = 16
+    /// `Theme.Launcher.Radius.window` — kept as its own constant (rather than referencing
+    /// `Theme` directly) since this file is a plain AppKit controller, not a SwiftUI view.
+    /// `fileprivate` (not `private`) so `RoundedCornerHostingView`, below in this same
+    /// file, can read it too.
+    fileprivate static let cornerRadius: CGFloat = 28
     /// Headroom kept below the window on short screens (menu bar clearance, Dock, etc.)
     /// when capping the content-driven height.
     private static let screenHeightMargin: CGFloat = 80
@@ -110,11 +114,22 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
                              defer: false)
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
+        // The panel follows the flat/light design system (`Theme.Launcher`, matching
+        // apps/web's globals.css) regardless of the system appearance — pinning
+        // `NSAppearance` to `.aqua` here keeps every native control hosted in this window
+        // (`LauncherMenuField`'s `Menu` popup included) consistently light/dark-on-white-
+        // text, whatever the user's system appearance actually is.
+        panel.appearance = NSAppearance(named: .aqua)
         panel.standardWindowButton(.closeButton)?.isHidden = true
         panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
         panel.standardWindowButton(.zoomButton)?.isHidden = true
         panel.isOpaque = false
         panel.backgroundColor = .clear
+        // Approximates the design system's window shadow (`Theme.Launcher.windowShadowColor`
+        // etc., "0 24px 64px rgba(15,23,42,0.10)") — AppKit's borderless-panel shadow isn't
+        // parameterized like a CSS box-shadow, so the system default soft shadow is used
+        // as the closest available match rather than hand-rolling a custom `CALayer` shadow
+        // (which `container.layer?.masksToBounds = true` below would clip anyway).
         panel.hasShadow = true
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -241,6 +256,6 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
 private final class RoundedCornerHostingView<Content: View>: NSHostingView<Content> {
     override func layout() {
         super.layout()
-        layer?.cornerRadius = 16
+        layer?.cornerRadius = LauncherWindowController.cornerRadius
     }
 }
