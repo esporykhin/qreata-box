@@ -114,7 +114,19 @@ struct LauncherRecordingView: View {
         }
     }
 
+    /// Confirms before discarding the current take, same as `performCancel` above — a
+    /// restart is just as destructive to the take-in-progress (it's cancelled outright,
+    /// see `RecorderViewModel.restartRecording()`) and deserves the same guard against an
+    /// accidental click.
     private func performRestart() {
+        let alert = NSAlert()
+        alert.messageText = "Начать запись заново?"
+        alert.informativeText = "Текущая запись будет удалена."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Начать заново")
+        alert.addButton(withTitle: "Отмена")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
         Task { await viewModel.restartRecording() }
     }
 

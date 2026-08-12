@@ -26,9 +26,6 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
     private let viewModel: RecorderViewModel
     private let cameraFrameMulticast: Multicast<CVPixelBuffer>
-    /// Notified whenever the window's visibility changes (shown/hidden) — lets
-    /// `StatusItemController` mirror the toggle state without polling.
-    var onVisibilityChange: ((Bool) -> Void)?
 
     init(viewModel: RecorderViewModel, cameraFrameMulticast: Multicast<CVPixelBuffer>) {
         self.viewModel = viewModel
@@ -53,12 +50,10 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         restoreOrDefaultPosition(panel)
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
-        onVisibilityChange?(true)
     }
 
     func hide() {
         panel?.orderOut(nil)
-        onVisibilityChange?(false)
     }
 
     private func makePanel() -> NSPanel {
@@ -93,20 +88,30 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         return panel
     }
 
-    /// First run (no saved frame yet): near the top-right of the main screen, close to
-    /// where the menu-bar icon that opens it lives.
+    /// First run (no saved frame yet) or the saved frame no longer lands anywhere reachable
+    /// (external display disconnected, resolution/arrangement changed since last quit): near
+    /// the top-right of the main screen, close to where the menu-bar icon that opens it
+    /// lives. Otherwise restores the saved frame, clamped fully onto whichever currently-
+    /// connected screen it overlaps — see `LauncherWindowPlacement.resolve`'s doc comment for
+    /// the off-screen-strand bug this guards against.
     private func restoreOrDefaultPosition(_ panel: NSPanel) {
-        if let saved = UserDefaults.standard.string(forKey: Self.frameDefaultsKey) {
-            let rect = NSRectFromString(saved)
-            if rect.width > 0, rect.height > 0 {
-                panel.setFrame(rect, display: false)
-                return
-            }
+        let saved = UserDefaults.standard.string(forKey: Self.frameDefaultsKey)
+            .map(NSRectFromString)
+            .flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil }
+        let resolved = LauncherWindowPlacement.resolve(
+            saved: saved,
+            screens: NSScreen.screens.map(\.visibleFrame),
+            defaultFor: Self.defaultRect(on: NSScreen.main))
+        panel.setFrame(resolved, display: false)
+    }
+
+    private static func defaultRect(on screen: NSScreen?) -> NSRect {
+        guard let screenFrame = screen?.visibleFrame else {
+            return NSRect(origin: .zero, size: Self.defaultSize)
         }
-        guard let screenFrame = NSScreen.main?.visibleFrame else { return }
         let origin = NSPoint(x: screenFrame.maxX - Self.defaultSize.width - 24,
                               y: screenFrame.maxY - Self.defaultSize.height - 40)
-        panel.setFrame(NSRect(origin: origin, size: Self.defaultSize), display: false)
+        return NSRect(origin: origin, size: Self.defaultSize)
     }
 
     private func persistFrame() {
