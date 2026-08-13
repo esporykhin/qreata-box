@@ -1,5 +1,22 @@
 import Foundation
 
+/// One restart the screen track made into a fresh file after ScreenCaptureKit's stream died
+/// mid-recording (see `ScreenTrackRecorderLive`'s `didStopWithError` handling) — `file` is
+/// the continuation's filename (sibling of `screenFile`), `startHostTime` the same host
+/// clock `ProjectManifest.screenStartHostTime` uses, stamped when the restarted stream's
+/// writer session actually began. Consumers that don't know this type (older manifests, or
+/// code that hasn't been taught to stitch continuations together yet) can ignore it — it's
+/// purely additive.
+public struct ScreenContinuation: Codable, Equatable {
+    public var file: String
+    public var startHostTime: Double
+
+    public init(file: String, startHostTime: Double) {
+        self.file = file
+        self.startHostTime = startHostTime
+    }
+}
+
 /// Schema for the `project.json` manifest inside a `.qreataproj` package.
 /// Model only — reading/writing the package on disk happens in the Recorder module (Plan 2).
 public struct ProjectManifest: Codable, Equatable {
@@ -23,11 +40,18 @@ public struct ProjectManifest: Codable, Equatable {
     public var micStartHostTime: Double?
     public var sessionStartHostTime: Double?
 
+    /// Additional screen segments recorded after the stream died and was automatically
+    /// restarted mid-recording (see `ScreenContinuation`'s doc comment) — `nil`/empty for
+    /// the overwhelming common case (no restart needed) and for every manifest written
+    /// before this field existed, both of which decode the same way.
+    public var screenContinuations: [ScreenContinuation]?
+
     public init(version: Int, createdAt: String, screenFile: String, cameraFile: String?,
                 micFile: String?, cursorFile: String?, durationSeconds: Double,
                 width: Int, height: Int, fps: Int,
                 screenStartHostTime: Double? = nil, cameraStartHostTime: Double? = nil,
-                micStartHostTime: Double? = nil, sessionStartHostTime: Double? = nil) {
+                micStartHostTime: Double? = nil, sessionStartHostTime: Double? = nil,
+                screenContinuations: [ScreenContinuation]? = nil) {
         self.version = version
         self.createdAt = createdAt
         self.screenFile = screenFile
@@ -42,6 +66,7 @@ public struct ProjectManifest: Codable, Equatable {
         self.cameraStartHostTime = cameraStartHostTime
         self.micStartHostTime = micStartHostTime
         self.sessionStartHostTime = sessionStartHostTime
+        self.screenContinuations = screenContinuations
     }
 
     /// Builds a manifest with the canonical asset filenames, using `nil` for disabled tracks.
@@ -51,7 +76,8 @@ public struct ProjectManifest: Codable, Equatable {
                                 screenStartHostTime: Double? = nil,
                                 cameraStartHostTime: Double? = nil,
                                 micStartHostTime: Double? = nil,
-                                sessionStartHostTime: Double? = nil) -> ProjectManifest {
+                                sessionStartHostTime: Double? = nil,
+                                screenContinuations: [ScreenContinuation] = []) -> ProjectManifest {
         ProjectManifest(version: 1, createdAt: now,
                         screenFile: "screen.mp4",
                         cameraFile: hasCamera ? "camera.mp4" : nil,
@@ -61,6 +87,7 @@ public struct ProjectManifest: Codable, Equatable {
                         screenStartHostTime: screenStartHostTime,
                         cameraStartHostTime: cameraStartHostTime,
                         micStartHostTime: micStartHostTime,
-                        sessionStartHostTime: sessionStartHostTime)
+                        sessionStartHostTime: sessionStartHostTime,
+                        screenContinuations: screenContinuations.isEmpty ? nil : screenContinuations)
     }
 }
