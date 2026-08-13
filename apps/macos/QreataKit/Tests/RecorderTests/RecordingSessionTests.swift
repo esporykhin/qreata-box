@@ -188,21 +188,22 @@ final class RecordingSessionTests: XCTestCase {
     }
 
     /// The fix-wave repro: the screen track's `stop()` throws (representing a stuck/failed
-    /// stop) — `stop()` must still attempt the other tracks, still persist the manifest and
-    /// cursor timeline for whatever files exist, and only then rethrow the first error,
-    /// instead of leaving the project directory without a `project.json` at all.
-    func testStopPersistsManifestForRemainingTracksThenRethrowsWhenATrackStopFails() async throws {
+    /// stop) — `stop()` must still attempt the other tracks and still persist the manifest
+    /// and cursor timeline for whatever files exist. Updated for the incident-driven fix
+    /// (`RecordingOutcomeAggregator`): since camera+mic DID succeed, this is now a
+    /// `.partial` verdict, not a hard failure — `stop()` must NOT throw (the old behavior,
+    /// asserted here before this fix, collapsed exactly this shape of failure into "the
+    /// whole recording is lost" even though most of it was fine) and must return the
+    /// project URL with `lastStopWarning` describing what went wrong.
+    func testStopPersistsManifestAndReturnsURLWithWarningWhenOneTrackFailsButOthersSucceed() async throws {
         let screen = FakeRecorder(); screen.failOnStop = true
         let camera = FakeRecorder(); let mic = FakeRecorder()
         let s = makeSession(camera: camera, mic: mic, screen: screen)
         try await s.start(projectURL: dir, dimensions: Dimensions(width: 1920, height: 1080))
 
-        do {
-            _ = try await s.stop()
-            XCTFail("expected throw")
-        } catch {
-            XCTAssertEqual(error as? RecordingError, .writerFailed("fake stop failed"))
-        }
+        let url = try await s.stop()
+        XCTAssertEqual(url, dir)
+        XCTAssertNotNil(s.lastStopWarning)
 
         XCTAssertTrue(screen.stopped)
         XCTAssertTrue(camera.stopped)
@@ -214,12 +215,31 @@ final class RecordingSessionTests: XCTestCase {
             atPath: dir.appendingPathComponent("cursor.json").path))
     }
 
+    /// A session with ONLY a screen track (no camera/mic) whose `stop()` fails has NOTHING
+    /// usable left — this is the one case that must still surface as an outright failure
+    /// (`RecordingStopVerdict.totalFailure`), not a partial success.
+    func testStopThrowsWhenTheOnlyTrackFails() async throws {
+        let screen = FakeRecorder(); screen.failOnStop = true
+        let s = makeSession(screen: screen)
+        try await s.start(projectURL: dir, dimensions: Dimensions(width: 1920, height: 1080))
+
+        do {
+            _ = try await s.stop()
+            XCTFail("expected throw")
+        } catch {
+            // A `.writerFailed` describing the sole track's failure should surface — exact
+            // message isn't load-bearing, only that it throws when nothing is usable.
+            XCTAssertNotNil(error as? RecordingError)
+        }
+    }
+
     /// Live repro #2 (via `FileLog`): `RecordingSession.stop()` hung with no further log
     /// output once it reached a track's `stop()` — that call itself had no timeout at all
     /// guarding it. `stop()` must now bound each track's `stop()` (6s, well under the 10s
-    /// bound asserted here), still attempt every remaining track, still persist the
-    /// manifest, and rethrow a timeout error — same overall contract as the
-    /// track-throws-synchronously case above, just for a track that never resolves at all.
+    /// bound asserted here) and still attempt every remaining track and still persist the
+    /// manifest. Since camera+mic succeed here, this is a `.partial` verdict — `stop()`
+    /// returns normally (with `lastStopWarning` set) instead of throwing, same updated
+    /// contract as the track-throws-synchronously case above.
     func testStopTimesOutAHangingTrackWithinBoundedTimeAndStillPersistsManifest() async throws {
         let screen = FakeRecorder(); screen.hangOnStop = true
         let camera = FakeRecorder(); let mic = FakeRecorder()
@@ -227,12 +247,9 @@ final class RecordingSessionTests: XCTestCase {
         try await s.start(projectURL: dir, dimensions: Dimensions(width: 1920, height: 1080))
 
         let started = Date()
-        do {
-            _ = try await s.stop()
-            XCTFail("expected throw (stop timeout)")
-        } catch {
-            // A timeout error should surface — exact message isn't load-bearing here.
-        }
+        let url = try await s.stop()
+        XCTAssertEqual(url, dir)
+        XCTAssertNotNil(s.lastStopWarning)
         let elapsed = Date().timeIntervalSince(started)
 
         XCTAssertLessThan(elapsed, 10, "a wedged track must not hang RecordingSession.stop()")

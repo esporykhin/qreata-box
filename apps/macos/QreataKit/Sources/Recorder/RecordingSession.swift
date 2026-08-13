@@ -143,6 +143,15 @@ public final class RecordingSession {
     /// scraping the log file.
     public private(set) var lastStartLatencyMillis: Double?
 
+    /// Set by the most recent `stop()` when its verdict was `.partial` (some usable media,
+    /// some not) — a Russian message describing which track(s) fell short, e.g. "Экран
+    /// записался только до 6:20 — запись прервалась. Камера записана целиком. Звук записан
+    /// целиком." `nil` after a clean stop (`.success`) or when `stop()` hasn't run yet.
+    /// `SessionHandleLive`/`RecorderViewModel` read this to show a warning instead of
+    /// treating the recording as an outright failure — see `RecordingOutcomeAggregator`'s
+    /// doc comment for the incident this fixes.
+    public private(set) var lastStopWarning: String?
+
     public func start(projectURL: URL, dimensions: Dimensions) async throws {
         self.projectURL = projectURL
         self.dimensions = dimensions
@@ -230,11 +239,22 @@ public final class RecordingSession {
     /// project (no manifest at all) the way it did before this fix: mic/camera would
     /// finalize fine but `stop()` would still be hung on the screen track, and the manifest
     /// write it never reached.
+    ///
+    /// Per-track outcomes now feed `RecordingOutcomeAggregator` (see its doc comment for the
+    /// real incident this closes) instead of `stop()` throwing on the first track error it
+    /// sees: a track whose `stop()` call itself threw with no usable file counts as
+    /// `.failed`, but a track that flagged a non-fatal `recordingWarning` (its `stop()` call
+    /// succeeded, the file is usable, just incomplete — e.g. `ScreenTrackRecorderLive`
+    /// surfacing a mid-recording SCK stream death) counts as `.partial`, which is still
+    /// "usable" for the purposes of the overall verdict. `stop()` only throws now when
+    /// NOTHING usable was captured (`.totalFailure`); a `.partial` verdict still returns the
+    /// project URL normally (with `lastStopWarning` set) so the editor still opens.
     public func stop() async throws -> URL {
         guard let projectURL else { throw RecordingError.writerFailed("not started") }
         let duration = elapsed()
-        let firstError = await stopAllTracksCollectingFirstError()
+        let results = await stopAllTracksAndCollectResults()
         logFinalizedFileSizes(projectURL: projectURL)
+        let fileDurations = await probeFileDurations(projectURL: projectURL)
         FileLog.log("RecordingSession.stop: writing manifest")
         let manifest = ProjectManifest.standard(
             duration: duration, width: dimensions.width, height: dimensions.height,
@@ -243,15 +263,37 @@ public final class RecordingSession {
             screenStartHostTime: tracks.screen.startedAtHostTime,
             cameraStartHostTime: tracks.camera?.startedAtHostTime,
             micStartHostTime: tracks.mic?.startedAtHostTime,
-            sessionStartHostTime: startTime)
+            sessionStartHostTime: startTime,
+            screenContinuations: tracks.screen.screenContinuations)
         try store.create(at: projectURL, manifest: manifest, initialCameraLayer: initialCameraLayer,
                          initialCursorLayer: initialCursorLayer)
         try store.saveCursorTimeline(cursor.timeline, to: projectURL)
-        await logSyncCheckVerdict(projectURL: projectURL, manifest: manifest)
-        if let firstError {
-            throw firstError
+        logSyncCheckVerdict(manifest: manifest, fileDurations: fileDurations)
+
+        let verdict = RecordingOutcomeAggregator.verdict(for: results)
+        lastStopWarning = RecordingOutcomeAggregator.warningMessage(for: verdict, fileDurations: fileDurations)
+        FileLog.log("RecordingSession.stop: verdict \(verdict)")
+        switch verdict {
+        case .success, .partial:
+            return projectURL
+        case .totalFailure(let reason):
+            throw RecordingError.writerFailed(reason)
         }
-        return projectURL
+    }
+
+    /// Probes every active track's actual on-disk duration once, right after every track has
+    /// been stopped — shared by `logSyncCheckVerdict` (below) and `stop()`'s own
+    /// `RecordingOutcomeAggregator.warningMessage(for:fileDurations:)` call, so a degraded
+    /// track's partial-success message can name how far it actually got (e.g. "до 6:20")
+    /// instead of only "запись прервалась". Never throws — `MediaDurationProbe` itself is
+    /// already best-effort (`nil` on any probe failure).
+    private func probeFileDurations(projectURL: URL) async -> [String: Double?] {
+        var fileDurations: [String: Double?] = [:]
+        for (_, name) in activeTracks() {
+            let url = store.mediaURL(in: projectURL, file: name)
+            fileDurations[name] = await MediaDurationProbe.duration(at: url)
+        }
+        return fileDurations
     }
 
     /// Runs the same validation `qreata-smoke sync-check` reports on-demand, automatically,
@@ -260,16 +302,10 @@ public final class RecordingSession {
     /// `qreata.log` immediately, without the user needing to notice drift in the editor
     /// first and complain before anyone investigates. Pure verdict math lives in
     /// `EditModel.SyncCheck` (already unit-tested against real project fixtures in
-    /// `SyncCheckTests`); this just probes each track's actual on-disk duration (the one
-    /// part that needs `AVAsset`, hence living here rather than in `EditModel`) and logs one
-    /// line per track plus an overall verdict. Best-effort: never throws, so a probe/logging
-    /// failure can never turn a successful recording into a failed `stop()`.
-    private func logSyncCheckVerdict(projectURL: URL, manifest: ProjectManifest) async {
-        var fileDurations: [String: Double?] = [:]
-        for (_, name) in activeTracks() {
-            let url = store.mediaURL(in: projectURL, file: name)
-            fileDurations[name] = await MediaDurationProbe.duration(at: url)
-        }
+    /// `SyncCheckTests`); `fileDurations` is probed once by `probeFileDurations` above and
+    /// passed in here (no second AVAsset round-trip). Best-effort: never throws, so a
+    /// logging failure can never turn a successful recording into a failed `stop()`.
+    private func logSyncCheckVerdict(manifest: ProjectManifest, fileDurations: [String: Double?]) {
         let rows = SyncCheck.rows(manifest: manifest, fileDurations: fileDurations)
         for row in rows {
             FileLog.log("RecordingSession.stop: sync-check \(row.verdictLine)")
@@ -282,7 +318,7 @@ public final class RecordingSession {
     /// since there's nothing useful to surface once the caller has decided to discard the
     /// recording) and removes the partial project directory instead of assembling a manifest.
     public func cancel() async {
-        _ = await stopAllTracksCollectingFirstError()
+        _ = await stopAllTracksAndCollectResults()
         if let projectURL {
             try? FileManager.default.removeItem(at: projectURL)
         }
@@ -294,14 +330,20 @@ public final class RecordingSession {
     }
 
     /// Stops every active track in turn, always attempting every remaining one even after a
-    /// failure, and returns the first error encountered (if any) so the caller can decide
-    /// whether/how to surface it. Each track's `stop()` is itself bounded by
+    /// failure, and returns each track's individual outcome so the caller
+    /// (`RecordingOutcomeAggregator`, via `stop()`) can decide the OVERALL verdict rather
+    /// than collapsing on the first error seen. Each track's `stop()` is itself bounded by
     /// `trackStopTimeout` (`withStopStageTimeout`, shared with `ScreenTrackRecorderLive`) —
     /// a wedged track must not hang this whole loop, and thus `RecordingSession.stop()`
     /// itself, indefinitely. Logged per-track (both `os.Logger` and `FileLog`) so a hung
     /// stop can be pinpointed to a specific track.
-    private func stopAllTracksCollectingFirstError() async -> Error? {
-        var firstError: Error?
+    ///
+    /// A track whose `stop()` call itself throws (or times out) has no usable file —
+    /// `.failed`. A track whose `stop()` call succeeds but flags a non-fatal
+    /// `recordingWarning` (file is usable, just incomplete) is `.partial`. Everything else
+    /// is `.success`.
+    private func stopAllTracksAndCollectResults() async -> [TrackStopResult] {
+        var results: [TrackStopResult] = []
         for (recorder, name) in activeTracks().reversed() {
             Self.logger.info("stop track \(name, privacy: .public) begin")
             FileLog.log("RecordingSession.stop: \(name) begin")
@@ -311,24 +353,26 @@ public final class RecordingSession {
                     try await boxedRecorder.value.stop()
                 }
                 Self.logger.info("stop track \(name, privacy: .public) end")
-                FileLog.log("RecordingSession.stop: \(name) end OK")
+                if let warning = recorder.recordingWarning {
+                    FileLog.log("RecordingSession.stop: \(name) end WARNING: \(warning)")
+                    results.append(TrackStopResult(name: name, outcome: .partial(reason: warning)))
+                } else {
+                    FileLog.log("RecordingSession.stop: \(name) end OK")
+                    results.append(TrackStopResult(name: name, outcome: .success))
+                }
             } catch is StopStageTimeoutError {
                 Self.logger.error(
                     "stop track \(name, privacy: .public) TIMEOUT after \(Self.trackStopTimeout, privacy: .public)s")
                 FileLog.log("RecordingSession.stop: \(name) TIMEOUT после \(Int(Self.trackStopTimeout))с")
-                if firstError == nil {
-                    firstError = RecordingError.writerFailed("\(name): stop timeout")
-                }
+                results.append(TrackStopResult(name: name, outcome: .failed(reason: "stop timeout")))
             } catch {
                 Self.logger.error(
                     "stop track \(name, privacy: .public) failed: \(String(describing: error), privacy: .public)")
                 FileLog.log("RecordingSession.stop: \(name) failed: \(String(describing: error))")
-                if firstError == nil {
-                    firstError = error
-                }
+                results.append(TrackStopResult(name: name, outcome: .failed(reason: String(describing: error))))
             }
         }
-        return firstError
+        return results
     }
 
     /// Logs each finalized track file's byte size right after all tracks have been

@@ -61,5 +61,53 @@ final class ProjectManifestTests: XCTestCase {
         XCTAssertNil(decoded.cameraStartHostTime)
         XCTAssertNil(decoded.micStartHostTime)
         XCTAssertNil(decoded.sessionStartHostTime)
+        XCTAssertNil(decoded.screenContinuations)
+    }
+
+    /// `screenContinuations` (the fix for a mid-recording screen restart, see
+    /// `ScreenTrackRecorderLive.handleStreamDeathMidRecording`) round-trips through
+    /// encode/decode with its own host-time anchor intact.
+    func testScreenContinuationsRoundTrip() throws {
+        let continuation = ScreenContinuation(file: "screen-continued-1.mp4", startHostTime: 412.75)
+        let m = ProjectManifest.standard(duration: 936, width: 1920, height: 1080, fps: 30,
+                                         hasCamera: true, hasMic: true, hasCursor: true,
+                                         now: "t", screenContinuations: [continuation])
+        let decoded = try JSONDecoder().decode(ProjectManifest.self,
+                                               from: try JSONEncoder().encode(m))
+        XCTAssertEqual(decoded, m)
+        XCTAssertEqual(decoded.screenContinuations, [continuation])
+        XCTAssertEqual(decoded.screenContinuations?.first?.startHostTime, 412.75)
+    }
+
+    /// An empty continuations array collapses to `nil` — the common (no restart needed)
+    /// case should serialize identically to a manifest built before this field existed.
+    func testEmptyScreenContinuationsCollapsesToNil() {
+        let m = ProjectManifest.standard(duration: 30, width: 1920, height: 1080, fps: 30,
+                                         hasCamera: false, hasMic: false, hasCursor: true,
+                                         now: "t", screenContinuations: [])
+        XCTAssertNil(m.screenContinuations)
+    }
+
+    /// Manifests written by an OLDER build that doesn't know about `screenContinuations` at
+    /// all (the field wasn't present in the JSON, not even as `null`) must still decode —
+    /// same additive-field contract as the host-time anchors above.
+    func testDecodesManifestWithoutScreenContinuationsField() throws {
+        let json = """
+        {
+            "version": 1,
+            "createdAt": "2026-08-13T07:34:56.000Z",
+            "screenFile": "screen.mp4",
+            "cameraFile": "camera.mp4",
+            "micFile": "mic.m4a",
+            "cursorFile": "cursor.json",
+            "durationSeconds": 936.6,
+            "width": 1920,
+            "height": 1080,
+            "fps": 30
+        }
+        """
+        let decoded = try JSONDecoder().decode(ProjectManifest.self, from: Data(json.utf8))
+        XCTAssertNil(decoded.screenContinuations)
+        XCTAssertEqual(decoded.durationSeconds, 936.6)
     }
 }

@@ -1,3 +1,4 @@
+import EditModel
 import Foundation
 import ScreenCaptureKit
 import AVFoundation
@@ -60,11 +61,36 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     }
 
     /// Set when SCK reports the stream stopped unexpectedly (display disconnect, permission
-    /// revoked mid-recording, etc). `stop()` surfaces it so callers know the file may be
-    /// partial even though `finishWriting` itself succeeded.
-    public var streamError: Error? {
+    /// revoked mid-recording, etc). Cleared again if a mid-recording automatic restart (see
+    /// `stream(_:didStopWithError:)`) succeeds — at that point capture is healthy again and
+    /// there is nothing left to warn about. `recordingWarning` (below) is what `stop()`/
+    /// `RecordingSession` actually read; this stays `internal` for tests.
+    var streamError: Error? {
         stateLock.lock(); defer { stateLock.unlock() }
         return _streamError
+    }
+
+    /// The original `outputURL` `start()` was called with — kept around so a mid-recording
+    /// restart (`handleStreamDeathMidRecording`) knows where to derive the continuation
+    /// file's path from.
+    private var originalOutputURL: URL?
+
+    /// Set once `handleStreamDeathMidRecording()` has made its one allowed restart attempt
+    /// (success or failure) — a second stream death never tries again, matching the "ONE
+    /// automatic restart" contract.
+    private var _hasAttemptedRestart = false
+
+    /// Continuation segments started after a mid-recording restart — see `ScreenContinuation`'s
+    /// doc comment. Read by `RecordingSession.stop()` to seed the manifest.
+    private var _continuations: [ScreenContinuation] = []
+
+    public var recordingWarning: String? {
+        streamError.map { "stream stopped: \($0.localizedDescription)" }
+    }
+
+    public var screenContinuations: [ScreenContinuation] {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return _continuations
     }
 
     public init(display: DisplayInfo, configuration: RecordingConfiguration, dimensions: Dimensions) {
@@ -83,6 +109,7 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     private static let firstFrameTimeout: Double = 1.5
 
     public func start(outputURL: URL) async throws {
+        originalOutputURL = outputURL
         // The session owns the target path; a stale file from a prior failed/aborted
         // attempt must not make AVAssetWriter's construction fail.
         try? FileManager.default.removeItem(at: outputURL)
@@ -332,9 +359,14 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         if writer.status == .failed {
             throw RecordingError.writerFailed(writer.error?.localizedDescription ?? "finishWriting failed")
         }
-        if let streamError {
-            throw RecordingError.writerFailed("stream stopped: \(streamError.localizedDescription)")
-        }
+        // Deliberately NOT thrown: a non-nil `streamError` here means SCK's stream died
+        // mid-recording, but `finishWriting` above still succeeded — the file on disk is a
+        // valid, usable (if shorter-than-requested) recording. Throwing here used to collapse
+        // that into an indistinguishable-from-"no usable file at all" failure up the chain
+        // (the real incident this fixes: a 15-minute recording where only the screen track
+        // died at ~380s, camera/mic ran the full 15.6 minutes, and the whole recording was
+        // reported as lost). `recordingWarning` carries this forward as a non-fatal signal
+        // instead — `RecordingSession.stop()` reads it to produce a partial-success verdict.
     }
 
     /// `stopCapture()` failing or hanging must not block finalizing the writer — on timeout
@@ -358,11 +390,139 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         stateLock.lock()
         _streamError = error
         stateLock.unlock()
+        Self.logger.fault("screen: SCStream died \(self.sessionStarted ? "mid-recording" : "during start"): \(String(describing: error), privacy: .public)")
+        FileLog.log("ScreenTrackRecorderLive.didStopWithError: SCStream died \(sessionStarted ? "mid-recording" : "during start"): \(String(describing: error))")
         // Stream death while `awaitFirstFrame()` is still waiting must not wait out the
         // grace-period timer — resume immediately so `start()` fails right away instead of
         // up to `firstFrameTimeout` seconds later. No-op if nothing is waiting (continuation
         // already nil, e.g. a frame already arrived or the timer already fired).
         resumeFirstFrameContinuation(with: .failure(mapStartError(error)))
+
+        // Only a death AFTER the writer session actually started is worth restarting —
+        // a death during `start()` itself is already handled as a start failure above (this
+        // instance is about to be torn down by `cleanUpAfterStartFailure`, not `stop()`).
+        guard sessionStarted else { return }
+        Task { [weak self] in
+            await self?.handleStreamDeathMidRecording()
+        }
+    }
+
+    /// The real incident this closes: SCK's delegate fired `didStopWithError` at ~380s into
+    /// a 15.6-minute recording and NOTHING reacted until `stop()` ran minutes later — the
+    /// screen writer was still technically "open" the whole time, so `finishWriting` at stop
+    /// happened to still produce a valid (if truncated) file, but only by luck. Reacting here,
+    /// immediately, means: (1) the current segment is finalized cleanly right at the death
+    /// point instead of however `stop()` eventually finds it, and (2) ONE automatic restart is
+    /// attempted into a continuation file, so a transient stream death (the reported cause in
+    /// the incident log was macOS itself stopping the transmission) doesn't have to cost the
+    /// rest of the recording at all.
+    private func handleStreamDeathMidRecording() async {
+        let alreadyAttempted = markRestartAttempted()
+        guard ScreenRestartPolicy.decide(hasAttemptedRestart: alreadyAttempted) == .attempt else {
+            FileLog.log("ScreenTrackRecorderLive.handleStreamDeathMidRecording: a restart was already attempted once this recording — giving up, screen stays partial from this death point")
+            return
+        }
+        guard let originalOutputURL else {
+            FileLog.log("ScreenTrackRecorderLive.handleStreamDeathMidRecording: no original output URL recorded, cannot restart")
+            return
+        }
+
+        await finalizeCurrentWriterAfterDeath()
+
+        let continuationURL = RecordingContinuation.continuationURL(for: originalOutputURL, attempt: 1)
+        Self.logger.error("screen: attempting one automatic restart into \(continuationURL.lastPathComponent, privacy: .public)")
+        FileLog.log("ScreenTrackRecorderLive.handleStreamDeathMidRecording: attempting restart into \(continuationURL.lastPathComponent)")
+        do {
+            try await restartCapture(outputURL: continuationURL)
+            FileLog.log("ScreenTrackRecorderLive.handleStreamDeathMidRecording: restart succeeded, screen capture resumed into \(continuationURL.lastPathComponent)")
+        } catch {
+            FileLog.log("ScreenTrackRecorderLive.handleStreamDeathMidRecording: restart failed: \(String(describing: error)) — continuing recording with camera/mic only, screen stays partial")
+            Self.logger.error("screen: automatic restart failed: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    /// Cleanly finalizes whatever the (now-dead) stream's writer already has, exactly like
+    /// `stop()`'s own finalize step but without a `stopCapture()` call (the stream is already
+    /// gone — SCK does not want `stopCapture()` called on an already-stopped stream) — so the
+    /// segment ending at the death point is a valid, playable file rather than left open. Nils
+    /// out `stream`/`writer`/`videoInput`/`audioInput` unconditionally afterward: if the
+    /// restart below fails, `stop()` must see a `nil` writer and simply no-op for this segment
+    /// (it's already finalized here) rather than trying to finalize it a second time.
+    private func finalizeCurrentWriterAfterDeath() async {
+        videoInput?.markAsFinished()
+        audioInput?.markAsFinished()
+        if let writer, writer.status == .writing {
+            let boxedWriter = UncheckedSendableBox(writer)
+            do {
+                try await withStopStageTimeout(seconds: Self.stopStageTimeout) {
+                    await boxedWriter.value.finishWriting()
+                }
+                Self.logger.info("screen: finalized segment after stream death, status=\(writer.status.rawValue, privacy: .public)")
+            } catch {
+                Self.logger.error("screen: finalizing segment after stream death timed out — cancelling writer")
+                writer.cancelWriting()
+            }
+        }
+        stream = nil
+        writer = nil
+        videoInput = nil
+        audioInput = nil
+    }
+
+    /// Builds a fresh writer + stream targeting `outputURL` and starts capturing into it.
+    /// Live state (`writer`/`videoInput`/`audioInput`/`stream`) is only swapped in once
+    /// `startCapture()` has actually succeeded — a failure here must leave nothing behind for
+    /// `stop()` to trip over (the previous segment was already finalized by
+    /// `finalizeCurrentWriterAfterDeath()` before this is called). On success, records a
+    /// `ScreenContinuation` with a fresh host-time anchor and clears `_streamError` — capture
+    /// is healthy again, so `stop()`/`recordingWarning` should stop reporting the earlier death.
+    private func restartCapture(outputURL: URL) async throws {
+        try? FileManager.default.removeItem(at: outputURL)
+        let newWriter = try makeWriter(outputURL: outputURL)
+        let newVideoInput = makeVideoInput()
+        let newAudioInput = makeAudioInput()
+        guard newWriter.canAdd(newVideoInput), newWriter.canAdd(newAudioInput) else {
+            throw RecordingError.writerFailed("cannot add writer inputs (continuation)")
+        }
+        newWriter.add(newVideoInput)
+        newWriter.add(newAudioInput)
+        guard newWriter.startWriting() else {
+            throw RecordingError.writerFailed(newWriter.error?.localizedDescription ?? "startWriting failed (continuation)")
+        }
+
+        let scDisplay = try await resolveSCDisplay()
+        let filter = SCContentFilter(display: scDisplay,
+                                      excludingApplications: await resolveOwnApplication(),
+                                      exceptingWindows: [])
+        let streamConfiguration = makeStreamConfiguration()
+        let newStream = SCStream(filter: filter, configuration: streamConfiguration, delegate: self)
+        try newStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: outputQueue)
+        try newStream.addStreamOutput(self, type: .audio, sampleHandlerQueue: outputQueue)
+        try await newStream.startCapture()
+
+        self.writer = newWriter
+        self.videoInput = newVideoInput
+        self.audioInput = newAudioInput
+        self.stream = newStream
+        sessionStarted = false
+        recordSuccessfulRestart(file: outputURL.lastPathComponent, hostTime: CACurrentMediaTime())
+    }
+
+    /// Synchronous, like `markPaused()`/`markResumed()`/`resetPauseState()` above — taking
+    /// `stateLock` directly inside an `async` function is unsupported under Swift 6
+    /// concurrency checking, so every `async` caller routes through a small synchronous
+    /// helper like this one instead.
+    private func markRestartAttempted() -> Bool {
+        stateLock.lock(); defer { stateLock.unlock() }
+        let alreadyAttempted = _hasAttemptedRestart
+        _hasAttemptedRestart = true
+        return alreadyAttempted
+    }
+
+    private func recordSuccessfulRestart(file: String, hostTime: Double) {
+        stateLock.lock(); defer { stateLock.unlock() }
+        _continuations.append(ScreenContinuation(file: file, startHostTime: hostTime))
+        _streamError = nil
     }
 
     public func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer,

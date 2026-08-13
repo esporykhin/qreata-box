@@ -46,6 +46,24 @@ public final class SessionHandleLive: SessionHandle {
     private var clickMonitor: Any?
     private var camera: CameraTrackRecorderLive?
 
+    /// Held for the duration of a recording so macOS doesn't put the display/system to sleep
+    /// mid-capture — the most likely reason the real incident's ScreenCaptureKit stream died
+    /// at ~6.3 minutes into a 15.6-minute recording on a laptop with no external power
+    /// keeping it awake. `ProcessInfo.beginActivity`/`endActivity` (not a raw `IOPMAssertion`)
+    /// because it's the documented, sandbox-safe way to express "this app needs the system
+    /// to stay awake for a bounded activity" without hand-rolling assertion-ID bookkeeping —
+    /// every consumer screen recorder (QuickTime included) relies on the same mechanism, and
+    /// unlike a manual `IOPMAssertionCreateWithName`, a leaked `beginActivity` token still
+    /// gets reclaimed if the process dies unexpectedly instead of pinning the system awake
+    /// forever.
+    private var powerAssertionToken: NSObjectProtocol?
+
+    /// The most recent recording's non-fatal warning (screen died mid-recording but camera/
+    /// mic — or the whole session — still produced something usable), mirroring
+    /// `RecordingSession.lastStopWarning`. `nil` after a clean stop, and whenever nothing has
+    /// been recorded yet.
+    public private(set) var lastRecordingWarning: String?
+
     /// The live camera capture session while recording, exposed for the preview bubble.
     public var cameraPreviewSession: AVCaptureSession? { camera?.captureSession }
 
@@ -69,9 +87,15 @@ public final class SessionHandleLive: SessionHandle {
         Self.logger.info("start: begin")
         FileLog.log("SessionHandleLive.start: begin camera=\(configuration.captureCamera) mic=\(configuration.captureMic) displayID=\(displayID.map(String.init) ?? "nil")")
 
+        // Acquired before anything else so the system can't fall asleep partway through
+        // display resolution/track startup either, not just during the recording itself.
+        // Released on every failure path below, and in `stop()`/`cancel()`.
+        acquirePowerAssertion()
+
         do {
             try ensureScreenCaptureAccess()
         } catch {
+            releasePowerAssertion()
             logFailure("ensureScreenCaptureAccess", error)
             throw error
         }
@@ -82,6 +106,7 @@ public final class SessionHandleLive: SessionHandle {
         do {
             display = try await resolveDisplay()
         } catch {
+            releasePowerAssertion()
             logFailure("resolveDisplay", error)
             throw error
         }
@@ -141,6 +166,7 @@ public final class SessionHandleLive: SessionHandle {
         do {
             try await session.start(projectURL: projectURL, dimensions: resolvedDimensions)
         } catch {
+            releasePowerAssertion()
             logFailure("session.start", error)
             self.session = nil
             self.camera = nil
@@ -186,16 +212,24 @@ public final class SessionHandleLive: SessionHandle {
         stopCursorTracking()
         guard let session else {
             FileLog.log("SessionHandleLive.stop: no active session")
+            releasePowerAssertion()
             throw RecordingError.writerFailed("not started")
         }
         self.session = nil
         camera = nil
         do {
             let url = try await session.stop()
-            Self.logger.info("stop: end")
-            FileLog.log("SessionHandleLive.stop: end OK url=\(url.path)")
+            lastRecordingWarning = session.lastStopWarning
+            if let lastRecordingWarning {
+                FileLog.log("SessionHandleLive.stop: end WITH WARNING url=\(url.path) warning=\(lastRecordingWarning)")
+            } else {
+                Self.logger.info("stop: end")
+                FileLog.log("SessionHandleLive.stop: end OK url=\(url.path)")
+            }
+            releasePowerAssertion()
             return url
         } catch {
+            releasePowerAssertion()
             logFailure("session.stop", error)
             throw error
         }
@@ -207,13 +241,40 @@ public final class SessionHandleLive: SessionHandle {
         stopCursorTracking()
         guard let session else {
             FileLog.log("SessionHandleLive.cancel: no active session")
+            releasePowerAssertion()
             return
         }
         self.session = nil
         camera = nil
         await session.cancel()
+        releasePowerAssertion()
         Self.logger.info("cancel: end")
         FileLog.log("SessionHandleLive.cancel: end")
+    }
+
+    /// `.idleDisplaySleepDisabled` + `.idleSystemSleepDisabled` cover the actual failure
+    /// mode (macOS suspending capture because the display/system went idle); `.userInitiated`
+    /// marks this as a foreground, user-driven activity rather than background maintenance
+    /// work, which is what `ProcessInfo`'s activity-arbitration expects for something like a
+    /// screen recording. A second `start()` calling this while a token is already held (which
+    /// shouldn't happen — `RecorderViewModel`'s reentrancy guard prevents overlapping
+    /// recordings) would just leak the first token; `releasePowerAssertion()` is idempotent
+    /// so that's the only risk, not a crash.
+    private func acquirePowerAssertion() {
+        guard powerAssertionToken == nil else { return }
+        powerAssertionToken = ProcessInfo.processInfo.beginActivity(
+            options: [.idleDisplaySleepDisabled, .idleSystemSleepDisabled, .userInitiated],
+            reason: "Qreata recording in progress")
+        Self.logger.info("power assertion: acquired")
+        FileLog.log("SessionHandleLive.acquirePowerAssertion: acquired")
+    }
+
+    private func releasePowerAssertion() {
+        guard let powerAssertionToken else { return }
+        ProcessInfo.processInfo.endActivity(powerAssertionToken)
+        self.powerAssertionToken = nil
+        Self.logger.info("power assertion: released")
+        FileLog.log("SessionHandleLive.releasePowerAssertion: released")
     }
 
     /// Logs a failed stage to both `os.Logger` and `FileLog`, including the underlying
