@@ -52,10 +52,17 @@ public protocol SessionHandle: AnyObject {
     /// the extension below) — only `SessionHandleLive` overrides it; fakes in tests don't
     /// need to simulate it.
     func updateCameraBackground(_ effect: CameraBackgroundEffect?)
+    /// Set after `stop()` returns when the recording finished with a non-fatal warning
+    /// (some usable media, but not every track completed cleanly — see
+    /// `RecordingSession.lastStopWarning`'s doc comment). `nil` after a clean stop. Default
+    /// (below) is `nil` — only `SessionHandleLive` overrides it; fakes in tests don't need
+    /// to simulate it unless a test specifically exercises the warning path.
+    var lastRecordingWarning: String? { get }
 }
 
 public extension SessionHandle {
     func updateCameraBackground(_ effect: CameraBackgroundEffect?) {}
+    var lastRecordingWarning: String? { nil }
 }
 
 /// Which of the launcher panel's three inline-accordion settings sections (if any) is
@@ -116,6 +123,13 @@ public final class RecorderViewModel: ObservableObject {
     @Published public private(set) var lastProjectURL: URL?
     /// Set alongside `phase = .error(...)`; `nil` whenever `phase` isn't `.error`.
     @Published public private(set) var lastErrorKind: RecordingErrorKind?
+    /// Set after a successful `stopRecording()` when the recording finished with a non-fatal
+    /// warning — e.g. the real incident this fixes, where ScreenCaptureKit's stream died at
+    /// ~380s into a 15.6-minute recording but camera+mic ran the full length. The recording
+    /// still opens in the editor (`phase` goes to `.idle`, not `.error`) — this is purely
+    /// informational, for a UI banner/toast to show alongside it. Cleared at the start of
+    /// every new recording and on a clean stop.
+    @Published public private(set) var lastRecordingWarning: String?
     /// Mirrors the active session's pause state; always `false` outside `.recording`.
     @Published public private(set) var isPaused = false
 
@@ -254,6 +268,7 @@ public final class RecorderViewModel: ObservableObject {
             try await handle.start(projectURL: projectURL, dimensions: Dimensions(width: 0, height: 0))
             session = handle
             lastErrorKind = nil
+            lastRecordingWarning = nil
             isPaused = false
             phase = .recording(started: now())
             recordingHUDPresenter?(true)
@@ -287,6 +302,10 @@ public final class RecorderViewModel: ObservableObject {
             let url = try await session.stop()
             lastProjectURL = url
             lastErrorKind = nil
+            lastRecordingWarning = session.lastRecordingWarning
+            if let lastRecordingWarning {
+                FileLog.log("RecorderViewModel.stopRecording: finished with warning: \(lastRecordingWarning)")
+            }
             isPaused = false
             phase = .idle
             return url
@@ -309,6 +328,7 @@ public final class RecorderViewModel: ObservableObject {
         recordingHUDPresenter?(false)
         await session.cancel()
         lastErrorKind = nil
+        lastRecordingWarning = nil
         isPaused = false
         phase = .idle
     }
