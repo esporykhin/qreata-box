@@ -4,18 +4,19 @@ import CoreGraphics
 /// configure the recorded camera bubble, not this settings window: keeping this surface a
 /// predictable rectangle leaves enough room for device controls in every selection.
 enum LauncherWindowLayout {
-    static let contentSize = CGSize(width: 380, height: 520)
-    static let cornerRadius: CGFloat = 24
-    static let contentHorizontalInset: CGFloat = 16
-    static let contentVerticalInset: CGFloat = 14
+    static let contentSize = CGSize(width: 360, height: 430)
+    static let cornerRadius: CGFloat = 20
+    static let contentHorizontalInset: CGFloat = 12
+    static let contentVerticalInset: CGFloat = 12
     static let overlayHorizontalInset: CGFloat = 16
-    static let overlayVerticalInset: CGFloat = 24
-    static let overlayMaximumWidth: CGFloat = 320
-    static let deviceListMaximumHeight: CGFloat = 240
+    static let overlayVerticalInset: CGFloat = 18
+    static let overlayMaximumWidth: CGFloat = 304
+    static let deviceListMaximumHeight: CGFloat = 192
     static let deviceRowHeight: CGFloat = 32
     static let selfViewPanelPadding: CGFloat = 10
     static let controlSpacing: CGFloat = 4
-    static let bottomControlSpacing: CGFloat = 8
+    static let bottomControlSpacing: CGFloat = 6
+    static let previewStageHeight: CGFloat = 176
 
     static var contentWidth: CGFloat {
         contentSize.width - contentHorizontalInset * 2
@@ -24,6 +25,19 @@ enum LauncherWindowLayout {
     static func equalItemWidth(totalWidth: CGFloat, itemCount: Int, spacing: CGFloat) -> CGFloat {
         guard itemCount > 0 else { return 0 }
         return max(0, (totalWidth - spacing * CGFloat(itemCount - 1)) / CGFloat(itemCount))
+    }
+
+    static func previewSize(shape: LauncherSelfViewShape, size: LauncherSelfViewSize) -> CGSize {
+        let scale: CGFloat
+        switch size {
+        case .small: scale = 104
+        case .medium: scale = 132
+        case .large: scale = 160
+        }
+        if shape == .rectangle {
+            return CGSize(width: scale * 1.28, height: scale * 0.78)
+        }
+        return CGSize(width: scale, height: scale)
     }
 
     /// The card always leaves a visible, clickable backdrop around itself.

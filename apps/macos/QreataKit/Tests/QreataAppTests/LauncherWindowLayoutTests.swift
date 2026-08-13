@@ -4,15 +4,18 @@ import XCTest
 final class LauncherWindowLayoutTests: XCTestCase {
     func test_contentSize_isLargeEnoughForControls() {
         XCTAssertGreaterThanOrEqual(LauncherWindowLayout.contentSize.width, 360)
-        XCTAssertGreaterThanOrEqual(LauncherWindowLayout.contentSize.height, 500)
-        XCTAssertEqual(LauncherWindowLayout.contentSize, CGSize(width: 380, height: 520))
+        XCTAssertLessThanOrEqual(LauncherWindowLayout.contentSize.height, 440)
+        XCTAssertEqual(LauncherWindowLayout.contentSize, CGSize(width: 360, height: 430))
     }
 
     func test_overlayMaximumSize_staysInsideLauncherBounds() {
         let overlay = LauncherWindowLayout.overlayMaximumSize(in: LauncherWindowLayout.contentSize)
 
         XCTAssertLessThanOrEqual(overlay.width, LauncherWindowLayout.contentSize.width - 32)
-        XCTAssertLessThanOrEqual(overlay.height, LauncherWindowLayout.contentSize.height - 48)
+        XCTAssertLessThanOrEqual(
+            overlay.height,
+            LauncherWindowLayout.contentSize.height - LauncherWindowLayout.overlayVerticalInset * 2
+        )
         XCTAssertEqual(overlay.width, LauncherWindowLayout.overlayMaximumWidth)
     }
 
@@ -47,5 +50,16 @@ final class LauncherWindowLayoutTests: XCTestCase {
                        LauncherWindowLayout.contentWidth,
                        accuracy: 0.001)
         XCTAssertEqual(LauncherWindowLayout.equalItemWidth(totalWidth: 100, itemCount: 0, spacing: 8), 0)
+    }
+
+    func test_previewSize_reactsToShapeAndSizeWithoutChangingWindow() {
+        let circleSmall = LauncherWindowLayout.previewSize(shape: .circle, size: .small)
+        let circleLarge = LauncherWindowLayout.previewSize(shape: .circle, size: .large)
+        let rectangle = LauncherWindowLayout.previewSize(shape: .rectangle, size: .medium)
+
+        XCTAssertEqual(circleSmall.width, circleSmall.height)
+        XCTAssertGreaterThan(circleLarge.width, circleSmall.width)
+        XCTAssertGreaterThan(rectangle.width, rectangle.height)
+        XCTAssertEqual(LauncherWindowLayout.contentSize, CGSize(width: 360, height: 430))
     }
 }

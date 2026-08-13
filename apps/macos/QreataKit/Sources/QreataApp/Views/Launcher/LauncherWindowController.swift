@@ -22,10 +22,9 @@ import SwiftUI
 /// (timer, pause/resume, stop, cancel, restart, background switcher) live on the bubble's
 /// hover pill / the camera-off HUD pill instead (`CameraPreviewWindow.swift`).
 ///
-/// SIZE: the live camera preview fills the entire window edge to edge
-/// (`TellaLauncherView`), but the launcher itself remains a stable rectangular 380×520pt
-/// surface. Its shape/size controls apply to the recorded camera bubble only; coupling
-/// them to the settings panel made the panel too small to use for square selections.
+/// SIZE: the launcher is a compact 360×430pt surface. Shape and size control a reactive
+/// camera preview inside it as well as the recording bubble; they never resize the settings
+/// panel itself.
 ///
 /// `Live`-ish/AppKit controller: excluded from the coverage gate via the `Views` path
 /// segment (see `scripts/check-coverage.sh`'s `-ignore-filename-regex`) — this is a thin
@@ -71,22 +70,16 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
     }
 
     private func makePanel() -> NSPanel {
-        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: LauncherWindowLayout.contentSize),
-                            styleMask: [.titled, .fullSizeContentView, .closable],
-                            backing: .buffered,
-                            defer: false)
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
-        panel.titlebarSeparatorStyle = .none
+        let panel = LauncherPanel(contentRect: NSRect(origin: .zero, size: LauncherWindowLayout.contentSize),
+                                  styleMask: [.borderless],
+                                  backing: .buffered,
+                                  defer: false)
         // The panel follows the flat/light design system (`Theme.Launcher`, matching
         // apps/web's globals.css) regardless of the system appearance — pinning
         // `NSAppearance` to `.aqua` here keeps every native control hosted in this window
         // (the chip menus in `LauncherIdleView` included) consistently light/dark-on-white-
         // text, whatever the user's system appearance actually is.
         panel.appearance = NSAppearance(named: .aqua)
-        panel.standardWindowButton(.closeButton)?.isHidden = true
-        panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
-        panel.standardWindowButton(.zoomButton)?.isHidden = true
         panel.isOpaque = false
         panel.backgroundColor = .clear
         // Approximates the design system's window shadow (`Theme.Launcher.windowShadowColor`
@@ -179,6 +172,11 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         hide()
         return false
     }
+}
+
+private final class LauncherPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
 }
 
 /// Content-view wrapper for the launcher panel — an `NSHostingView` that also owns the

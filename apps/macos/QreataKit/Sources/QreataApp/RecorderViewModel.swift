@@ -75,6 +75,7 @@ public enum LauncherSettingsSection: Equatable {
     case screen
     case camera
     case microphone
+    case background
 }
 
 /// Drives the menu-bar recording flow: owns the current phase and recording options,

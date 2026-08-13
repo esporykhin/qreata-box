@@ -3,13 +3,12 @@ import EditModel
 import Recorder
 import SwiftUI
 
-/// Tella-style launcher recorder screen: the live camera preview fills the ENTIRE window
-/// edge to edge (see `SelfPreviewController.compositedFrame` — a plain `CGImage`, never
-/// an `AVCaptureVideoPreviewLayer` attached to the shared capture session). Overlaid on
-/// the video: a compact top bar with a real close action and quality menu, camera-bubble
-/// shape/size controls, a record button, and device controls. The window itself stays a
-/// stable rectangle; shape and size apply only to the recorded camera bubble.
+/// Compact recorder launcher. A bounded live preview reacts immediately to camera-bubble
+/// shape, size, and background choices; recording and device controls stay in a predictable
+/// bottom dock instead of floating over an oversized full-window camera image.
 struct TellaLauncherView: View {
+    private static let backgroundColors = ["#191919", "#0F172A", "#F43F5E", "#FFFFFF", "#1E293B"]
+
     @ObservedObject var viewModel: RecorderViewModel
     @ObservedObject var selfPreview: SelfPreviewController
     let onClose: () -> Void
@@ -22,20 +21,13 @@ struct TellaLauncherView: View {
 
     var body: some View {
         ZStack {
-            videoBackground
+            Color(hex: "#151517")
 
-            LinearGradient(colors: [Color.black.opacity(0.44), .clear, Color.black.opacity(0.62)],
-                           startPoint: .top,
-                           endPoint: .bottom)
-                .allowsHitTesting(false)
-
-            VStack(spacing: 0) {
+            VStack(spacing: 8) {
                 topBar
+                previewStage
                 selfViewControls
-                    .padding(.top, 10)
-                Spacer(minLength: 24)
-                recordButton
-                Spacer(minLength: 20)
+                Spacer(minLength: 0)
                 bottomBar
             }
             .padding(.horizontal, LauncherWindowLayout.contentHorizontalInset)
@@ -55,6 +47,7 @@ struct TellaLauncherView: View {
         .onAppear {
             cameras = DeviceCatalog.cameras()
             microphones = DeviceCatalog.microphones()
+            selfPreview.setEffect(viewModel.cameraBackground)
             Task { await loadDisplays() }
         }
         .onChange(of: viewModel.cameraBackground) { _, newValue in
@@ -63,29 +56,70 @@ struct TellaLauncherView: View {
         .onExitCommand(perform: handleExitCommand)
     }
 
-    // MARK: - Video background
+    // MARK: - Reactive camera preview
 
-    /// Fills the whole window — the live composited frame when available, a neutral dark
-    /// placeholder otherwise (no camera selected/authorized, or still negotiating).
-    @ViewBuilder
-    private var videoBackground: some View {
+    private var previewSize: CGSize {
+        LauncherWindowLayout.previewSize(shape: viewModel.launcherShape, size: viewModel.launcherSize)
+    }
+
+    private var previewStage: some View {
         ZStack {
-            Color(hex: "#111114")
+            previewBackdrop
 
-            if !viewModel.cameraEnabled {
-                placeholderIcon("video.slash", label: "Камера выключена")
-            } else if selfPreview.authorization == .denied {
-                placeholderIcon("video.slash", label: "Нет доступа к камере")
-            } else if let frame = selfPreview.compositedFrame {
-                Image(decorative: frame, scale: 1)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-            } else {
-                placeholderIcon("video", label: nil)
-            }
+            previewContent
+                .frame(width: previewSize.width, height: previewSize.height)
+                .clipShape(previewShape)
+                .overlay(previewShape.stroke(Color.white.opacity(0.72), lineWidth: 2))
+                .shadow(color: .black.opacity(0.32), radius: 12, y: 6)
+                .animation(.easeInOut(duration: 0.18), value: viewModel.launcherShape)
+                .animation(.easeInOut(duration: 0.18), value: viewModel.launcherSize)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
+        .frame(height: LauncherWindowLayout.previewStageHeight)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    @ViewBuilder
+    private var previewBackdrop: some View {
+        if let frame = selfPreview.compositedFrame {
+            Image(decorative: frame, scale: 1)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .blur(radius: 16)
+                .scaleEffect(1.12)
+                .overlay(Color.black.opacity(0.46))
+        } else {
+            Color(hex: "#242428")
+        }
+    }
+
+    @ViewBuilder
+    private var previewContent: some View {
+        if !viewModel.cameraEnabled {
+            Color(hex: "#242428")
+                .overlay(placeholderIcon("video.slash", label: "Камера выключена"))
+        } else if selfPreview.authorization == .denied {
+            Color(hex: "#242428")
+                .overlay(placeholderIcon("video.slash", label: "Нет доступа"))
+        } else if let frame = selfPreview.compositedFrame {
+            Image(decorative: frame, scale: 1)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+        } else {
+            Color(hex: "#242428")
+                .overlay(ProgressView().controlSize(.small).tint(.white))
+        }
+    }
+
+    private var previewShape: AnyShape {
+        switch viewModel.launcherShape {
+        case .circle:
+            AnyShape(Circle())
+        case .square:
+            AnyShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        case .rectangle:
+            AnyShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
     }
 
     private func placeholderIcon(_ systemName: String, label: String?) -> some View {
@@ -233,11 +267,11 @@ struct TellaLauncherView: View {
         } label: {
             ZStack {
                 Circle()
-                    .strokeBorder(Color.white, lineWidth: 3)
-                    .frame(width: 64, height: 64)
+                    .fill(Color.white)
+                    .frame(width: 46, height: 46)
                 Circle()
                     .fill(Theme.Launcher.accent)
-                    .frame(width: 54, height: 54)
+                    .frame(width: 38, height: 38)
                 if isPreparing {
                     ProgressView()
                         .controlSize(.small)
@@ -259,59 +293,54 @@ struct TellaLauncherView: View {
 
     // MARK: - Bottom bar
 
-    /// Subtle dark scrim strip (for legibility over bright video) holding the three
-    /// picker chips side by side, matching the reference layout.
     private var bottomBar: some View {
-        let itemWidth = LauncherWindowLayout.equalItemWidth(
-            totalWidth: LauncherWindowLayout.contentWidth,
-            itemCount: 3,
-            spacing: LauncherWindowLayout.bottomControlSpacing
-        )
-
-        return HStack(spacing: LauncherWindowLayout.bottomControlSpacing) {
+        HStack(spacing: LauncherWindowLayout.bottomControlSpacing) {
             bottomBarItem(for: .microphone,
                           icon: viewModel.micEnabled ? "mic.fill" : "mic.slash.fill",
-                          title: "Микрофон \(microphoneChipTitle)",
-                          width: itemWidth)
+                          title: "Микрофон",
+                          detail: microphoneChipTitle)
             bottomBarItem(for: .camera,
                           icon: viewModel.cameraEnabled ? "video.fill" : "video.slash.fill",
-                          title: cameraChipTitle,
-                          width: itemWidth)
+                          title: "Камера",
+                          detail: cameraChipTitle)
             bottomBarItem(for: .screen,
                           icon: "display",
-                          title: "Экран \(screenChipTitle)",
-                          width: itemWidth)
+                          title: "Экран",
+                          detail: screenChipTitle)
+            bottomBarItem(for: .background,
+                          icon: "person.crop.rectangle",
+                          title: "Фон",
+                          detail: backgroundChipTitle)
+            Spacer(minLength: 4)
+            recordButton
         }
-        .frame(height: 36)
+        .frame(height: 48)
     }
 
     private func bottomBarItem(for section: LauncherSettingsSection,
                                icon: String,
                                title: String,
-                               width: CGFloat) -> some View {
+                               detail: String) -> some View {
         Button {
             withAnimation(.easeOut(duration: 0.14)) {
                 showAdvancedMenu = false
                 openBottomMenu = (openBottomMenu == section) ? nil : section
             }
         } label: {
-            HStack(spacing: 5) {
+            VStack(spacing: 3) {
                 Image(systemName: icon)
-                    .font(.system(size: 11))
+                    .font(.system(size: 13, weight: .medium))
                 Text(title)
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.system(size: 9.5, weight: .medium))
                     .lineLimit(1)
-                    .truncationMode(.tail)
-                    .layoutPriority(0)
             }
             .foregroundStyle(.white)
-            .padding(.horizontal, 9)
-            .frame(width: width, height: 32)
-            .background(openBottomMenu == section ? Color.white.opacity(0.28) : Color.white.opacity(0.14))
-            .clipShape(Capsule())
+            .frame(width: 54, height: 42)
+            .background(openBottomMenu == section ? Color.white.opacity(0.25) : Color.white.opacity(0.10))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
-        .help(title)
+        .help(detail.isEmpty ? title : "\(title): \(detail)")
     }
 
     private var microphoneChipTitle: String {
@@ -337,6 +366,14 @@ struct TellaLauncherView: View {
         return "вкл — \(selected.name)"
     }
 
+    private var backgroundChipTitle: String {
+        switch viewModel.cameraBackground {
+        case nil: "Без замены"
+        case .blur: "Размытие"
+        case .color: "Цвет"
+        }
+    }
+
     // MARK: - Bottom-bar flat menus (in-app, never NSMenu)
 
     @ViewBuilder
@@ -346,6 +383,7 @@ struct TellaLauncherView: View {
             case .microphone: microphoneMenuContent
             case .camera: cameraMenuContent
             case .screen: screenMenuContent
+            case .background: backgroundMenuContent
             }
         }
     }
@@ -415,6 +453,58 @@ struct TellaLauncherView: View {
                 .frame(height: LauncherWindowLayout.deviceListHeight(itemCount: displays.count))
             }
         }
+    }
+
+    private var backgroundMenuContent: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            OverlayHeader(title: "Фон камеры", onDismiss: { openBottomMenu = nil })
+            AccordionRow(title: "Без замены", selected: viewModel.cameraBackground == nil) {
+                viewModel.setCameraBackground(nil)
+            }
+            AccordionRow(title: "Размытие", selected: isBlurBackground) {
+                viewModel.setCameraBackground(.blur(intensity: 0.7))
+            }
+            AccordionDivider()
+            Text("Цвет")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Theme.Launcher.textMuted)
+                .padding(.horizontal, 8)
+            HStack(spacing: 12) {
+                ForEach(Self.backgroundColors, id: \.self) { hex in
+                    backgroundSwatch(hex)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 4)
+        }
+    }
+
+    private var isBlurBackground: Bool {
+        if case .blur = viewModel.cameraBackground { return true }
+        return false
+    }
+
+    private func backgroundSwatch(_ hex: String) -> some View {
+        let selected: Bool = {
+            if case .color(let current) = viewModel.cameraBackground {
+                return current.caseInsensitiveCompare(hex) == .orderedSame
+            }
+            return false
+        }()
+
+        return Button {
+            viewModel.setCameraBackground(.color(hex: hex))
+        } label: {
+            Circle()
+                .fill(Color(hex: hex))
+                .frame(width: 30, height: 30)
+                .overlay(
+                    Circle().stroke(selected ? Theme.Launcher.accent : Theme.Launcher.line,
+                                    lineWidth: selected ? 3 : 1)
+                )
+        }
+        .buttonStyle(.plain)
+        .help(hex)
     }
 
     // MARK: - Advanced ("…") menu: quality only
@@ -503,9 +593,8 @@ private struct FlatMenuOverlay<Content: View>: View {
                     content()
                 }
                 .padding(12)
-                .frame(maxWidth: maximumSize.width,
-                       maxHeight: maximumSize.height,
-                       alignment: .topLeading)
+                .frame(width: maximumSize.width, alignment: .topLeading)
+                .fixedSize(horizontal: false, vertical: true)
                 .background(Color.white)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(
@@ -538,6 +627,7 @@ private struct OverlayHeader: View {
                     .clipShape(Circle())
             }
             .buttonStyle(.plain)
+            .keyboardShortcut(.cancelAction)
             .help("Закрыть")
             .accessibilityLabel("Закрыть")
         }
