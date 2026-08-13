@@ -2,11 +2,10 @@ import CoreGraphics
 import EditModel
 
 /// The self-view/bubble's on-screen "вид" — круг / квадрат / прямоугольник (user-facing
-/// labels), driving BOTH the standalone launcher window's own geometry
-/// (`LauncherWindowController`) and the recording-time camera bubble
-/// (`CameraPreviewWindowController`), plus mapping onto the SAME shape model the editor's
-/// camera layer already uses (`EditModel.CameraShape`) so a recording started with a given
-/// look keeps that look once it lands in the editor.
+/// labels), driving the recording-time camera bubble and mapping onto the SAME shape model
+/// the editor's camera layer already uses (`EditModel.CameraShape`) so a recording started
+/// with a given look keeps that look once it lands in the editor. It intentionally does not
+/// affect the launcher's settings window geometry.
 ///
 /// The mapping onto `CameraShape` is intentionally NOT circle→circle, square→square,
 /// rectangle→rectangle — `CameraShape` only has three cases (`circle`, `rounded`, `square`)
@@ -55,10 +54,9 @@ public enum LauncherSelfViewSize: String, CaseIterable, Codable, Equatable {
     }
 }
 
-/// Resolved geometry for a `(shape, size)` pair: the content size the window/bubble should
-/// be, and how it should be masked. Pure — no AppKit/SwiftUI dependency — so
-/// `LauncherWindowController` and `CameraPreviewWindowController` can both consume it, and
-/// it's fully unit-testable without a window server.
+/// Resolved geometry for a `(shape, size)` pair: the camera bubble's content size and mask.
+/// Pure — no AppKit/SwiftUI dependency — so recording and editor setup code can consume it,
+/// and it remains fully unit-testable without a window server.
 public struct LauncherSelfViewGeometry: Equatable {
     public let contentSize: CGSize
     /// `true` for `.circle` — the content view should be masked with a corner radius of
@@ -85,18 +83,14 @@ public struct LauncherSelfViewGeometry: Equatable {
         self.controlVerticalInset = controlVerticalInset
     }
 
-    /// Portrait card's existing fixed corner radius (`LauncherWindowController.cornerRadius`,
-    /// pre-dating shape/size controls) — kept as the non-circular default so `.rectangle` /
-    /// `.medium` (the old-default combination) resolves to EXACTLY the old window geometry.
+    /// Portrait camera-card corner radius, kept as the non-circular default.
     public static let cardCornerRadius: CGFloat = 24
 
     /// Resolves the content size + mask for a given shape/size pair.
     ///
-    /// Rectangle sizes preserve the original 340×470 portrait aspect ratio (~0.7234); the
-    /// `.medium` rectangle is pixel-identical to the pre-shape/size fixed window size, so
-    /// existing saved-frame/placement behavior is unaffected for anyone who never touches
-    /// the new controls. Square/circle sizes are simple 1:1 boxes, sized to roughly bracket
-    /// the rectangle sizes so all three shapes feel like the same "scale".
+    /// Rectangle sizes preserve the original 340×470 portrait aspect ratio (~0.7234).
+    /// Square/circle sizes are simple 1:1 boxes, sized to roughly bracket the rectangle
+    /// sizes so all three shapes feel like the same "scale".
     public static func resolve(shape: LauncherSelfViewShape, size: LauncherSelfViewSize) -> LauncherSelfViewGeometry {
         let contentSize: CGSize
         switch shape {

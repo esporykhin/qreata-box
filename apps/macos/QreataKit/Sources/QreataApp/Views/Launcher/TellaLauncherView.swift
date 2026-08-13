@@ -6,18 +6,13 @@ import SwiftUI
 /// Tella-style launcher recorder screen: the live camera preview fills the ENTIRE window
 /// edge to edge (see `SelfPreviewController.compositedFrame` — a plain `CGImage`, never
 /// an `AVCaptureVideoPreviewLayer` attached to the shared capture session). Overlaid on
-/// the video: a top bar (decorative traffic-light dots, centered status text, an "…" menu
-/// for quality only — see that menu's own doc comment for why background/cursor were
-/// removed from it), a self-view shape/size chip row (`selfViewControls`), a big round
-/// record button, and a bottom bar with three chips (microphone, camera, screen) that each
-/// open an in-app flat menu (never `NSMenu`/a popover — see `FlatMenuOverlay`'s doc comment).
-///
-/// Replaces the old chip-row-plus-inline-accordion layout. The window's content size is
-/// driven by `LauncherSelfViewGeometry.resolve(shape:size:)` (see `selfViewGeometry`
-/// below) — this view always fills that exactly, edge to edge.
+/// the video: a compact top bar with a real close action and quality menu, camera-bubble
+/// shape/size controls, a record button, and device controls. The window itself stays a
+/// stable rectangle; shape and size apply only to the recorded camera bubble.
 struct TellaLauncherView: View {
     @ObservedObject var viewModel: RecorderViewModel
     @ObservedObject var selfPreview: SelfPreviewController
+    let onClose: () -> Void
 
     @State private var cameras: [CaptureDevice] = []
     @State private var microphones: [CaptureDevice] = []
@@ -25,28 +20,28 @@ struct TellaLauncherView: View {
     @State private var openBottomMenu: LauncherSettingsSection?
     @State private var showAdvancedMenu = false
 
-    private var selfViewGeometry: LauncherSelfViewGeometry {
-        LauncherSelfViewGeometry.resolve(shape: viewModel.launcherShape, size: viewModel.launcherSize)
-    }
-
     var body: some View {
         ZStack {
             videoBackground
 
-            // One column, not two overlaid stacks: with both ends anchored in a ZStack the
-            // record button could collide with the chip rows on short (small-circle)
-            // windows; a single VStack makes overlap geometrically impossible.
+            LinearGradient(colors: [Color.black.opacity(0.44), .clear, Color.black.opacity(0.62)],
+                           startPoint: .top,
+                           endPoint: .bottom)
+                .allowsHitTesting(false)
+
             VStack(spacing: 0) {
                 topBar
                 selfViewControls
-                    .padding(.top, 8)
-                Spacer(minLength: 12)
+                    .padding(.top, 10)
+                Spacer(minLength: 24)
                 recordButton
-                    .padding(.bottom, 14)
+                Spacer(minLength: 20)
                 bottomBar
             }
-            .padding(.horizontal, selfViewGeometry.controlHorizontalInset)
-            .padding(.vertical, selfViewGeometry.controlVerticalInset)
+            .padding(.horizontal, LauncherWindowLayout.contentHorizontalInset)
+            .padding(.vertical, LauncherWindowLayout.contentVerticalInset)
+            .frame(width: LauncherWindowLayout.contentSize.width,
+                   height: LauncherWindowLayout.contentSize.height)
 
             if let section = openBottomMenu {
                 bottomMenuOverlay(for: section)
@@ -57,7 +52,6 @@ struct TellaLauncherView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: selfViewGeometry.cornerRadius, style: .continuous))
         .onAppear {
             cameras = DeviceCatalog.cameras()
             microphones = DeviceCatalog.microphones()
@@ -66,6 +60,7 @@ struct TellaLauncherView: View {
         .onChange(of: viewModel.cameraBackground) { _, newValue in
             selfPreview.setEffect(newValue)
         }
+        .onExitCommand(perform: handleExitCommand)
     }
 
     // MARK: - Video background
@@ -109,36 +104,35 @@ struct TellaLauncherView: View {
     // MARK: - Top bar
 
     private var topBar: some View {
-        HStack(spacing: 8) {
-            trafficLights
-            Spacer(minLength: 4)
-            Text(statusText)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.white.opacity(0.85))
-                .lineLimit(1)
-            Spacer(minLength: 4)
+        HStack(spacing: 10) {
+            closeLauncherButton
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Qreata")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text(statusText)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.72))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
             advancedMenuButton
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 12)
-        .frame(height: 40, alignment: .top)
+        .frame(height: 34)
     }
 
-    /// Decorative traffic-light cluster matching Tella's window chrome — the panel's real
-    /// AppKit traffic-light buttons are hidden (`LauncherWindowController`, a borderless
-    /// panel has no titlebar to show them in), so this is drawn UI, not the real controls.
-    /// The red dot alone is wired to something real (hide the launcher — the same effect
-    /// as clicking the status-bar icon again) so it isn't a dead button; the other two are
-    /// purely decorative, matching the reference screenshot's look.
-    private var trafficLights: some View {
-        HStack(spacing: 6) {
-            Circle()
-                .fill(Color(hex: "#FF5F57"))
-                .frame(width: 10, height: 10)
-                .onTapGesture { NSApp.keyWindow?.orderOut(nil) }
-            Circle().fill(Color(hex: "#FEBC2E")).frame(width: 10, height: 10)
-            Circle().fill(Color(hex: "#28C840")).frame(width: 10, height: 10)
+    private var closeLauncherButton: some View {
+        Button(action: onClose) {
+            Image(systemName: "xmark")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 32, height: 32)
+                .background(Color.black.opacity(0.30))
+                .clipShape(Circle())
         }
+        .buttonStyle(.plain)
+        .help("Закрыть окно")
+        .accessibilityLabel("Закрыть окно")
     }
 
     private var statusText: String {
@@ -160,58 +154,75 @@ struct TellaLauncherView: View {
             Image(systemName: "ellipsis")
                 .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(.white)
-                .frame(width: 26, height: 26)
+                .frame(width: 32, height: 32)
                 .background(Color.black.opacity(0.28))
                 .clipShape(Circle())
         }
         .buttonStyle(.plain)
+        .help("Дополнительные настройки")
+        .accessibilityLabel("Дополнительные настройки")
     }
 
     // MARK: - Self-view shape/size controls
 
-    /// Compact chip row overlaid on the video, directly under the top bar — drives BOTH
-    /// this window's own geometry (`LauncherWindowController` observes
-    /// `viewModel.launcherShape`/`launcherSize` and resizes+re-masks the panel — see that
-    /// type's doc comment) and, via `LauncherSelfViewShape.cameraShape`, the recorded
-    /// project's initial camera-layer shape (`RecorderViewModel.startRecording()`). Kept to
-    /// two short rows so it never overflows even at the narrowest (`.circle`/`.small`,
-    /// 260pt) window width.
+    /// These controls configure the recording-time camera bubble and the editor's initial
+    /// camera layer. They deliberately do not affect the launcher window's dimensions.
     private var selfViewControls: some View {
-        VStack(spacing: 4) {
-            selfViewChipRow(items: LauncherSelfViewShape.allCases.map { (value: $0, label: $0.label) },
-                             selection: viewModel.launcherShape) { viewModel.launcherShape = $0 }
-            selfViewChipRow(items: LauncherSelfViewSize.allCases.map { (value: $0, label: $0.label) },
-                             selection: viewModel.launcherSize) { viewModel.launcherSize = $0 }
+        VStack(spacing: 8) {
+            labeledSegmentedRow(title: "Форма",
+                                items: LauncherSelfViewShape.allCases.map { (value: $0, label: $0.label) },
+                                selection: viewModel.launcherShape) { viewModel.launcherShape = $0 }
+            labeledSegmentedRow(title: "Размер",
+                                items: LauncherSelfViewSize.allCases.map { (value: $0, label: $0.label) },
+                                selection: viewModel.launcherSize) { viewModel.launcherSize = $0 }
         }
-        .padding(.horizontal, 12)
+        .padding(LauncherWindowLayout.selfViewPanelPadding)
+        .background(Color.black.opacity(0.30))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func labeledSegmentedRow<Value: Hashable>(title: String,
+                                                       items: [(value: Value, label: String)],
+                                                       selection: Value,
+                                                       onSelect: @escaping (Value) -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.74))
+            selfViewChipRow(items: items, selection: selection, onSelect: onSelect)
+        }
     }
 
     private func selfViewChipRow<Value: Hashable>(items: [(value: Value, label: String)],
                                                     selection: Value,
                                                     onSelect: @escaping (Value) -> Void) -> some View {
-        HStack(spacing: 3) {
+        let availableWidth = LauncherWindowLayout.contentWidth
+            - LauncherWindowLayout.selfViewPanelPadding * 2
+        let itemWidth = LauncherWindowLayout.equalItemWidth(
+            totalWidth: availableWidth,
+            itemCount: items.count,
+            spacing: LauncherWindowLayout.controlSpacing
+        )
+
+        return HStack(spacing: LauncherWindowLayout.controlSpacing) {
             ForEach(items, id: \.value) { item in
                 let selected = item.value == selection
                 Button {
                     onSelect(item.value)
                 } label: {
                     Text(item.label)
-                        .font(.system(size: 9.5, weight: .medium))
+                        .font(.system(size: 11, weight: .medium))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .frame(height: 20)
-                        .frame(maxWidth: .infinity)
+                        .frame(width: itemWidth, height: 26)
                         .background(selected ? Color.white.opacity(0.32) : Color.white.opacity(0.12))
-                        .clipShape(Capsule())
+                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(4)
-        .background(Color.black.opacity(0.22))
-        .clipShape(Capsule())
+        .frame(height: 26)
     }
 
     // MARK: - Record button
@@ -251,26 +262,33 @@ struct TellaLauncherView: View {
     /// Subtle dark scrim strip (for legibility over bright video) holding the three
     /// picker chips side by side, matching the reference layout.
     private var bottomBar: some View {
-        HStack(spacing: 6) {
+        let itemWidth = LauncherWindowLayout.equalItemWidth(
+            totalWidth: LauncherWindowLayout.contentWidth,
+            itemCount: 3,
+            spacing: LauncherWindowLayout.bottomControlSpacing
+        )
+
+        return HStack(spacing: LauncherWindowLayout.bottomControlSpacing) {
             bottomBarItem(for: .microphone,
                           icon: viewModel.micEnabled ? "mic.fill" : "mic.slash.fill",
-                          title: "Микрофон \(microphoneChipTitle)")
+                          title: "Микрофон \(microphoneChipTitle)",
+                          width: itemWidth)
             bottomBarItem(for: .camera,
                           icon: viewModel.cameraEnabled ? "video.fill" : "video.slash.fill",
-                          title: cameraChipTitle)
+                          title: cameraChipTitle,
+                          width: itemWidth)
             bottomBarItem(for: .screen,
                           icon: "display",
-                          title: "Экран \(screenChipTitle)")
+                          title: "Экран \(screenChipTitle)",
+                          width: itemWidth)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 10)
-        .background(
-            LinearGradient(colors: [Color.black.opacity(0), Color.black.opacity(0.55)],
-                           startPoint: .top, endPoint: .bottom)
-        )
+        .frame(height: 36)
     }
 
-    private func bottomBarItem(for section: LauncherSettingsSection, icon: String, title: String) -> some View {
+    private func bottomBarItem(for section: LauncherSettingsSection,
+                               icon: String,
+                               title: String,
+                               width: CGFloat) -> some View {
         Button {
             withAnimation(.easeOut(duration: 0.14)) {
                 showAdvancedMenu = false
@@ -279,19 +297,21 @@ struct TellaLauncherView: View {
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: icon)
-                    .font(.system(size: 10.5))
-                Text(LauncherLabelTruncation.truncated(title, to: 11))
+                    .font(.system(size: 11))
+                Text(title)
                     .font(.system(size: 10.5, weight: .medium))
                     .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(0)
             }
             .foregroundStyle(.white)
-            .padding(.horizontal, 8)
-            .frame(height: 26)
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 9)
+            .frame(width: width, height: 32)
             .background(openBottomMenu == section ? Color.white.opacity(0.28) : Color.white.opacity(0.14))
             .clipShape(Capsule())
         }
         .buttonStyle(.plain)
+        .help(title)
     }
 
     private var microphoneChipTitle: String {
@@ -332,34 +352,49 @@ struct TellaLauncherView: View {
 
     private var microphoneMenuContent: some View {
         VStack(alignment: .leading, spacing: 4) {
+            OverlayHeader(title: "Микрофон", onDismiss: { openBottomMenu = nil })
             AccordionSwitchRow(title: "Микрофон", isOn: $viewModel.micEnabled)
             if !microphones.isEmpty {
                 AccordionDivider()
-                ForEach(microphones) { device in
-                    AccordionRow(title: device.name, selected: device.id == viewModel.selectedMicID) {
-                        viewModel.selectedMicID = device.id
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(microphones) { device in
+                            AccordionRow(title: device.name, selected: device.id == viewModel.selectedMicID) {
+                                viewModel.selectedMicID = device.id
+                                openBottomMenu = nil
+                            }
+                        }
                     }
                 }
+                .frame(height: LauncherWindowLayout.deviceListHeight(itemCount: microphones.count))
             }
         }
     }
 
     private var cameraMenuContent: some View {
         VStack(alignment: .leading, spacing: 4) {
+            OverlayHeader(title: "Камера", onDismiss: { openBottomMenu = nil })
             AccordionSwitchRow(title: "Камера", isOn: $viewModel.cameraEnabled)
             if !cameras.isEmpty {
                 AccordionDivider()
-                ForEach(cameras) { device in
-                    AccordionRow(title: device.name, selected: device.id == viewModel.selectedCameraID) {
-                        viewModel.selectedCameraID = device.id
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(cameras) { device in
+                            AccordionRow(title: device.name, selected: device.id == viewModel.selectedCameraID) {
+                                viewModel.selectedCameraID = device.id
+                                openBottomMenu = nil
+                            }
+                        }
                     }
                 }
+                .frame(height: LauncherWindowLayout.deviceListHeight(itemCount: cameras.count))
             }
         }
     }
 
     private var screenMenuContent: some View {
         VStack(alignment: .leading, spacing: 4) {
+            OverlayHeader(title: "Экран", onDismiss: { openBottomMenu = nil })
             if displays.isEmpty {
                 Text("Нет дисплеев")
                     .font(.system(size: 12))
@@ -367,11 +402,17 @@ struct TellaLauncherView: View {
                     .padding(.horizontal, 8)
                     .frame(height: 30)
             } else {
-                ForEach(displays, id: \.displayID) { display in
-                    AccordionRow(title: display.name, selected: display.displayID == viewModel.selectedDisplayID) {
-                        viewModel.selectedDisplayID = display.displayID
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(displays, id: \.displayID) { display in
+                            AccordionRow(title: display.name, selected: display.displayID == viewModel.selectedDisplayID) {
+                                viewModel.selectedDisplayID = display.displayID
+                                openBottomMenu = nil
+                            }
+                        }
                     }
                 }
+                .frame(height: LauncherWindowLayout.deviceListHeight(itemCount: displays.count))
             }
         }
     }
@@ -389,13 +430,9 @@ struct TellaLauncherView: View {
     // closable: outside-tap (`FlatMenuOverlay`'s tap-catcher) AND the explicit × below.
 
     private var advancedMenuOverlay: some View {
-        FlatMenuOverlay(onDismiss: { showAdvancedMenu = false }, alignment: .topTrailing) {
+        FlatMenuOverlay(onDismiss: { showAdvancedMenu = false }) {
             VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    AccordionLabel("Качество")
-                    Spacer()
-                    closeAdvancedMenuButton
-                }
+                OverlayHeader(title: "Качество", onDismiss: { showAdvancedMenu = false })
                 InlineSegmentedRow(items: QualityPreset.allCases.map { (value: $0, label: presetLabel($0)) },
                                     selection: viewModel.preset) { preset in
                     viewModel.preset = preset
@@ -413,24 +450,6 @@ struct TellaLauncherView: View {
                 .frame(height: 24)
             }
         }
-    }
-
-    /// Explicit close affordance for the "…" menu — direct user feedback: "нельзя закрыть".
-    /// Outside-tap already dismisses it (`FlatMenuOverlay`'s tap-catcher), but this makes
-    /// closing discoverable without relying on that.
-    private var closeAdvancedMenuButton: some View {
-        Button {
-            withAnimation(.easeOut(duration: 0.14)) { showAdvancedMenu = false }
-        } label: {
-            Image(systemName: "xmark")
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(Theme.Launcher.textMuted)
-                .frame(width: 18, height: 18)
-                .background(Theme.Launcher.background)
-                .clipShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Закрыть")
     }
 
     // MARK: - Helpers
@@ -451,54 +470,78 @@ struct TellaLauncherView: View {
         case .native: "Как есть"
         }
     }
-}
 
-// MARK: - Flat in-app menu chrome
-
-/// White flat card floated above the video, positioned near the item that opened it — the
-/// full-bleed-video counterpart of the old `AccordionCard` (see its removed doc comment):
-/// still deliberately NOT an `NSMenu`/popover, for the same reason (system chrome/
-/// selection-highlight clashing with the flat brand). Dismissed by an invisible full-size
-/// tap-catcher behind the card.
-private struct FlatMenuOverlay<Content: View>: View {
-    var onDismiss: () -> Void
-    var alignment: Alignment = .bottom
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        ZStack(alignment: alignment) {
-            Color.black.opacity(0.001)
-                .contentShape(Rectangle())
-                .onTapGesture(perform: onDismiss)
-
-            VStack(alignment: .leading, spacing: 4) {
-                content()
-            }
-            .padding(10)
-            .background(Color.white)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Theme.Launcher.line, lineWidth: 1)
-            )
-            .frame(maxWidth: 220)
-            .padding(alignment == .topTrailing ? .top : .bottom, alignment == .topTrailing ? 44 : 74)
-            .padding(.horizontal, 12)
+    private func handleExitCommand() {
+        if openBottomMenu != nil {
+            openBottomMenu = nil
+        } else if showAdvancedMenu {
+            showAdvancedMenu = false
+        } else {
+            onClose()
         }
     }
 }
 
-private struct AccordionLabel: View {
-    let title: String
-    init(_ title: String) { self.title = title }
+// MARK: - Flat in-app menu chrome
+
+/// A bounded modal card above the full-bleed video. It leaves a visible backdrop for
+/// outside-click dismissal, handles Escape, and never extends past launcher bounds.
+private struct FlatMenuOverlay<Content: View>: View {
+    var onDismiss: () -> Void
+    @ViewBuilder let content: () -> Content
 
     var body: some View {
-        Text(title)
-            .font(.system(size: 10.5, weight: .semibold))
-            .tracking(0.4)
-            .foregroundStyle(Theme.Launcher.textMuted)
-            .padding(.horizontal, 8)
-            .padding(.top, 2)
+        GeometryReader { proxy in
+            let maximumSize = LauncherWindowLayout.overlayMaximumSize(in: proxy.size)
+
+            ZStack {
+                Color.black.opacity(0.36)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onDismiss)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    content()
+                }
+                .padding(12)
+                .frame(maxWidth: maximumSize.width,
+                       maxHeight: maximumSize.height,
+                       alignment: .topLeading)
+                .background(Color.white)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Theme.Launcher.line, lineWidth: 1)
+                )
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+    }
+}
+
+private struct OverlayHeader: View {
+    let title: String
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.Launcher.textPrimary)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Theme.Launcher.textMuted)
+                    .frame(width: 28, height: 28)
+                    .background(Theme.Launcher.background)
+                    .clipShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help("Закрыть")
+            .accessibilityLabel("Закрыть")
+        }
+        .frame(height: 28)
     }
 }
 
@@ -536,7 +579,7 @@ private struct AccordionRow: View {
                 }
             }
             .padding(.horizontal, 8)
-            .frame(height: 30)
+            .frame(height: LauncherWindowLayout.deviceRowHeight)
             .frame(maxWidth: .infinity)
             .background(isHovering ? Theme.Launcher.accentSoft : Color.clear)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -565,7 +608,7 @@ private struct AccordionSwitchRow: View {
                 .tint(Theme.Launcher.accent)
         }
         .padding(.horizontal, 8)
-        .frame(height: 30)
+        .frame(height: LauncherWindowLayout.deviceRowHeight)
     }
 }
 

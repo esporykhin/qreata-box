@@ -22,14 +22,10 @@ import SwiftUI
 /// (timer, pause/resume, stop, cancel, restart, background switcher) live on the bubble's
 /// hover pill / the camera-off HUD pill instead (`CameraPreviewWindow.swift`).
 ///
-/// SIZE (Tella-style): the live camera preview fills the entire window edge to edge
-/// (`TellaLauncherView`); settings live in floating flat menus drawn ON TOP of the video
-/// instead of growing the window underneath it (see `TellaLauncherView.FlatMenuOverlay`'s
-/// doc comment). The window itself is no longer a single fixed size — it resizes (and
-/// re-masks: circular for `.circle`, rounded-rect for `.square`/`.rectangle`) to
-/// `LauncherSelfViewGeometry.resolve(shape:size:)` whenever the user picks a different
-/// self-view "Вид"/"Размер" (`TellaLauncherView.selfViewControls`); `.rectangle`/`.medium`
-/// is exactly the old fixed 340×470, so anyone who never touches those chips sees no change.
+/// SIZE: the live camera preview fills the entire window edge to edge
+/// (`TellaLauncherView`), but the launcher itself remains a stable rectangular 380×520pt
+/// surface. Its shape/size controls apply to the recorded camera bubble only; coupling
+/// them to the settings panel made the panel too small to use for square selections.
 ///
 /// `Live`-ish/AppKit controller: excluded from the coverage gate via the `Views` path
 /// segment (see `scripts/check-coverage.sh`'s `-ignore-filename-regex`) — this is a thin
@@ -38,32 +34,13 @@ import SwiftUI
 @MainActor
 final class LauncherWindowController: NSObject, NSWindowDelegate {
     private static let frameDefaultsKey = "launcherWindowFrame"
-    /// `Theme.Launcher.Radius.window` — kept as its own constant (rather than referencing
-    /// `Theme` directly) since this file is a plain AppKit controller, not a SwiftUI view.
-    /// Internal (not `private`) so `RoundedCornerHostingView` below, and `TellaLauncherView`
-    /// (which clips its own root to match, since it draws full-bleed video edge to edge),
-    /// can both read it.
-    static let cornerRadius: CGFloat = 24
-
     private var panel: NSPanel?
     private var hostingView: RoundedCornerHostingView<LauncherView>?
     /// Auto-hides the panel the instant a recording actually starts (Loom-style: only the
     /// floating camera bubble/HUD stays on screen while recording — see this type's own
     /// doc comment). Subscribed once, in `makePanel()`.
     private var phaseCancellable: AnyCancellable?
-    /// Resizes+re-masks the panel the instant the user picks a different self-view
-    /// shape/size (`TellaLauncherView`'s chip row) — see `resizeForSelfViewGeometry()`.
-    /// Subscribed once, in `makePanel()`.
-    private var selfViewGeometryCancellable: AnyCancellable?
     private let viewModel: RecorderViewModel
-
-    /// Resolves the panel's current target geometry from the view model's self-view
-    /// shape/size — the single source of truth `LauncherView`'s SwiftUI `.frame` and this
-    /// AppKit controller both derive from independently (see `LauncherView
-    /// .selfViewGeometry`'s doc comment for why there are two call sites).
-    private var currentGeometry: LauncherSelfViewGeometry {
-        LauncherSelfViewGeometry.resolve(shape: viewModel.launcherShape, size: viewModel.launcherSize)
-    }
 
     init(viewModel: RecorderViewModel) {
         self.viewModel = viewModel
@@ -94,13 +71,13 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
     }
 
     private func makePanel() -> NSPanel {
-        let geometry = currentGeometry
-        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: geometry.contentSize),
-                             styleMask: [.titled, .fullSizeContentView, .closable],
-                             backing: .buffered,
-                             defer: false)
+        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: LauncherWindowLayout.contentSize),
+                            styleMask: [.titled, .fullSizeContentView, .closable],
+                            backing: .buffered,
+                            defer: false)
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
+        panel.titlebarSeparatorStyle = .none
         // The panel follows the flat/light design system (`Theme.Launcher`, matching
         // apps/web's globals.css) regardless of the system appearance — pinning
         // `NSAppearance` to `.aqua` here keeps every native control hosted in this window
@@ -124,14 +101,16 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         panel.isMovableByWindowBackground = true
         panel.isFloatingPanel = true
         panel.becomesKeyOnlyIfNeeded = false
-        panel.minSize = geometry.contentSize
-        panel.maxSize = geometry.contentSize
+        panel.minSize = LauncherWindowLayout.contentSize
+        panel.maxSize = LauncherWindowLayout.contentSize
         panel.delegate = self
 
-        let container = RoundedCornerHostingView(rootView: LauncherView(viewModel: viewModel))
+        let container = RoundedCornerHostingView(
+            rootView: LauncherView(viewModel: viewModel, onClose: { [weak self] in self?.hide() })
+        )
         container.wantsLayer = true
-        container.cornerRadius = geometry.cornerRadius
-        container.layer?.cornerRadius = geometry.cornerRadius
+        container.cornerRadius = LauncherWindowLayout.cornerRadius
+        container.layer?.cornerRadius = LauncherWindowLayout.cornerRadius
         container.layer?.masksToBounds = true
         panel.contentView = container
         hostingView = container
@@ -147,45 +126,7 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
                 if case .recording = phase { self?.hide() }
             }
 
-        // Direct user feedback on the old FIXED-size panel: "нельзя уменьшить" (can't
-        // shrink). The self-view shape/size chips (`TellaLauncherView.selfViewControls`)
-        // are the fix — this resizes+re-masks the actual `NSPanel` the instant either
-        // changes, in lockstep with `LauncherView`'s own SwiftUI `.frame` (which reads the
-        // same `LauncherSelfViewGeometry.resolve` independently).
-        selfViewGeometryCancellable = Publishers.CombineLatest(viewModel.$launcherShape, viewModel.$launcherSize)
-            .receive(on: DispatchQueue.main)
-            .dropFirst() // the panel was already built above with the CURRENT geometry.
-            .sink { [weak self] _, _ in self?.resizeForSelfViewGeometry() }
-
         return panel
-    }
-
-    /// Resizes the panel to the target geometry for the view model's current
-    /// shape/size, re-clamped onto the current screen arrangement the same way a saved
-    /// frame is at reopen (`LauncherWindowPlacement.resolve` — so growing the window, e.g.
-    /// S→L, can never push it off-screen), and updates the rounded-corner/circular mask to
-    /// match. Keeps the panel's top-left corner anchored (grows/shrinks down-and-right)
-    /// rather than re-centering, so the window doesn't jump somewhere unexpected mid-pick.
-    private func resizeForSelfViewGeometry() {
-        guard let panel else { return }
-        let geometry = currentGeometry
-
-        panel.minSize = geometry.contentSize
-        panel.maxSize = geometry.contentSize
-
-        var proposed = panel.frame
-        proposed.origin.y = panel.frame.maxY - geometry.contentSize.height
-        proposed.size = geometry.contentSize
-
-        let resolved = LauncherWindowPlacement.resolve(
-            saved: proposed,
-            screens: NSScreen.screens.map(\.visibleFrame),
-            defaultFor: defaultRect(on: NSScreen.main))
-        panel.setFrame(resolved, display: true, animate: true)
-
-        hostingView?.cornerRadius = geometry.cornerRadius
-        hostingView?.layer?.cornerRadius = geometry.cornerRadius
-        persistFrame()
     }
 
     /// First run (no saved frame yet) or the saved frame no longer lands anywhere reachable
@@ -198,6 +139,12 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         let saved = UserDefaults.standard.string(forKey: Self.frameDefaultsKey)
             .map(NSRectFromString)
             .flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil }
+            .map {
+                LauncherWindowLayout.frameKeepingTopLeft(
+                    saved: $0,
+                    targetSize: LauncherWindowLayout.contentSize
+                )
+            }
         let resolved = LauncherWindowPlacement.resolve(
             saved: saved,
             screens: NSScreen.screens.map(\.visibleFrame),
@@ -206,10 +153,9 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
     }
 
     /// Default position sits near the status-item icon that opens this window: 16pt in from
-    /// the right edge of the main screen's visible frame, 8pt below the menu bar, at
-    /// whatever size the current shape/size selection resolves to (see `currentGeometry`).
+    /// the right edge of the main screen's visible frame, 8pt below the menu bar.
     private func defaultRect(on screen: NSScreen?) -> NSRect {
-        let size = currentGeometry.contentSize
+        let size = LauncherWindowLayout.contentSize
         guard let screenFrame = screen?.visibleFrame else {
             return NSRect(origin: .zero, size: size)
         }
@@ -240,12 +186,7 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
 /// `layer.cornerRadius`/`masksToBounds` on this view directly), so the SwiftUI content
 /// underneath doesn't need to know it's living inside a custom-shaped window.
 private final class RoundedCornerHostingView<Content: View>: NSHostingView<Content> {
-    /// Mutable (not the old hardcoded `LauncherWindowController.cornerRadius` constant) —
-    /// `.circle` needs a radius of half the (square) content width to render as a true
-    /// circle, not the small fixed radius `.square`/`.rectangle` use. Defaults to the
-    /// legacy fixed radius so a view constructed before its controller sets this explicitly
-    /// still renders correctly.
-    var cornerRadius: CGFloat = LauncherWindowController.cornerRadius
+    var cornerRadius: CGFloat = LauncherWindowLayout.cornerRadius
 
     override func layout() {
         super.layout()

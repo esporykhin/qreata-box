@@ -11,43 +11,60 @@ import SwiftUI
 /// exercised by `OnboardingViewModel.request(_:)`/`.openSettings(for:)`).
 struct PermissionsOnboardingView: View {
     @ObservedObject var viewModel: OnboardingViewModel
+    let onClose: () -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 28)
+        ZStack(alignment: .topLeading) {
+            VStack(spacing: 0) {
+                Spacer(minLength: 28)
 
-            appIcon
+                appIcon
 
-            Text("Сначала — разрешения.")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(Theme.Launcher.textPrimary)
-                .padding(.top, 16)
+                Text("Сначала — разрешения.")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Theme.Launcher.textPrimary)
+                    .padding(.top, 16)
 
-            Text("Qreata нужен доступ, чтобы записывать видео")
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.Launcher.textMuted)
-                .padding(.top, 4)
-                .padding(.horizontal, 32)
-                .multilineTextAlignment(.center)
+                Text("Qreata нужен доступ, чтобы записывать видео")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.Launcher.textMuted)
+                    .padding(.top, 4)
+                    .padding(.horizontal, 32)
+                    .multilineTextAlignment(.center)
 
-            VStack(spacing: 10) {
-                ForEach(Self.cards, id: \.kind) { card in
-                    PermissionCard(
-                        icon: card.icon,
-                        title: card.title,
-                        subtitle: card.subtitle,
-                        state: viewModel.states[card.kind] ?? .notDetermined
-                    ) {
-                        handleTap(on: card.kind)
+                VStack(spacing: 10) {
+                    ForEach(Self.cards, id: \.kind) { card in
+                        PermissionCard(
+                            icon: card.icon,
+                            title: card.title,
+                            subtitle: card.subtitle,
+                            state: viewModel.states[card.kind] ?? .notDetermined
+                        ) {
+                            handleTap(on: card.kind)
+                        }
                     }
                 }
-            }
-            .padding(.horizontal, 24)
-            .padding(.top, 28)
+                .padding(.horizontal, 24)
+                .padding(.top, 28)
 
-            Spacer(minLength: 20)
+                Spacer(minLength: 20)
+            }
+
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Theme.Launcher.textMuted)
+                    .frame(width: 32, height: 32)
+                    .background(Theme.Launcher.surface)
+                    .clipShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .padding(14)
+            .help("Закрыть окно")
+            .accessibilityLabel("Закрыть окно")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onExitCommand(perform: onClose)
     }
 
     private var appIcon: some View {

@@ -105,9 +105,8 @@ public final class RecorderViewModel: ObservableObject {
     /// `CursorLayerLogic.effective(nil)`'s own "shown by default" contract.
     @Published public var cursorEnabled: Bool = true
     /// The self-view/bubble's shape — круг/квадрат/прямоугольник, chosen in the launcher
-    /// (`TellaLauncherView`'s Вид chip row). Drives the launcher window's own geometry
-    /// (`LauncherWindowController`), the recording-time camera bubble, and — via
-    /// `LauncherSelfViewShape.cameraShape` — seeds the recorded project's initial
+    /// (`TellaLauncherView`'s Вид chip row). Drives the recording-time camera bubble and,
+    /// via `LauncherSelfViewShape.cameraShape`, seeds the recorded project's initial
     /// `EditState.cameraLayer.shape`. Persisted across launches (`UserDefaults`) via
     /// `didSet`, same pattern as `launcherSize` below.
     @Published public var launcherShape: LauncherSelfViewShape = RecorderViewModel.loadLauncherShape() {

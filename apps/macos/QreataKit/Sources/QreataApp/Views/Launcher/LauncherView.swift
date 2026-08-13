@@ -23,34 +23,28 @@ import SwiftUI
 /// being wired here on `onAppear` the way it was when the launcher was scene-hosted.
 public struct LauncherView: View {
     @ObservedObject var viewModel: RecorderViewModel
+    private let onClose: () -> Void
 
     @StateObject private var selfPreview = SelfPreviewController()
     @StateObject private var onboarding = OnboardingViewModel(permissions: PermissionsServiceLive())
 
-    public init(viewModel: RecorderViewModel) {
+    public init(viewModel: RecorderViewModel, onClose: @escaping () -> Void = {}) {
         self.viewModel = viewModel
+        self.onClose = onClose
     }
 
     static let versionString = "Qreata 0.1.0"
 
-    /// Resolved from the recorder's current self-view shape/size choice — see
-    /// `LauncherSelfViewGeometry`'s doc comment. `LauncherWindowController` resolves the
-    /// SAME geometry independently (it observes `viewModel.launcherShape`/`launcherSize`
-    /// directly, since it isn't a SwiftUI view) to size+mask the actual `NSPanel`; this one
-    /// just keeps the SwiftUI content's own `.frame` in lockstep with that panel size.
-    private var selfViewGeometry: LauncherSelfViewGeometry {
-        LauncherSelfViewGeometry.resolve(shape: viewModel.launcherShape, size: viewModel.launcherSize)
-    }
-
     public var body: some View {
         Group {
             if onboarding.shouldShowOnboarding {
-                PermissionsOnboardingView(viewModel: onboarding)
+                PermissionsOnboardingView(viewModel: onboarding, onClose: onClose)
             } else {
                 recorderContent
             }
         }
-        .frame(width: selfViewGeometry.contentSize.width, height: selfViewGeometry.contentSize.height)
+        .frame(width: LauncherWindowLayout.contentSize.width,
+               height: LauncherWindowLayout.contentSize.height)
         .background(Theme.Launcher.background)
         // Permission cards update live while the panel is open (polled here) and also the
         // instant the app regains focus — the common path for both camera/mic (TCC sheet)
@@ -70,7 +64,7 @@ public struct LauncherView: View {
         VStack(alignment: .leading, spacing: 0) {
             switch viewModel.phase {
             case .idle:
-                TellaLauncherView(viewModel: viewModel, selfPreview: selfPreview)
+                TellaLauncherView(viewModel: viewModel, selfPreview: selfPreview, onClose: onClose)
             case .preparing:
                 Text("Подготовка…")
                     .foregroundStyle(.secondary)
