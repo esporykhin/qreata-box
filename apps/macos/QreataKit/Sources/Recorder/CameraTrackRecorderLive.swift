@@ -343,7 +343,7 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
                     but the take was cut short); attempting a continuation recording
                     """)
             }
-            attemptAnomalyRestart()
+            attemptAnomalyRestart(after: error)
         }
     }
 
@@ -357,7 +357,11 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
     /// which already has to reason about multiple clips. If the hub isn't running, or
     /// re-attaching fails, this just logs loudly and gives up — `stop()` still surfaces
     /// `unexpectedFinishError` (when set) as a thrown error either way.
-    private func attemptAnomalyRestart() {
+    private func attemptAnomalyRestart(after error: Error?) {
+        if let error, isDiskFull(error) {
+            FileLog.log("CameraTrackRecorderLive.attemptAnomalyRestart: disk full, not retrying")
+            return
+        }
         guard let originalOutputURL = withLockedState({ $0.originalOutputURL }) else {
             FileLog.log("CameraTrackRecorderLive.attemptAnomalyRestart: no original output URL recorded, cannot continue")
             return
@@ -377,9 +381,20 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
                 // nothing to do.
                 return
             }
-            let attempt = self.withLockedState { state -> Int in
-                state.continuationAttempt += 1
-                return state.continuationAttempt
+            let decision = self.withLockedState { state -> CameraRestartDecision in
+                let decision = CameraRestartPolicy.decide(attemptsSoFar: state.continuationAttempt)
+                if case .attempt = decision {
+                    state.continuationAttempt += 1
+                }
+                return decision
+            }
+            let attempt: Int
+            switch decision {
+            case .attempt(let number):
+                attempt = number
+            case .giveUp:
+                FileLog.log("CameraTrackRecorderLive.attemptAnomalyRestart: restart budget spent, giving up")
+                return
             }
             let continuationURL = RecordingContinuation.continuationURL(for: originalOutputURL, attempt: attempt)
             try? FileManager.default.removeItem(at: continuationURL)
@@ -425,6 +440,25 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
     private func isSuccessfulFinish(_ error: Error) -> Bool {
         let nsError = error as NSError
         return (nsError.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool) ?? false
+    }
+
+    private func isDiskFull(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        return nsError.domain == AVFoundationErrorDomain && nsError.code == AVError.diskFull.rawValue
+    }
+}
+
+enum CameraRestartDecision: Equatable {
+    case attempt(number: Int)
+    case giveUp
+}
+
+enum CameraRestartPolicy {
+    static let maximumAttempts = 1
+
+    static func decide(attemptsSoFar: Int) -> CameraRestartDecision {
+        guard attemptsSoFar < maximumAttempts else { return .giveUp }
+        return .attempt(number: attemptsSoFar + 1)
     }
 }
 

@@ -31,4 +31,13 @@ final class RecordingContinuationTests: XCTestCase {
         let result = RecordingContinuation.continuationURL(for: base, attempt: 3)
         XCTAssertEqual(result.deletingLastPathComponent().path, "/Users/evgeny/Movies/QreataProjects")
     }
+
+    func testCameraRestartPolicyAllowsOneRestart() {
+        XCTAssertEqual(CameraRestartPolicy.decide(attemptsSoFar: 0), .attempt(number: 1))
+    }
+
+    func testCameraRestartPolicyGivesUpAfterOneRestart() {
+        XCTAssertEqual(CameraRestartPolicy.decide(attemptsSoFar: 1), .giveUp)
+        XCTAssertEqual(CameraRestartPolicy.decide(attemptsSoFar: 42), .giveUp)
+    }
 }
