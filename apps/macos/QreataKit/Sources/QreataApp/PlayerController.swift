@@ -79,14 +79,16 @@ public final class PlayerController: ObservableObject {
     /// queuing up seeks, while still being visually indistinguishable from an exact seek.
     private static let scrubTolerance = CMTime(value: 1, timescale: 15)
 
-    public init(viewModel: EditorViewModel, screenURL: URL, cameraURL: URL?, micURL: URL? = nil,
+    public init(viewModel: EditorViewModel, screenURL: URL, screenAsset: AVAsset? = nil,
+                screenLeadInOverride: Double? = nil, cameraURL: URL?, micURL: URL? = nil,
                 screenStartHostTime: Double?, cameraStartHostTime: Double?,
                 micStartHostTime: Double? = nil, sessionStartHostTime: Double? = nil) {
         self.viewModel = viewModel
-        self.screenLeadIn = Self.leadIn(sessionStart: sessionStartHostTime, trackStart: screenStartHostTime)
+        self.screenLeadIn = screenLeadInOverride
+            ?? Self.leadIn(sessionStart: sessionStartHostTime, trackStart: screenStartHostTime)
         self.cameraLeadIn = Self.leadIn(sessionStart: sessionStartHostTime, trackStart: cameraStartHostTime)
         self.micLeadIn = MicLeadInRecovery.leadIn(manifest: viewModel.manifest)
-        self.screenPlayer = AVPlayer(url: screenURL)
+        self.screenPlayer = AVPlayer(playerItem: AVPlayerItem(asset: screenAsset ?? AVURLAsset(url: screenURL)))
 
         if let cameraURL {
             let camera = AVPlayer(url: cameraURL)

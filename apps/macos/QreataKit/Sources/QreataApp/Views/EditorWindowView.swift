@@ -124,23 +124,29 @@ struct EditorWindowLoaderView: View {
 
     private func load() {
         guard viewModel == nil, loadErrorMessage == nil else { return }
-        let store = ProjectStore()
-        do {
-            let vm = try EditorViewModel(projectURL: projectURL, store: store)
-            let manifest = vm.manifest
-            let screenURL = store.mediaURL(in: projectURL, file: manifest.screenFile)
-            let cameraURL = manifest.cameraFile.map { store.mediaURL(in: projectURL, file: $0) }
-            let micURL = manifest.micFile.map { store.mediaURL(in: projectURL, file: $0) }
-            let controller = PlayerController(viewModel: vm, screenURL: screenURL, cameraURL: cameraURL,
-                                              micURL: micURL,
-                                              screenStartHostTime: manifest.screenStartHostTime,
-                                              cameraStartHostTime: manifest.cameraStartHostTime,
-                                              micStartHostTime: manifest.micStartHostTime,
-                                              sessionStartHostTime: manifest.sessionStartHostTime)
-            viewModel = vm
-            player = controller
-        } catch {
-            loadErrorMessage = "Не удалось открыть проект: \(error.localizedDescription)"
+        Task { @MainActor in
+            let store = ProjectStore()
+            do {
+                let vm = try EditorViewModel(projectURL: projectURL, store: store)
+                let manifest = vm.manifest
+                let screenURL = store.mediaURL(in: projectURL, file: manifest.screenFile)
+                let screenPlayback = try await ScreenPlaybackAssetBuilder.build(projectURL: projectURL,
+                                                                                manifest: manifest)
+                let cameraURL = manifest.cameraFile.map { store.mediaURL(in: projectURL, file: $0) }
+                let micURL = manifest.micFile.map { store.mediaURL(in: projectURL, file: $0) }
+                let controller = PlayerController(viewModel: vm, screenURL: screenURL,
+                                                  screenAsset: screenPlayback.asset,
+                                                  screenLeadInOverride: screenPlayback.leadIn,
+                                                  cameraURL: cameraURL, micURL: micURL,
+                                                  screenStartHostTime: manifest.screenStartHostTime,
+                                                  cameraStartHostTime: manifest.cameraStartHostTime,
+                                                  micStartHostTime: manifest.micStartHostTime,
+                                                  sessionStartHostTime: manifest.sessionStartHostTime)
+                viewModel = vm
+                player = controller
+            } catch {
+                loadErrorMessage = "Не удалось открыть проект: \(error.localizedDescription)"
+            }
         }
     }
 }

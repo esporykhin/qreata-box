@@ -559,7 +559,12 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
             sessionStarted = true
             let hostTime = CACurrentMediaTime()
             stateLock.lock()
-            _startedAtHostTime = hostTime
+            // A continuation starts a fresh writer session too, but the manifest's primary
+            // screen anchor must remain the first file's anchor. Continuations carry their
+            // own anchors in `_continuations`.
+            if _startedAtHostTime == nil {
+                _startedAtHostTime = hostTime
+            }
             stateLock.unlock()
             resumeFirstFrameContinuation(with: .success(()))
         }
