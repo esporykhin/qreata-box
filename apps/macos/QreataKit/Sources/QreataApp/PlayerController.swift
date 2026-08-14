@@ -50,7 +50,7 @@ public final class PlayerController: ObservableObject {
     /// time into `screenPlayer`'s own file time without re-deriving the anchor math.
     public let screenLeadIn: Double
     private let cameraLeadIn: Double
-    private let micLeadIn: Double
+    private var micLeadIn: Double
     private var timeObserverToken: Any?
     /// Fires once a second while `isPlaying`, logging screen/camera rate + camera
     /// position — diagnostics for the camera-bubble-stays-static bug (see `play()`'s doc
@@ -85,7 +85,7 @@ public final class PlayerController: ObservableObject {
         self.viewModel = viewModel
         self.screenLeadIn = Self.leadIn(sessionStart: sessionStartHostTime, trackStart: screenStartHostTime)
         self.cameraLeadIn = Self.leadIn(sessionStart: sessionStartHostTime, trackStart: cameraStartHostTime)
-        self.micLeadIn = Self.leadIn(sessionStart: sessionStartHostTime, trackStart: micStartHostTime)
+        self.micLeadIn = MicLeadInRecovery.leadIn(manifest: viewModel.manifest)
         self.screenPlayer = AVPlayer(url: screenURL)
 
         if let cameraURL {
@@ -147,6 +147,10 @@ public final class PlayerController: ObservableObject {
                 let asset = AVURLAsset(url: micURL)
                 let duration = (try? await asset.load(.duration).seconds).flatMap { $0.isFinite ? $0 : nil }
                 self?.micDuration = duration
+                if let duration {
+                    self?.micLeadIn = MicLeadInRecovery.leadIn(manifest: viewModel.manifest,
+                                                              fileDuration: duration)
+                }
             }
         }
 

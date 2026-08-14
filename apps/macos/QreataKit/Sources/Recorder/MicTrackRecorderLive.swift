@@ -31,6 +31,8 @@ public final class MicTrackRecorderLive: NSObject, TrackRecorder, @unchecked Sen
     /// the finalized file's actual duration for the post-hoc anchor correction above.
     private var outputURL: URL?
     public private(set) var startedAtHostTime: Double?
+    private var pauseStartedAtHostTime: Double?
+    private var pausedDuration: Double = 0
 
     public init(deviceID: String? = nil) {
         self.deviceID = deviceID
@@ -54,10 +56,15 @@ public final class MicTrackRecorderLive: NSObject, TrackRecorder, @unchecked Sen
     /// resume appending where recording left off — no timestamp bookkeeping needed here,
     /// unlike `ScreenTrackRecorderLive`.
     public func pause() async {
+        guard pauseStartedAtHostTime == nil, recorder != nil else { return }
+        pauseStartedAtHostTime = CACurrentMediaTime()
         recorder?.pause()
     }
 
     public func resume() async {
+        guard let pauseStartedAtHostTime else { return }
+        pausedDuration += CACurrentMediaTime() - pauseStartedAtHostTime
+        self.pauseStartedAtHostTime = nil
         _ = recorder?.record()
     }
 
@@ -72,13 +79,18 @@ public final class MicTrackRecorderLive: NSObject, TrackRecorder, @unchecked Sen
         // this process gets, and matches the "stop is simultaneous across tracks" assumption
         // the correction below relies on.
         let stopHostTime = CACurrentMediaTime()
+        let totalPausedDuration = pausedDuration
+            + (pauseStartedAtHostTime.map { max(0, stopHostTime - $0) } ?? 0)
+        pauseStartedAtHostTime = nil
+        pausedDuration = 0
         guard let claimedAnchor, let finishedOutputURL else { return }
         guard let fileDuration = await MediaDurationProbe.duration(at: finishedOutputURL) else {
             FileLog.log("MicTrackRecorderLive.stop: could not probe mic.m4a duration, keeping live anchor uncorrected")
             return
         }
         let correction = AnchorCorrection.correct(claimedAnchor: claimedAnchor, stopHostTime: stopHostTime,
-                                                   fileDurationSeconds: fileDuration)
+                                                   fileDurationSeconds: fileDuration,
+                                                   inactiveDurationSeconds: totalPausedDuration)
         FileLog.log(String(format: """
             MicTrackRecorderLive.stop: post-hoc anchor correction — claimed=%.6f corrected=%.6f \
             delta=%+.3fs (stopHostTime=%.6f fileDuration=%.3fs)
@@ -120,6 +132,8 @@ public final class MicTrackRecorderLive: NSObject, TrackRecorder, @unchecked Sen
             throw RecordingError.writerFailed("mic")
         }
         startedAtHostTime = CACurrentMediaTime()
+        pauseStartedAtHostTime = nil
+        pausedDuration = 0
         self.outputURL = outputURL
         self.recorder = recorder
     }
@@ -131,6 +145,8 @@ public final class MicTrackRecorderLive: NSObject, TrackRecorder, @unchecked Sen
         recorder = nil
         startedAtHostTime = nil
         self.outputURL = nil
+        pauseStartedAtHostTime = nil
+        pausedDuration = 0
         try? FileManager.default.removeItem(at: outputURL)
     }
 }

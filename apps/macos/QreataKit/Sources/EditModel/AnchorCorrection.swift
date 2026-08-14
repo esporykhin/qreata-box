@@ -43,8 +43,9 @@ public enum AnchorCorrection {
     ///     `AVAsset.load(.duration)`), NOT the manifest's `durationSeconds` (the session's
     ///     elapsed time), which is a different quantity entirely.
     public static func correct(claimedAnchor: Double, stopHostTime: Double,
-                               fileDurationSeconds: Double) -> Result {
-        let corrected = stopHostTime - fileDurationSeconds
+                               fileDurationSeconds: Double,
+                               inactiveDurationSeconds: Double = 0) -> Result {
+        let corrected = stopHostTime - max(0, inactiveDurationSeconds) - fileDurationSeconds
         return Result(correctedAnchor: corrected, deltaSeconds: corrected - claimedAnchor)
     }
 }

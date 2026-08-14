@@ -46,4 +46,12 @@ final class AnchorCorrectionTests: XCTestCase {
         XCTAssertEqual(result.correctedAnchor, 100.0, accuracy: 0.0001)
         XCTAssertEqual(result.deltaSeconds, 0.0, accuracy: 0.0001)
     }
+
+    func testPauseDurationIsExcludedFromCorrectedAnchor() {
+        let result = AnchorCorrection.correct(claimedAnchor: 100, stopHostTime: 280,
+                                              fileDurationSeconds: 30,
+                                              inactiveDurationSeconds: 150)
+        XCTAssertEqual(result.correctedAnchor, 100, accuracy: 0.0001)
+        XCTAssertEqual(result.deltaSeconds, 0, accuracy: 0.0001)
+    }
 }
