@@ -56,6 +56,10 @@ public final class PlayerController: ObservableObject {
     /// position — diagnostics for the camera-bubble-stays-static bug (see `play()`'s doc
     /// comment). Started in `play()`, stopped in `pause()`/`deinit`.
     private var diagnosticsTimer: Timer?
+    /// Invalidates asynchronous auxiliary-track seek completions from an older play
+    /// request. Without this guard, a completion from before a scrub/pause could call
+    /// `playImmediately` later and restart the mic at a stale position.
+    private var playbackGeneration: UInt = 0
     /// Actual (probed) content duration for `cameraPlayer`'s/`micPlayer`'s file, in
     /// seconds — `nil` until the async probe in `init` completes (or if it fails). Used by
     /// `TrackPlaybackClamp` to detect when a requested playback position falls beyond a
@@ -210,14 +214,21 @@ public final class PlayerController: ObservableObject {
     /// *deliberately* — seek to its end and skip `playImmediately` — instead of relying on
     /// that incidental `AVPlayer` behavior.
     public func play() {
-        logCameraPlaybackState(context: "play() begin")
-        let sessionSource = screenPlayer.currentTime().seconds - screenLeadIn
-        seekThenPlay(cameraPlayer, toSessionSource: sessionSource, leadIn: cameraLeadIn,
-                    duration: cameraDuration, label: "camera")
-        seekThenPlay(micPlayer, toSessionSource: sessionSource, leadIn: micLeadIn,
-                    duration: micDuration, label: "mic")
-        screenPlayer.play()
+        playbackGeneration &+= 1
+        let generation = playbackGeneration
         isPlaying = true
+        logCameraPlaybackState(context: "play() begin")
+        // The edited playhead is authoritative here. Immediately after a scrub, AVPlayer's
+        // asynchronous seek may still report its old currentTime (often file zero). Using
+        // that stale value to position mic/camera makes video land at the released frame
+        // while audio restarts from the beginning.
+        let sessionSource = viewModel.playheadSource
+        seekScreen(toSessionSource: sessionSource)
+        seekThenPlay(cameraPlayer, toSessionSource: sessionSource, leadIn: cameraLeadIn,
+                    duration: cameraDuration, label: "camera", generation: generation)
+        seekThenPlay(micPlayer, toSessionSource: sessionSource, leadIn: micLeadIn,
+                    duration: micDuration, label: "mic", generation: generation)
+        screenPlayer.play()
         startDiagnosticsTimer()
     }
 
@@ -228,12 +239,18 @@ public final class PlayerController: ObservableObject {
     /// The completion handler isn't guaranteed to run on the main actor, so it hops back
     /// explicitly before touching `player` again.
     private func seekThenPlay(_ player: AVPlayer?, toSessionSource sessionSource: Double,
-                              leadIn: Double, duration: Double?, label: String) {
+                              leadIn: Double, duration: Double?, label: String,
+                              generation: UInt) {
         guard let player else { return }
         let clamped = TrackPlaybackClamp.target(sessionSource: sessionSource, leadIn: leadIn, duration: duration)
         let target = CMTime(seconds: clamped.fileTime, preferredTimescale: 600)
         player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak player] finished in
             Task { @MainActor in
+                guard let self, finished, self.isPlaying,
+                      generation == self.playbackGeneration else {
+                    FileLog.log("PlayerController.seekThenPlay: ignored stale/cancelled \(label) completion generation=\(generation) finished=\(finished)")
+                    return
+                }
                 if clamped.exhausted {
                     FileLog.log("PlayerController.seekThenPlay: \(label) content exhausted at \(clamped.fileTime)s (duration=\(duration.map { String($0) } ?? "unknown")), holding last frame — not calling playImmediately")
                 } else {
@@ -241,13 +258,14 @@ public final class PlayerController: ObservableObject {
                     FileLog.log("PlayerController.seekThenPlay: \(label) seek completion finished=\(finished), called playImmediately")
                 }
                 if label == "camera" {
-                    self?.logCameraPlaybackState(context: "seekThenPlay completion")
+                    self.logCameraPlaybackState(context: "seekThenPlay completion")
                 }
             }
         }
     }
 
     public func pause() {
+        playbackGeneration &+= 1
         screenPlayer.pause()
         cameraPlayer?.pause()
         micPlayer?.pause()
