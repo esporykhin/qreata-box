@@ -98,30 +98,31 @@ final class RecordingOutcomeTests: XCTestCase {
         XCTAssertEqual(message, "Экран: запись прервалась. Камера записана целиком.")
     }
 
-    // MARK: - ScreenRestartPolicy (the "ONE automatic restart" decision state machine)
+    // MARK: - ScreenRestartPolicy
 
     /// No restart made yet for this recording — the first `didStopWithError` should attempt
     /// one, exactly what happened (or rather, SHOULD have happened) at ~380s in the incident.
     func testFirstStreamDeathAttemptsRestart() {
-        XCTAssertEqual(ScreenRestartPolicy.decide(hasAttemptedRestart: false), .attempt)
+        XCTAssertEqual(ScreenRestartPolicy.decide(attemptsMade: 0), .attempt)
     }
 
-    /// A second stream death — whether the restarted stream itself died again, or the first
-    /// restart attempt failed outright — must never trigger a second restart. This is the
-    /// "ONE automatic restart" budget from the spec: unbounded retries risk looping forever
-    /// against a systemic cause (e.g. the display staying asleep) instead of just leaving the
-    /// track partial and letting camera/mic keep going.
-    func testSecondStreamDeathGivesUp() {
-        XCTAssertEqual(ScreenRestartPolicy.decide(hasAttemptedRestart: true), .giveUp)
+    /// A second transient death still gets a recovery attempt; the separate budget test
+    /// proves persistent failures cannot loop forever.
+    func testSecondStreamDeathStillAttemptsRestart() {
+        XCTAssertEqual(ScreenRestartPolicy.decide(attemptsMade: 1), .attempt)
+    }
+
+    func testGivesUpAfterBoundedRestartBudget() {
+        XCTAssertEqual(ScreenRestartPolicy.decide(attemptsMade: ScreenRestartPolicy.maxAttempts), .giveUp)
     }
 
     /// The decision is a pure function of the one flag — repeated calls with the same input
     /// always agree (no hidden mutable state, no ordering dependency).
     func testDecisionIsPureAndRepeatable() {
-        XCTAssertEqual(ScreenRestartPolicy.decide(hasAttemptedRestart: false),
-                       ScreenRestartPolicy.decide(hasAttemptedRestart: false))
-        XCTAssertEqual(ScreenRestartPolicy.decide(hasAttemptedRestart: true),
-                       ScreenRestartPolicy.decide(hasAttemptedRestart: true))
+        XCTAssertEqual(ScreenRestartPolicy.decide(attemptsMade: 1),
+                       ScreenRestartPolicy.decide(attemptsMade: 1))
+        XCTAssertEqual(ScreenRestartPolicy.decide(attemptsMade: 3),
+                       ScreenRestartPolicy.decide(attemptsMade: 3))
     }
 
     // MARK: - RecordingContinuation naming (screen's restart file, shared with camera's)

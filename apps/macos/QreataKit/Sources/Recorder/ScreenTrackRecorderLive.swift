@@ -75,10 +75,9 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     /// file's path from.
     private var originalOutputURL: URL?
 
-    /// Set once `handleStreamDeathMidRecording()` has made its one allowed restart attempt
-    /// (success or failure) — a second stream death never tries again, matching the "ONE
-    /// automatic restart" contract.
-    private var _hasAttemptedRestart = false
+    /// Bounded restart count. Multiple transient SCK deaths can occur in one long recording;
+    /// the cap prevents an endless loop when the underlying failure is persistent.
+    private var _restartCount = 0
 
     /// Continuation segments started after a mid-recording restart — see `ScreenContinuation`'s
     /// doc comment. Read by `RecordingSession.stop()` to seed the manifest.
@@ -412,14 +411,13 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     /// screen writer was still technically "open" the whole time, so `finishWriting` at stop
     /// happened to still produce a valid (if truncated) file, but only by luck. Reacting here,
     /// immediately, means: (1) the current segment is finalized cleanly right at the death
-    /// point instead of however `stop()` eventually finds it, and (2) ONE automatic restart is
-    /// attempted into a continuation file, so a transient stream death (the reported cause in
+    /// point instead of however `stop()` eventually finds it, and (2) a bounded automatic
+    /// restart is attempted into a continuation file, so a transient stream death
     /// the incident log was macOS itself stopping the transmission) doesn't have to cost the
     /// rest of the recording at all.
     private func handleStreamDeathMidRecording() async {
-        let alreadyAttempted = markRestartAttempted()
-        guard ScreenRestartPolicy.decide(hasAttemptedRestart: alreadyAttempted) == .attempt else {
-            FileLog.log("ScreenTrackRecorderLive.handleStreamDeathMidRecording: a restart was already attempted once this recording — giving up, screen stays partial from this death point")
+        guard let attempt = reserveRestartAttempt() else {
+            FileLog.log("ScreenTrackRecorderLive.handleStreamDeathMidRecording: restart budget exhausted — giving up, screen stays partial from this death point")
             return
         }
         guard let originalOutputURL else {
@@ -429,8 +427,8 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
 
         await finalizeCurrentWriterAfterDeath()
 
-        let continuationURL = RecordingContinuation.continuationURL(for: originalOutputURL, attempt: 1)
-        Self.logger.error("screen: attempting one automatic restart into \(continuationURL.lastPathComponent, privacy: .public)")
+        let continuationURL = RecordingContinuation.continuationURL(for: originalOutputURL, attempt: attempt)
+        Self.logger.error("screen: attempting automatic restart into \(continuationURL.lastPathComponent, privacy: .public)")
         FileLog.log("ScreenTrackRecorderLive.handleStreamDeathMidRecording: attempting restart into \(continuationURL.lastPathComponent)")
         do {
             try await restartCapture(outputURL: continuationURL)
@@ -512,11 +510,11 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     /// `stateLock` directly inside an `async` function is unsupported under Swift 6
     /// concurrency checking, so every `async` caller routes through a small synchronous
     /// helper like this one instead.
-    private func markRestartAttempted() -> Bool {
+    private func reserveRestartAttempt() -> Int? {
         stateLock.lock(); defer { stateLock.unlock() }
-        let alreadyAttempted = _hasAttemptedRestart
-        _hasAttemptedRestart = true
-        return alreadyAttempted
+        guard ScreenRestartPolicy.decide(attemptsMade: _restartCount) == .attempt else { return nil }
+        _restartCount += 1
+        return _restartCount
     }
 
     private func recordSuccessfulRestart(file: String, hostTime: Double) {

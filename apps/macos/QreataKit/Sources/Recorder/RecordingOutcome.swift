@@ -132,23 +132,20 @@ public enum RecordingOutcomeAggregator {
 
 /// Whether `ScreenTrackRecorderLive.handleStreamDeathMidRecording()` should make another
 /// restart attempt. Extracted as its own pure type (rather than an inline `Bool` check) so
-/// the "ONE automatic restart, never more" contract is unit-testable directly — the rest of
+/// the bounded automatic-restart contract is unit-testable directly — the rest of
 /// `handleStreamDeathMidRecording()` needs a real `SCStream`/`AVAssetWriter` to exercise, but
 /// this decision doesn't.
 public enum ScreenRestartDecision: Equatable {
-    /// No restart has been made yet for this recording — attempt one.
+    /// Restart budget remains for this recording.
     case attempt
-    /// A restart was already attempted (successfully or not) — the "ONE automatic restart"
-    /// budget is spent; give up and let the track stay partial from here.
+    /// The bounded restart budget is spent; leave the track partial from here.
     case giveUp
 }
 
 public enum ScreenRestartPolicy {
-    /// `hasAttemptedRestart` mirrors `ScreenTrackRecorderLive`'s own `_hasAttemptedRestart`
-    /// flag, which is set to `true` the moment a restart is attempted — before it's known to
-    /// succeed or fail — so a second stream death (whether the first restart worked for a
-    /// while and then died again, or failed outright) always lands on `.giveUp`.
-    public static func decide(hasAttemptedRestart: Bool) -> ScreenRestartDecision {
-        hasAttemptedRestart ? .giveUp : .attempt
+    public static let maxAttempts = 3
+
+    public static func decide(attemptsMade: Int) -> ScreenRestartDecision {
+        attemptsMade < maxAttempts ? .attempt : .giveUp
     }
 }
