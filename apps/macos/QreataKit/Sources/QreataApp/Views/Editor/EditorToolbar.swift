@@ -8,7 +8,9 @@ import SwiftUI
 struct EditorToolbar: View {
     @ObservedObject var viewModel: EditorViewModel
     @ObservedObject var exportViewModel: ExportViewModel
-    var isExportAllowed: Bool = true
+    /// Re-checked at tap time rather than trusting a cached bool, so a trial that expired
+    /// mid-session blocks the export immediately instead of waiting for a re-render.
+    var checkExportAllowed: () -> Bool = { true }
     var onExportBlocked: () -> Void = {}
 
     var body: some View {
@@ -39,7 +41,7 @@ struct EditorToolbar: View {
             .help("Повторить")
 
             Button {
-                if isExportAllowed {
+                if checkExportAllowed() {
                     Task { await exportViewModel.start() }
                 } else {
                     onExportBlocked()

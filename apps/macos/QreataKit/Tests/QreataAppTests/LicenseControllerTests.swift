@@ -115,6 +115,22 @@ final class LicenseControllerTests: XCTestCase {
         XCTAssertTrue(controller.isActionAllowed)
     }
 
+    func testGateAllowedReReadsStoreSoMidSessionExpiryClosesTheGateImmediately() {
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        var now = start
+        let controller = makeController(now: { now })
+        XCTAssertTrue(controller.gateAllowed(), "trial just started — gate should be open")
+
+        // Advance the injected clock past trial expiry without calling `refresh()` first —
+        // simulates a trial expiring while the app sits open with a stale `.trial` state
+        // still cached from before. `gateAllowed()` alone (no separate `refresh()` call)
+        // must still catch it, since that's the whole point of the method.
+        now = start.addingTimeInterval(8 * 86400)
+
+        XCTAssertFalse(controller.gateAllowed(), "gateAllowed() should re-read the store and close the gate")
+        XCTAssertEqual(controller.state, .expired)
+    }
+
     func testMaskedStoredKeyReflectsActivatedKey() throws {
         let fixedNow = Date(timeIntervalSince1970: 1_000_000)
         let controller = makeController(now: { fixedNow })

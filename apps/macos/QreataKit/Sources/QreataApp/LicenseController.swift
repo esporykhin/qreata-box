@@ -66,6 +66,16 @@ public final class LicenseController: ObservableObject {
         return true
     }
 
+    /// Re-reads the store, then returns `isActionAllowed` — call this at every gate site
+    /// (record button, empty-state CTA, export tap) instead of the cached `isActionAllowed`,
+    /// so a trial that expires mid-session closes the gate immediately rather than waiting
+    /// for the next sheet appearance or activate/deactivate call. The store read is a cheap
+    /// file stat, safe to do on every tap.
+    public func gateAllowed() -> Bool {
+        refresh()
+        return isActionAllowed
+    }
+
     /// «Триал: N дн.» while trialing, «Триал истёк» once expired, `nil` once licensed (the
     /// trial pill hides itself).
     public var trialBadgeText: String? {

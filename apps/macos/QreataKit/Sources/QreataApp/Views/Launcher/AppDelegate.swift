@@ -10,11 +10,11 @@ import SwiftUI
 /// launcher was a `MenuBarExtra(.window)` popover — that scene-based hosting supplied
 /// `\.openWindow` for free; the main window's `NSWindow` hosted outside any `Scene` does
 /// not, so the editor screen is reached by navigating `MainWindowModel` instead of through
-/// `WindowGroup`/`openWindow`. `QreataApp`'s `body` now has no scenes of its own — an
-/// `LSUIElement` menu-bar app needs no visible scene at launch, and every window this app
-/// shows (only the main window now — Settings/About/License moved from their own
-/// `NSWindow`s to sheets over it) is opened explicitly through an `NSWindow` controller
-/// instead.
+/// `WindowGroup`/`openWindow`. `QreataApp`'s `body` has no scenes of its own beyond the
+/// empty `Settings` placeholder — this app is a regular, Dock-visible app
+/// (`LSUIElement = false`), and every window it shows (only the main window now —
+/// Settings/About/License moved from their own `NSWindow`s to sheets over it) is opened
+/// explicitly through an `NSWindow` controller from here, in `applicationDidFinishLaunching`.
 ///
 /// RECORDING: the record screen lives embedded in the main window (`RecordScreenView`,
 /// reached via `MainWindowModel.go(to: .record)`), replacing the old standalone floating
@@ -37,6 +37,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Subscribed once, here, since the main window (unlike the old panel) isn't torn down
     /// and rebuilt between shows.
     private var phaseCancellable: AnyCancellable?
+    /// Re-reads license state whenever the app becomes active (e.g. the user switches back
+    /// after leaving it running overnight), so the trial pill's day-count in `MainTopBar`
+    /// stays current even if no gate site happened to fire a refresh in between.
+    private var didBecomeActiveObserver: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Two-phase construction: `sessionFactory` needs to read the view model's current
@@ -146,6 +150,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // preview.
         mainController.show()
 
+        didBecomeActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak license] _ in
+            Task { @MainActor in
+                license?.refresh()
+            }
+        }
+
         NSApp.mainMenu = Self.buildMainMenu(mainWindowController: mainController, windowModel: windowModel)
     }
 
@@ -157,9 +169,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Dock icon click (with no window visible) re-shows the single main window — the
-    /// regular-app equivalent of the status item's left click.
+    /// regular-app equivalent of the status item's left click. Mirrors
+    /// `StatusItemController.toggleOrFocusRecording`'s guard: while a recording is in
+    /// progress, the main window is deliberately hidden (see `phaseCancellable` above) so it
+    /// must never be dragged back over the camera bubble/HUD — this brings the bubble
+    /// forward instead.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        mainWindowController.show()
+        if case .recording = recorderViewModel.phase {
+            cameraPreviewController.bringToFront()
+        } else {
+            mainWindowController.show()
+        }
         return false
     }
 

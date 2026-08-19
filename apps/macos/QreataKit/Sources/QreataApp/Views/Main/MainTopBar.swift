@@ -74,7 +74,7 @@ struct MainTopBar: View {
 
     private var recordButton: some View {
         Button {
-            if licenseController.isActionAllowed {
+            if licenseController.gateAllowed() {
                 model.go(to: .record)
             } else {
                 model.sheet = .license

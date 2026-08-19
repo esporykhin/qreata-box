@@ -19,10 +19,14 @@ public struct EditorWindowView: View {
     /// `TranscriptionViewModel` doc comment).
     @StateObject private var transcriptionViewModel: TranscriptionViewModel
     /// `false` once the trial has expired with no active license — editing itself is never
-    /// gated, only starting an export. `onLicenseRequired` opens the main window's license
-    /// sheet (this editor screen has no window of its own to hang a sheet on beyond its own
-    /// export sheet).
+    /// gated, only starting an export. Drives the export sheet's blocked-message display;
+    /// the actual gate decision at tap time goes through `checkExportAllowed` instead, so a
+    /// trial that expired since this view last rendered still blocks the export.
     let isExportAllowed: Bool
+    /// Re-checked (not the cached `isExportAllowed`) at the moment «Экспорт» is tapped, via
+    /// `LicenseController.gateAllowed()`, so a trial that expired mid-session is caught
+    /// immediately instead of waiting for this view to re-render.
+    let checkExportAllowed: () -> Bool
     let onLicenseRequired: () -> Void
     /// Set instead of calling `exportViewModel.start()` when a tap on «Экспорт» lands while
     /// `isExportAllowed` is `false` — shows the blocked message in the export sheet instead
@@ -32,10 +36,12 @@ public struct EditorWindowView: View {
     private static let autosaveInterval: Duration = .seconds(2)
 
     public init(viewModel: EditorViewModel, player: PlayerController,
-                isExportAllowed: Bool = true, onLicenseRequired: @escaping () -> Void = {}) {
+                isExportAllowed: Bool = true, checkExportAllowed: @escaping () -> Bool = { true },
+                onLicenseRequired: @escaping () -> Void = {}) {
         self.viewModel = viewModel
         self.player = player
         self.isExportAllowed = isExportAllowed
+        self.checkExportAllowed = checkExportAllowed
         self.onLicenseRequired = onLicenseRequired
         _exportViewModel = StateObject(wrappedValue: ExportViewModel(editor: viewModel, exporter: Exporter()))
         _transcriptionViewModel = StateObject(wrappedValue: TranscriptionViewModel(
@@ -45,7 +51,7 @@ public struct EditorWindowView: View {
     public var body: some View {
         VStack(spacing: 0) {
             EditorToolbar(viewModel: viewModel, exportViewModel: exportViewModel,
-                         isExportAllowed: isExportAllowed, onExportBlocked: { exportBlocked = true })
+                         checkExportAllowed: checkExportAllowed, onExportBlocked: { exportBlocked = true })
 
             HStack(spacing: 0) {
                 VStack(spacing: 0) {

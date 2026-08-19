@@ -65,11 +65,11 @@ struct MainWindowView: View {
     }
 
     /// Gates the library screen's "Записать первое видео" empty-state button — `MainTopBar`'s
-    /// own «Записать» button applies the same `isActionAllowed` check independently, since
+    /// own «Записать» button applies the same `gateAllowed()` re-check independently, since
     /// it owns its own tap handler. Jumps to `.record` unless the trial has expired, in
     /// which case it opens the license sheet instead.
     private func startRecording() {
-        if licenseController.isActionAllowed {
+        if licenseController.gateAllowed() {
             model.go(to: .record)
         } else {
             model.sheet = .license

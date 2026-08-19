@@ -30,6 +30,7 @@ struct EditorScreenView: View {
             if let viewModel, let player {
                 EditorWindowView(viewModel: viewModel, player: player,
                                  isExportAllowed: licenseController.isActionAllowed,
+                                 checkExportAllowed: { licenseController.gateAllowed() },
                                  onLicenseRequired: { model.sheet = .license })
             } else if let loadErrorMessage {
                 errorState(loadErrorMessage)
@@ -96,6 +97,12 @@ struct EditorScreenView: View {
                                               cameraStartHostTime: manifest.cameraStartHostTime,
                                               micStartHostTime: manifest.micStartHostTime,
                                               sessionStartHostTime: manifest.sessionStartHostTime)
+            // The view may have already navigated away (a fast "← Библиотека" tap, or
+            // jumping straight to a different project) while the asset build above was
+            // suspended — installing the view model/player/teardown hook after that would
+            // leave a stale teardown registered against a screen that's no longer showing
+            // this project, so bail out without installing anything.
+            guard !Task.isCancelled else { return }
             viewModel = vm
             player = controller
             installTeardown(viewModel: vm, player: controller)
