@@ -16,3 +16,4 @@ __pycache__/
 *.tsbuildinfo
 apps/stt/.venv
 .worktrees/
+.superpowers/
