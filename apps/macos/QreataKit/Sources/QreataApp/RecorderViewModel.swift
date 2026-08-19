@@ -67,7 +67,7 @@ public extension SessionHandle {
 
 /// Which of the launcher panel's three inline-accordion settings sections (if any) is
 /// currently expanded. Lives on `RecorderViewModel` — not as private `@State` inside
-/// `LauncherIdleView` — specifically so `LauncherWindowController`'s existing
+/// `LauncherIdleView` — specifically so `LauncherView`'s existing
 /// `viewModel.objectWillChange` subscription (see that type's doc comment) picks up
 /// expand/collapse the same way it already picks up every other layout-affecting recorder
 /// property change, and re-measures/resizes the panel to fit.

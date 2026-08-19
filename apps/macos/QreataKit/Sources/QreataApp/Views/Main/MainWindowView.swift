@@ -2,10 +2,15 @@ import SwiftUI
 
 /// Root view of the single main window: `MainTopBar` over a screen container that
 /// cross-fades/scales between the library, record, and editor screens as `model.screen`
-/// changes. The library screen renders `LibraryScreenView`; record and editor remain
-/// placeholder `Text`s until Tasks 3–4 land their real content.
+/// changes. The library screen renders `LibraryScreenView`, the record screen renders
+/// `RecordScreenView` — the same recorder content that used to live in its own floating
+/// panel, now embedded and swapped fully out of the view hierarchy (not just hidden)
+/// whenever `model.screen` leaves `.record`, so its self-preview camera releases the same
+/// way it did when that panel was hidden. Editor remains a placeholder `Text` until Task 4
+/// lands its real content.
 struct MainWindowView: View {
     @ObservedObject var model: MainWindowModel
+    @ObservedObject var recorderViewModel: RecorderViewModel
     let directoryProvider: () -> URL
 
     var body: some View {
@@ -35,8 +40,7 @@ struct MainWindowView: View {
                 onRecordNew: { model.go(to: .record) }
             )
         case .record:
-            Text("Запись")
-                .foregroundStyle(.white)
+            RecordScreenView(viewModel: recorderViewModel, onShowLibrary: { model.go(to: .library) })
         case .editor(let url):
             Text("Редактор — \(url.deletingPathExtension().lastPathComponent)")
                 .foregroundStyle(.white)

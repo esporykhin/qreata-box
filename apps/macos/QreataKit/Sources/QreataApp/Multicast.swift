@@ -3,8 +3,8 @@
 /// `CameraTrackRecorderLive.previewFrameHandler` stream (wired through
 /// `RecorderViewModel.cameraFrameSink`) without owning the pipe itself — a second
 /// subscriber (the launcher panel's own recording-state preview) used to tee off the same
-/// stream too, but the launcher window now hides itself for the whole duration of a
-/// recording (see `LauncherWindowController`), so there is nothing left in-process to feed.
+/// stream too, but the main window now hides itself for the whole duration of a
+/// recording (see `AppDelegate`'s `phaseCancellable`), so there is nothing left in-process to feed.
 ///
 /// Subscribers are keyed by `AnyHashable` so a caller can unsubscribe with the same key
 /// it subscribed with (a `UUID`, a fixed string like `"bubble"`, whatever's convenient for

@@ -1,23 +1,30 @@
 import AppKit
+import Combine
 import SwiftUI
 
-/// Owns the app's whole non-scene lifecycle: the menu-bar status item, the standalone
-/// launcher window, the floating camera bubble, and editor windows opened from the
-/// launcher's "Записать"/"Открыть проект…" flows.
+/// Owns the app's whole non-scene lifecycle: the menu-bar status item, the single main
+/// window (library/record/editor screens), the floating camera bubble, and the settings
+/// and about windows.
 ///
 /// Replaces the construction that used to live in `QreataApp.init()` back when the
 /// launcher was a `MenuBarExtra(.window)` popover — that scene-based hosting supplied
-/// `\.openWindow` for free; a standalone `NSPanel` hosted outside any `Scene` does not,
-/// so editor windows are opened directly here (`EditorWindowManager`) instead of through
+/// `\.openWindow` for free; the main window's `NSWindow` hosted outside any `Scene` does
+/// not, so the editor screen is reached by navigating `MainWindowModel` instead of through
 /// `WindowGroup`/`openWindow`. `QreataApp`'s `body` now has no scenes of its own — an
 /// `LSUIElement` menu-bar app needs no visible scene at launch, and every window this app
-/// shows (launcher panel, editor) is opened explicitly through an `NSWindow`/`NSPanel`
+/// shows (main window, settings, about) is opened explicitly through an `NSWindow`
 /// controller instead.
+///
+/// RECORDING: the record screen lives embedded in the main window (`RecordScreenView`,
+/// reached via `MainWindowModel.go(to: .record)`), replacing the old standalone floating
+/// launcher panel (`LauncherWindowController`, deleted). The main window still hides
+/// itself the instant a recording actually starts — see `phaseCancellable` below, which
+/// takes over the auto-hide the old panel used to do internally — so there is never a
+/// moment with both the main window AND the floating camera bubble/HUD visible at once.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var recorderViewModel: RecorderViewModel!
     private var cameraPreviewController: CameraPreviewWindowController!
-    private var launcherWindowController: LauncherWindowController!
     private var statusItemController: StatusItemController!
     private var editorWindowManager: EditorWindowManager!
     private var settingsWindowController: SettingsWindowController!
@@ -26,6 +33,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var mainWindowController: MainWindowController!
     private let cameraFrameMulticast = Multicast<CVPixelBuffer>()
     private let settings = AppSettings()
+    /// Auto-hides the main window the instant a recording actually starts — the main-window
+    /// equivalent of the old `LauncherWindowController`'s internal `phaseCancellable`.
+    /// Subscribed once, here, since the main window (unlike the old panel) isn't torn down
+    /// and rebuilt between shows.
+    private var phaseCancellable: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Two-phase construction: `sessionFactory` needs to read the view model's current
@@ -61,28 +73,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 multicast.broadcast(pixelBuffer)
             }
         }
-        vm.openEditorAfterStop = { url in editorManager.open(projectURL: url) }
         previewController.viewModel = vm
         recorderViewModel = vm
 
         let windowModel = MainWindowModel()
         mainWindowModel = windowModel
         let mainController = MainWindowController(model: windowModel) {
-            MainWindowView(model: windowModel, directoryProvider: { [weak vm] in
+            MainWindowView(model: windowModel, recorderViewModel: vm, directoryProvider: { [weak vm] in
                 vm?.projectsDirectory ?? RecorderViewModel.defaultProjectDirectory
             })
         }
         mainWindowController = mainController
 
-        // Shows the single main window on the library screen — used by both the launcher
-        // window's "Мои записи" button and the status-item context menu below.
+        // Stopping a recording always returns to the main window, on the editor screen for
+        // the project that was just recorded — replaces the old `EditorWindowManager.open`
+        // call, which opened a separate scene-hosted editor window.
+        vm.openEditorAfterStop = { [weak mainController, weak windowModel] url in
+            mainController?.show()
+            windowModel?.go(to: .editor(url))
+        }
+
+        // Leaving the record screen (navigating elsewhere in `MainWindowModel`) always
+        // revokes the opt-in idle preview — a safety net alongside `LauncherView`'s own
+        // `onDisappear`, which already does the same thing when its view is removed from
+        // the hierarchy.
+        windowModel.recordTeardown = { [weak vm] in vm?.cameraPreviewEnabled = false }
+
+        // Shows the single main window on the library screen — used by both the status-item
+        // context menu below and `RecordScreenView`'s close/"Мои записи" actions.
         let showLibrary = { [weak mainController, weak windowModel] in
             mainController?.show()
             windowModel?.go(to: .library)
         }
 
-        let windowController = LauncherWindowController(viewModel: vm, onShowLibrary: showLibrary)
-        launcherWindowController = windowController
+        // Loom-style: the instant a recording actually starts, the main window gets out of
+        // the way — only the floating camera bubble (or the HUD pill when the camera is
+        // off) stays on screen. `StatusItemController` separately makes sure a click on the
+        // menu-bar icon WHILE recording re-surfaces the bubble/HUD instead of reopening the
+        // main window, so no capability is lost.
+        phaseCancellable = vm.$phase
+            .receive(on: DispatchQueue.main)
+            .sink { [weak mainController] phase in
+                if case .recording = phase { mainController?.hide() }
+            }
+
         let settingsController = SettingsWindowController(settings: settings, onDirectoryChange: { [weak vm, weak windowModel] newDirectory in
             vm?.projectDirectory = newDirectory ?? RecorderViewModel.defaultProjectDirectory
             // Bumps the library screen's refresh token so it reloads its entries in place —
@@ -93,8 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let aboutController = AboutWindowController()
         aboutWindowController = aboutController
 
-        statusItemController = StatusItemController(windowController: windowController,
-                                                      cameraPreviewController: previewController,
+        statusItemController = StatusItemController(cameraPreviewController: previewController,
                                                       viewModel: vm,
                                                       onShowMainWindow: { [weak mainController] in
                                                           mainController?.show()

@@ -2,25 +2,25 @@ import AppKit
 import AVFoundation
 import SwiftUI
 
-/// Tella-style launcher: the standalone launcher window's whole content (see
-/// `LauncherWindowController`, which hosts this in its own fixed-size `NSPanel`). Two
-/// top-level screens, mutually exclusive:
+/// Tella-style launcher: the recorder screen's whole content — hosted today by
+/// `RecordScreenView`, which embeds it in the single main window's `.record` screen
+/// (see `MainWindowView`). Two top-level screens, mutually exclusive:
 ///
 /// 1. `PermissionsOnboardingView` — shown until every onboarding permission (camera,
 ///    microphone, screen recording) has been granted at least once (see
 ///    `OnboardingViewModel.shouldShowOnboarding`), then never again.
 /// 2. The recorder screen — full-bleed camera preview + record button + bottom bar
 ///    (`TellaLauncherView`) while idle, or a compact error state. Never recording-state
-///    UI: `LauncherWindowController` hides this whole window the instant
-///    `viewModel.phase` becomes `.recording`, so the `.recording` case below only ever
-///    renders for the single frame between that phase change firing and the window
-///    actually hiding. All recording-time controls live on the floating camera bubble's
-///    hover pill / camera-off HUD pill instead (`CameraPreviewWindow.swift`).
+///    UI: `AppDelegate` hides the whole main window the instant `viewModel.phase` becomes
+///    `.recording`, so the `.recording` case below only ever renders for the single frame
+///    between that phase change firing and the window actually hiding. All recording-time
+///    controls live on the floating camera bubble's hover pill / camera-off HUD pill
+///    instead (`CameraPreviewWindow.swift`).
 ///
-/// No `\.openWindow` environment here anymore — this view isn't hosted inside a SwiftUI
-/// `Scene` (a standalone `NSPanel` isn't one), so `viewModel.openEditorAfterStop` is wired
-/// once, by `AppDelegate`, straight to `EditorWindowManager.open(projectURL:)` instead of
-/// being wired here on `onAppear` the way it was when the launcher was scene-hosted.
+/// No `\.openWindow` environment here — this view isn't hosted inside a SwiftUI `Scene`
+/// (the main window's `NSWindow` isn't one), so `viewModel.openEditorAfterStop` is wired
+/// once, by `AppDelegate`, straight to showing the main window and navigating
+/// `MainWindowModel` to `.editor(url)`, instead of being wired here on `onAppear`.
 public struct LauncherView: View {
     @ObservedObject var viewModel: RecorderViewModel
     private let onClose: () -> Void
@@ -78,9 +78,9 @@ public struct LauncherView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(Theme.Spacing.md)
             case .recording:
-                // Transient: `LauncherWindowController` hides this whole window the moment
-                // `phase` becomes `.recording` — this frame renders, at most, for the single
-                // beat between that state change and the window actually ordering out.
+                // Transient: `AppDelegate` hides the whole main window the moment `phase`
+                // becomes `.recording` — this frame renders, at most, for the single beat
+                // between that state change and the window actually ordering out.
                 Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
             case .error(let message):
                 errorView(message: message)

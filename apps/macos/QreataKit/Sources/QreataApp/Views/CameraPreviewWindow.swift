@@ -279,7 +279,7 @@ final class CameraPreviewWindowController {
     /// Brings whichever surface is currently representing the live recording — the camera
     /// bubble, or (camera off) the standalone HUD pill — frontmost without stealing key
     /// focus. Used by `StatusItemController`: while recording, clicking the menu-bar icon
-    /// must never reopen the launcher's settings panel (see `LauncherWindowController`'s
+    /// must never reopen the main window (see `AppDelegate`'s `phaseCancellable`
     /// auto-hide-on-recording behavior) — the bubble/HUD is already the whole UI at that
     /// point, so a click just re-surfaces it if some other window is currently covering it.
     /// A no-op when neither is showing (shouldn't happen while actually recording, but
@@ -979,7 +979,7 @@ final class CameraPreviewWindowController {
     }
 
     /// Same confirm dialog `LauncherRecordingView.performRestart` used to show before the
-    /// launcher panel stopped rendering recording-state UI (see `LauncherWindowController`'s
+    /// launcher panel stopped rendering recording-state UI (see `AppDelegate`'s
     /// auto-hide-on-recording behavior) — restarting mid-take is just as destructive as
     /// cancelling, so it gets the same guard against an accidental click.
     private func performRestartWithConfirm() {
@@ -1055,7 +1055,7 @@ private struct RecordingPillView: View {
     let onCancel: () -> Void
     /// Discards the current take and starts a fresh one — the same capability
     /// `LauncherRecordingView`'s "Перезапуск" control used to provide before the launcher
-    /// panel stopped rendering recording-state UI at all (see `LauncherWindowController`'s
+    /// panel stopped rendering recording-state UI at all (see `AppDelegate`'s
     /// auto-hide-on-recording behavior).
     let onRestart: () -> Void
     /// Opens (or closes) the anchored background-picker panel — see
