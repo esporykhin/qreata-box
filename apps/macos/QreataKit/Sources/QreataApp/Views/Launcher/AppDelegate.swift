@@ -23,6 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var recordingsLibraryWindowController: RecordingsLibraryWindowController!
     private var settingsWindowController: SettingsWindowController!
     private var aboutWindowController: AboutWindowController!
+    private var mainWindowModel: MainWindowModel!
+    private var mainWindowController: MainWindowController!
     private let cameraFrameMulticast = Multicast<CVPixelBuffer>()
     private let settings = AppSettings()
 
@@ -87,9 +89,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindowController = settingsController
         let aboutController = AboutWindowController()
         aboutWindowController = aboutController
+        let windowModel = MainWindowModel()
+        mainWindowModel = windowModel
+        let mainController = MainWindowController(model: windowModel) {
+            MainWindowView(model: windowModel)
+        }
+        mainWindowController = mainController
+
         statusItemController = StatusItemController(windowController: windowController,
                                                       cameraPreviewController: previewController,
                                                       viewModel: vm,
+                                                      onShowMainWindow: { [weak mainController] in
+                                                          mainController?.show()
+                                                      },
                                                       onShowLibrary: { [weak libraryController] in
                                                           libraryController?.show()
                                                       },
@@ -100,9 +112,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                           aboutController?.show()
                                                       })
 
-        // The library is the primary app window. Recording stays one click away in the
-        // menu bar, while launching the app no longer opens an idle camera preview.
-        libraryController.show()
+        // The single main window is the primary app surface. Recording stays one click
+        // away in the menu bar, while launching the app no longer opens an idle camera
+        // preview.
+        mainController.show()
 
     }
 

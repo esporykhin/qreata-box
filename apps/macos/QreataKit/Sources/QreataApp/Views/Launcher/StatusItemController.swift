@@ -21,17 +21,20 @@ final class StatusItemController: NSObject {
     private let windowController: LauncherWindowController
     private let cameraPreviewController: CameraPreviewWindowController
     private let viewModel: RecorderViewModel
+    private let onShowMainWindow: () -> Void
     private let onShowLibrary: () -> Void
     private let onShowSettings: () -> Void
     private let onShowAbout: () -> Void
     private var phaseObservation: AnyCancellable?
 
     init(windowController: LauncherWindowController, cameraPreviewController: CameraPreviewWindowController,
-         viewModel: RecorderViewModel, onShowLibrary: @escaping () -> Void = {},
+         viewModel: RecorderViewModel, onShowMainWindow: @escaping () -> Void = {},
+         onShowLibrary: @escaping () -> Void = {},
          onShowSettings: @escaping () -> Void = {}, onShowAbout: @escaping () -> Void = {}) {
         self.windowController = windowController
         self.cameraPreviewController = cameraPreviewController
         self.viewModel = viewModel
+        self.onShowMainWindow = onShowMainWindow
         self.onShowLibrary = onShowLibrary
         self.onShowSettings = onShowSettings
         self.onShowAbout = onShowAbout
@@ -69,12 +72,12 @@ final class StatusItemController: NSObject {
     /// While recording, the launcher window is deliberately hidden (see
     /// `LauncherWindowController`) — clicking the icon must never reopen it mid-recording,
     /// so this brings the bubble/HUD forward instead. Every other phase (idle, preparing,
-    /// error) uses the normal toggle.
+    /// error) shows/focuses the single main window.
     private func toggleOrFocusRecording() {
         if case .recording = viewModel.phase {
             cameraPreviewController.bringToFront()
         } else {
-            windowController.toggle()
+            onShowMainWindow()
         }
     }
 
