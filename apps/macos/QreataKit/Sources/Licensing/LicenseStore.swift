@@ -39,16 +39,16 @@ public final class LicenseStore {
     /// otherwise trial/expired from `trial.json` (creating it on first call).
     /// Also bumps `lastSeen` (rollback guard) on every call.
     public func currentState() -> LicenseState {
-        if let key = readStoredKey(), let payload = try? LicenseKey.verify(key, publicKey: publicKey) {
-            return .licensed(email: payload.email)
-        }
-
         var anchor = loadOrCreateTrialAnchor()
         let currentNow = now()
         let bumpedLastSeen = max(anchor.lastSeen, currentNow)
         if bumpedLastSeen != anchor.lastSeen {
             anchor.lastSeen = bumpedLastSeen
             persistTrialAnchor(anchor)
+        }
+
+        if let key = readStoredKey(), let payload = try? LicenseKey.verify(key, publicKey: publicKey) {
+            return .licensed(email: payload.email)
         }
 
         return TrialMath.state(firstLaunch: anchor.firstLaunch, lastSeen: anchor.lastSeen, now: currentNow)

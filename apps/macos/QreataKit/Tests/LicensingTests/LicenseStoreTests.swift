@@ -112,6 +112,31 @@ final class LicenseStoreTests: XCTestCase {
         XCTAssertEqual(stateAfterRollback, .trial(daysLeft: 2))
     }
 
+    func testLastSeenBumpsWhileLicensedPreventsTrialResurrection() throws {
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        var now = start
+        let store = makeStore(now: { now })
+        _ = store.currentState() // establishes firstLaunch/lastSeen at `start`
+
+        let key = try validKey()
+        _ = try store.activate(key: key)
+
+        // Time passes while licensed; currentState() must still bump lastSeen
+        // even though it returns .licensed, not .trial.
+        now = start.addingTimeInterval(5 * 86400)
+        XCTAssertEqual(store.currentState(), .licensed(email: "user@example.com"))
+
+        try store.deactivate()
+
+        // Roll the clock back to before the +5 day advance.
+        now = start.addingTimeInterval(2 * 86400)
+        let state = store.currentState()
+
+        // lastSeen was bumped to start+5d while licensed, so trial state must be
+        // computed from that anchor, not resurrected via the rolled-back clock.
+        XCTAssertEqual(state, .trial(daysLeft: 2))
+    }
+
     func testMaskedStoredKeyMasksCorrectly() throws {
         let fixedNow = Date(timeIntervalSince1970: 1_000_000)
         let store = makeStore(now: { fixedNow })
