@@ -6,21 +6,38 @@ import Foundation
 public struct RecordingEntry: Equatable, Identifiable {
     public let id: URL
     public let url: URL
-    /// Human-readable Russian date/time, e.g. "12 авг, 14:03" — derived from the project's
-    /// folder-name timestamp (`yyyyMMdd-HHmmss.qreataproj`, see `RecorderViewModel
-    /// .projectFileName`), falling back to the folder's own filesystem modification date
-    /// for any project not named that way (e.g. hand-copied into the directory).
+    /// The recording's display title: the manifest's `displayName` when the user has set
+    /// one, otherwise `dateText` (the date-derived title below).
     public let title: String
     /// Recording length, read from `project.json`'s `durationSeconds` — `nil` when the
     /// manifest is missing or fails to decode (still shown in the list, just without a
     /// duration suffix).
     public let duration: Double?
+    /// Human-readable Russian date/time, e.g. "12 авг, 14:03" — derived from the project's
+    /// folder-name timestamp (`yyyyMMdd-HHmmss.qreataproj`, see `RecorderViewModel
+    /// .projectFileName`), falling back to the folder's own filesystem modification date
+    /// for any project not named that way (e.g. hand-copied into the directory). This is
+    /// always date-derived, independent of any user-chosen `title` — used as `title`'s
+    /// fallback and shown alongside it in `subtitle`.
+    public let dateText: String
+    /// Total size of the project package's files, in bytes — `nil` when the package
+    /// directory can't be enumerated (e.g. it was removed after this entry was built).
+    public let fileSizeBytes: Int64?
 
-    public init(url: URL, title: String, duration: Double?) {
+    public init(url: URL, title: String, duration: Double?, dateText: String, fileSizeBytes: Int64? = nil) {
         self.id = url
         self.url = url
         self.title = title
         self.duration = duration
+        self.dateText = dateText
+        self.fileSizeBytes = fileSizeBytes
+    }
+
+    /// "12 авг, 14:03 · 4,2 МБ" for the library grid's card subtitle — the size segment is
+    /// omitted (leaving just `dateText`) when `fileSizeBytes` is unavailable.
+    public var subtitle: String {
+        guard let fileSizeBytes else { return dateText }
+        return "\(dateText) · \(RecordingsLibrary.formattedFileSize(fileSizeBytes))"
     }
 }
 
@@ -57,10 +74,46 @@ public enum RecordingsLibrary {
         let sorted = dated.sorted { $0.date > $1.date }
 
         return sorted.map { item in
-            RecordingEntry(url: item.url,
-                           title: formattedTitle(for: item.date),
-                           duration: readDuration(at: item.url, fileManager: fileManager))
+            let manifest = readManifest(at: item.url, fileManager: fileManager)
+            let dateText = formattedTitle(for: item.date)
+            let trimmedDisplayName = manifest?.displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = (trimmedDisplayName?.isEmpty == false) ? trimmedDisplayName! : dateText
+            // Rebuilt from the caller's own `directory`, not `item.url` as returned by
+            // `contentsOfDirectory` — the latter resolves symlinks (`/var` -> `/private/var`
+            // on macOS) and, since `appendingPathComponent` consults the filesystem and the
+            // package is an actual directory, ends up flagged `isDirectory` (a trailing
+            // slash in `absoluteString`). `isDirectory: false` here skips that filesystem
+            // check, so a caller comparing an entry's `url` against one it built itself
+            // (e.g. `directory.appendingPathComponent(name)`) sees two URLs that are `==`,
+            // not just two URLs that happen to name the same file.
+            let entryURL = URL(fileURLWithPath: directory.appendingPathComponent(item.url.lastPathComponent).path,
+                               isDirectory: false)
+            return RecordingEntry(url: entryURL,
+                                  title: title,
+                                  duration: manifest?.durationSeconds,
+                                  dateText: dateText,
+                                  fileSizeBytes: packageSize(at: item.url, fileManager: fileManager))
         }
+    }
+
+    /// Sets `project.json`'s `displayName` to `name`, trimmed of surrounding whitespace.
+    /// Throws `CocoaError(.fileWriteInvalidFileName)` if the trimmed name is empty, or if
+    /// `project.json` can't be read/decoded/written — renaming an unreadable manifest isn't
+    /// something the caller can meaningfully recover from, so this doesn't special-case it.
+    public static func rename(_ projectURL: URL, to name: String, fileManager: FileManager = .default) throws {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw CocoaError(.fileWriteInvalidFileName) }
+
+        let manifestURL = projectURL.appendingPathComponent("project.json")
+        guard let data = fileManager.contents(atPath: manifestURL.path),
+              var manifest = try? JSONDecoder().decode(ProjectManifest.self, from: data)
+        else { throw CocoaError(.fileWriteInvalidFileName) }
+
+        manifest.displayName = trimmed
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let encoded = try encoder.encode(manifest)
+        try encoded.write(to: manifestURL, options: .atomic)
     }
 
     /// Moves a recording package to the macOS Trash, where it can be recovered in Finder.
@@ -108,12 +161,34 @@ public enum RecordingsLibrary {
         titleFormatter.string(from: date)
     }
 
-    private static func readDuration(at projectURL: URL, fileManager: FileManager) -> Double? {
+    private static func readManifest(at projectURL: URL, fileManager: FileManager) -> ProjectManifest? {
         let manifestURL = projectURL.appendingPathComponent("project.json")
-        guard let data = fileManager.contents(atPath: manifestURL.path),
-              let manifest = try? JSONDecoder().decode(ProjectManifest.self, from: data)
-        else { return nil }
-        return manifest.durationSeconds
+        guard let data = fileManager.contents(atPath: manifestURL.path) else { return nil }
+        return try? JSONDecoder().decode(ProjectManifest.self, from: data)
+    }
+
+    /// Sums the on-disk size of every regular file directly inside the project package
+    /// (not recursively — a `.qreataproj` has no subdirectories today, but this stays
+    /// shallow on purpose so a future nested asset doesn't silently balloon the number).
+    /// `.totalFileAllocatedSizeKey` (actual disk blocks used) is preferred over
+    /// `.fileSizeKey` (logical byte count) since it's what Finder shows; falls back to
+    /// `.fileSizeKey` when the allocated-size key isn't available for a given file.
+    private static func packageSize(at projectURL: URL, fileManager: FileManager) -> Int64? {
+        guard let items = try? fileManager.contentsOfDirectory(
+            at: projectURL,
+            includingPropertiesForKeys: [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else { return nil }
+
+        var total: Int64 = 0
+        for item in items {
+            guard let values = try? item.resourceValues(forKeys: [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey]),
+                  values.isRegularFile == true
+            else { continue }
+            let size = values.totalFileAllocatedSize ?? values.fileSize ?? 0
+            total += Int64(size)
+        }
+        return total
     }
 
     /// "3:45" / "1:02:03" — `nil` duration (unreadable manifest) renders as no suffix at
@@ -127,5 +202,25 @@ public enum RecordingsLibrary {
             return String(format: "%d:%02d:%02d", hours, minutes, secs)
         }
         return String(format: "%d:%02d", minutes, secs)
+    }
+
+    /// "512 КБ" / "1,5 МБ" / "2,4 ГБ" — Russian-locale decimal comma, formatted manually
+    /// (rather than via `ByteCountFormatter`/locale-aware `%f`) so the output is stable
+    /// across machines regardless of the process's system locale. Units are decimal
+    /// (1 МБ = 1,000,000 bytes, matching macOS Finder's own file-size display), not
+    /// binary/IEC — `1_500_000` bytes is "1,5 МБ", not "1,4 МБ".
+    public static func formattedFileSize(_ bytes: Int64) -> String {
+        let kb = 1_000.0
+        let mb = 1_000_000.0
+        let gb = 1_000_000_000.0
+        let value = Double(bytes)
+
+        if value < mb {
+            return "\(Int((value / kb).rounded())) КБ"
+        }
+        if value < gb {
+            return String(format: "%.1f МБ", value / mb).replacingOccurrences(of: ".", with: ",")
+        }
+        return String(format: "%.1f ГБ", value / gb).replacingOccurrences(of: ".", with: ",")
     }
 }

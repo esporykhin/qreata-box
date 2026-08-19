@@ -26,6 +26,30 @@ final class RecordingsLibraryTests: XCTestCase {
         return url
     }
 
+    /// A fresh temp directory independent of `dir`/`setUpWithError`, for tests that want
+    /// full control over which project files exist without inheriting anything from
+    /// another test run.
+    private func makeTempDirectory() throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qreata-recordings-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    /// Like `makeProject(name:duration:)`, but lets the caller set `displayName` on the
+    /// manifest and pick the destination directory explicitly (`in:`) — used by the
+    /// rename/display-name tests below, which each work against their own temp directory.
+    private func makeProject(in directory: URL, named name: String, duration: Double = 12,
+                             displayName: String?) throws -> URL {
+        let url = directory.appendingPathComponent("\(name).qreataproj")
+        var manifest = ProjectManifest.standard(duration: duration, width: 1920, height: 1080, fps: 30,
+                                                 hasCamera: true, hasMic: true, hasCursor: false,
+                                                 now: "2026-08-10T12:00:00.000Z")
+        manifest.displayName = displayName
+        try store.create(at: url, manifest: manifest)
+        return url
+    }
+
     func test_emptyDirectory_returnsEmpty() {
         XCTAssertEqual(RecordingsLibrary.entries(in: dir), [])
     }
@@ -148,5 +172,50 @@ final class RecordingsLibraryTests: XCTestCase {
 
     func test_formattedDuration_hours() {
         XCTAssertEqual(RecordingsLibrary.formattedDuration(3725), "1:02:05")
+    }
+
+    func testEntryPrefersDisplayNameFromManifest() throws {
+        let dir = try makeTempDirectory()
+        let project = try makeProject(in: dir, named: "20260818-100000", duration: 12,
+                                      displayName: "Демо фичи")
+        let entries = RecordingsLibrary.allEntries(in: dir)
+        XCTAssertEqual(entries.first?.title, "Демо фичи")
+        XCTAssertEqual(entries.first?.url, project)
+    }
+
+    func testEntryFallsBackToDateTitleWithoutDisplayName() throws {
+        let dir = try makeTempDirectory()
+        _ = try makeProject(in: dir, named: "20260818-100000", duration: 12, displayName: nil)
+        let entries = RecordingsLibrary.allEntries(in: dir)
+        XCTAssertEqual(entries.first?.title, entries.first?.dateText)
+    }
+
+    func testRenameWritesDisplayNameIntoManifest() throws {
+        let dir = try makeTempDirectory()
+        let project = try makeProject(in: dir, named: "20260818-100000", duration: 12, displayName: nil)
+        try RecordingsLibrary.rename(project, to: "  Новое имя  ")
+        XCTAssertEqual(RecordingsLibrary.allEntries(in: dir).first?.title, "Новое имя")
+    }
+
+    func testRenameToBlankIsRejected() throws {
+        let dir = try makeTempDirectory()
+        let project = try makeProject(in: dir, named: "20260818-100000", duration: 12, displayName: nil)
+        XCTAssertThrowsError(try RecordingsLibrary.rename(project, to: "   "))
+    }
+
+    func testEntryReportsPackageFileSize() throws {
+        let dir = try makeTempDirectory()
+        let project = try makeProject(in: dir, named: "20260818-100000", duration: 12, displayName: nil)
+        try Data(repeating: 0, count: 2048)
+            .write(to: project.appendingPathComponent("screen.mp4"))
+        let entries = RecordingsLibrary.allEntries(in: dir)
+        XCTAssertNotNil(entries.first?.fileSizeBytes)
+        XCTAssertGreaterThanOrEqual(entries.first?.fileSizeBytes ?? 0, 2048)
+    }
+
+    func testFormattedFileSize() {
+        XCTAssertEqual(RecordingsLibrary.formattedFileSize(0), "0 КБ")
+        XCTAssertEqual(RecordingsLibrary.formattedFileSize(1_500_000), "1,5 МБ")
+        XCTAssertEqual(RecordingsLibrary.formattedFileSize(2_400_000_000), "2,4 ГБ")
     }
 }

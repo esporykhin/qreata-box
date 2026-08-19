@@ -46,12 +46,18 @@ public struct ProjectManifest: Codable, Equatable {
     /// before this field existed, both of which decode the same way.
     public var screenContinuations: [ScreenContinuation]?
 
+    /// User-chosen recording name shown in the library; additive-optional — `nil` for
+    /// every manifest written before renaming existed, and for any recording the user
+    /// hasn't renamed yet, in which case the library falls back to a date-derived title.
+    public var displayName: String?
+
     public init(version: Int, createdAt: String, screenFile: String, cameraFile: String?,
                 micFile: String?, cursorFile: String?, durationSeconds: Double,
                 width: Int, height: Int, fps: Int,
                 screenStartHostTime: Double? = nil, cameraStartHostTime: Double? = nil,
                 micStartHostTime: Double? = nil, sessionStartHostTime: Double? = nil,
-                screenContinuations: [ScreenContinuation]? = nil) {
+                screenContinuations: [ScreenContinuation]? = nil,
+                displayName: String? = nil) {
         self.version = version
         self.createdAt = createdAt
         self.screenFile = screenFile
@@ -67,6 +73,7 @@ public struct ProjectManifest: Codable, Equatable {
         self.micStartHostTime = micStartHostTime
         self.sessionStartHostTime = sessionStartHostTime
         self.screenContinuations = screenContinuations
+        self.displayName = displayName
     }
 
     /// Builds a manifest with the canonical asset filenames, using `nil` for disabled tracks.
