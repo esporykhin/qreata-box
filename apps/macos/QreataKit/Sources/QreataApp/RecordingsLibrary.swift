@@ -33,10 +33,19 @@ public enum RecordingsLibrary {
     public static let displayLimit = 8
 
     /// Returns up to `displayLimit` `.qreataproj` entries directly inside `directory`,
-    /// newest first. Non-`.qreataproj` items (stray files, other folders) are skipped.
+    /// newest first. This is the compact launcher-menu variant; the library window uses
+    /// `allEntries(in:fileManager:)` instead.
     /// Returns `[]` for a missing or empty directory — never throws, since "no recordings
     /// yet" is a normal, expected state for the footer's empty-state row.
     public static func entries(in directory: URL, fileManager: FileManager = .default) -> [RecordingEntry] {
+        Array(allEntries(in: directory, fileManager: fileManager).prefix(displayLimit))
+    }
+
+    /// Returns every `.qreataproj` package directly inside `directory`, newest first.
+    /// The directory is deliberately not traversed recursively: each package is one
+    /// recording, and inspecting its media files would waste work every time the library
+    /// is refreshed.
+    public static func allEntries(in directory: URL, fileManager: FileManager = .default) -> [RecordingEntry] {
         guard let items = try? fileManager.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: [.contentModificationDateKey, .isDirectoryKey],
@@ -47,11 +56,21 @@ public enum RecordingsLibrary {
         let dated = projects.map { url in (url: url, date: sortDate(for: url, fileManager: fileManager)) }
         let sorted = dated.sorted { $0.date > $1.date }
 
-        return sorted.prefix(displayLimit).map { item in
+        return sorted.map { item in
             RecordingEntry(url: item.url,
                            title: formattedTitle(for: item.date),
                            duration: readDuration(at: item.url, fileManager: fileManager))
         }
+    }
+
+    /// Moves a recording package to the macOS Trash, where it can be recovered in Finder.
+    /// Only project packages are accepted so a future caller cannot accidentally send an
+    /// unrelated path to the Trash through this convenience API.
+    public static func moveToTrash(_ projectURL: URL, fileManager: FileManager = .default) throws {
+        guard projectURL.pathExtension == "qreataproj" else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        try fileManager.trashItem(at: projectURL, resultingItemURL: nil)
     }
 
     /// Newest-first sort key: the timestamp encoded in the folder name when it matches the

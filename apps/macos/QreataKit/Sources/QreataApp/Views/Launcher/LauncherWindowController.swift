@@ -40,9 +40,11 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
     /// doc comment). Subscribed once, in `makePanel()`.
     private var phaseCancellable: AnyCancellable?
     private let viewModel: RecorderViewModel
+    private let onShowLibrary: () -> Void
 
-    init(viewModel: RecorderViewModel) {
+    init(viewModel: RecorderViewModel, onShowLibrary: @escaping () -> Void = {}) {
         self.viewModel = viewModel
+        self.onShowLibrary = onShowLibrary
     }
 
     var isVisible: Bool { panel?.isVisible ?? false }
@@ -66,6 +68,10 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
     }
 
     func hide() {
+        // Closing the launcher revokes the opt-in idle preview. `NSPanel.orderOut` can keep
+        // its SwiftUI hierarchy alive, so this explicit state transition is the reliable
+        // path that stops the physical camera and prevents it reopening on the next show.
+        viewModel.cameraPreviewEnabled = false
         panel?.orderOut(nil)
     }
 
@@ -99,7 +105,9 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         panel.delegate = self
 
         let container = RoundedCornerHostingView(
-            rootView: LauncherView(viewModel: viewModel, onClose: { [weak self] in self?.hide() })
+            rootView: LauncherView(viewModel: viewModel,
+                                   onClose: { [weak self] in self?.hide() },
+                                   onShowLibrary: onShowLibrary)
         )
         container.wantsLayer = true
         container.cornerRadius = LauncherWindowLayout.cornerRadius

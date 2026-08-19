@@ -76,6 +76,27 @@ final class RecordingsLibraryTests: XCTestCase {
         XCTAssertEqual(entries.first?.url.deletingPathExtension().lastPathComponent, "20260112-120000")
     }
 
+    func test_allEntries_returnsEveryProjectNewestFirst() throws {
+        for i in 0..<12 {
+            let stamp = String(format: "202601%02d-120000", i + 1)
+            _ = try makeProject(name: stamp)
+        }
+
+        let entries = RecordingsLibrary.allEntries(in: dir)
+
+        XCTAssertEqual(entries.count, 12)
+        XCTAssertEqual(entries.first?.url.deletingPathExtension().lastPathComponent, "20260112-120000")
+        XCTAssertEqual(entries.last?.url.deletingPathExtension().lastPathComponent, "20260101-120000")
+    }
+
+    func test_moveToTrash_rejectsNonProjectPath() throws {
+        let notes = dir.appendingPathComponent("notes.txt")
+        try "hello".write(to: notes, atomically: true, encoding: .utf8)
+
+        XCTAssertThrowsError(try RecordingsLibrary.moveToTrash(notes))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: notes.path))
+    }
+
     func test_readsDurationFromManifest() throws {
         _ = try makeProject(name: "20260810-140300", duration: 125)
 

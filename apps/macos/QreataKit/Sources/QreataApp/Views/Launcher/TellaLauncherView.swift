@@ -18,6 +18,7 @@ struct TellaLauncherView: View {
     @State private var displays: [DisplayInfo] = []
     @State private var openBottomMenu: LauncherSettingsSection?
     @State private var showAdvancedMenu = false
+    let onShowLibrary: () -> Void
 
     var body: some View {
         ZStack {
@@ -98,6 +99,14 @@ struct TellaLauncherView: View {
         if !viewModel.cameraEnabled {
             Color(hex: "#242428")
                 .overlay(placeholderIcon("video.slash", label: "Камера выключена"))
+        } else if !viewModel.cameraPreviewEnabled {
+            Color(hex: "#242428")
+                .overlay {
+                    Button("Включить превью") {
+                        viewModel.cameraPreviewEnabled = true
+                    }
+                    .buttonStyle(.launcherSecondary)
+                }
         } else if selfPreview.authorization == .denied {
             Color(hex: "#242428")
                 .overlay(placeholderIcon("video.slash", label: "Нет доступа"))
@@ -413,6 +422,7 @@ struct TellaLauncherView: View {
         VStack(alignment: .leading, spacing: 4) {
             OverlayHeader(title: "Камера", onDismiss: { openBottomMenu = nil })
             AccordionSwitchRow(title: "Камера", isOn: $viewModel.cameraEnabled)
+            AccordionSwitchRow(title: "Превью", isOn: $viewModel.cameraPreviewEnabled)
             if !cameras.isEmpty {
                 AccordionDivider()
                 ScrollView {
@@ -531,7 +541,7 @@ struct TellaLauncherView: View {
                 AccordionDivider()
 
                 HStack {
-                    RecordingsMenuButton(viewModel: viewModel)
+                    RecordingsMenuButton(viewModel: viewModel, onShowLibrary: onShowLibrary)
                     Spacer()
                     FooterLinkButton(title: "Выход", help: LauncherView.versionString) {
                         NSApplication.shared.terminate(nil)

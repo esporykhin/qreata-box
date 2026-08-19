@@ -85,6 +85,11 @@ public final class RecorderViewModel: ObservableObject {
     @Published public var phase: RecorderPhase = .idle
     @Published public var preset: QualityPreset = .p1080
     @Published public var cameraEnabled = true
+    /// Controls only the launcher's live self-preview. It is intentionally independent
+    /// from `cameraEnabled`: enabling camera *recording* must not open the physical camera
+    /// while the launcher is idle. The preview is an explicit, temporary opt-in and is
+    /// cleared when a recording starts, stops, or is cancelled.
+    @Published public var cameraPreviewEnabled = false
     @Published public var micEnabled = true
     @Published public var selectedCameraID: String?
     @Published public var selectedMicID: String?
@@ -185,6 +190,13 @@ public final class RecorderViewModel: ObservableObject {
     /// `nil` (tests, and any caller with nothing to hand off) is a no-op.
     public var preRecordingHandoff: (() async -> Void)?
 
+    /// Rollback paired with `preRecordingHandoff`. A warm preview session is intentionally
+    /// kept alive during the handoff so camera recording can start quickly; if building or
+    /// starting the recording then fails, this hook must release it rather than leaving the
+    /// privacy indicator on in an idle launcher. `LauncherView` wires it to
+    /// `SelfPreviewController.stop()`.
+    public var preRecordingRollback: (() async -> Void)?
+
     private let sessionFactory: (RecordingConfiguration) throws -> SessionHandle
     private let projectDirectory: URL
     private let now: () -> Date
@@ -242,6 +254,9 @@ public final class RecorderViewModel: ObservableObject {
         }
 
         phase = .preparing
+        // Recording is allowed to take over the camera, but the idle preview is not. In
+        // particular, do not let the preview restart when this recording returns to idle.
+        cameraPreviewEnabled = false
         // Total "Записать"-to-live latency (perf fix target: < 1.5s with camera+mic on —
         // see `CameraSessionHubLive`'s doc comment for the warm-start fix this measures).
         let clickedAt = CACurrentMediaTime()
@@ -282,6 +297,7 @@ public final class RecorderViewModel: ObservableObject {
             // shown too late.
         } catch {
             session = nil
+            await preRecordingRollback?()
             fail(with: error)
         }
     }
@@ -291,6 +307,7 @@ public final class RecorderViewModel: ObservableObject {
     public func stopRecording() async -> URL? {
         guard let session else { return nil }
         self.session = nil
+        cameraPreviewEnabled = false
         // IMPORTANT: must run before `session.stop()` below, not after. The preview bubble's
         // `AVCaptureVideoPreviewLayer` shares the camera's `AVCaptureSession`; hiding it here
         // detaches the layer from that session (see `CameraPreviewWindowController.hide()`)
@@ -318,10 +335,12 @@ public final class RecorderViewModel: ObservableObject {
     /// Discards the active session without producing a project.
     public func cancelRecording() async {
         guard let session else {
+            cameraPreviewEnabled = false
             phase = .idle
             return
         }
         self.session = nil
+        cameraPreviewEnabled = false
         // Same ordering requirement as `stopRecording()` above — detach the preview layer
         // before awaiting the session's own teardown.
         cameraPreviewPresenter?(nil)

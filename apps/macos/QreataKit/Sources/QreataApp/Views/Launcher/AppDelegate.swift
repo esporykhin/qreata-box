@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import Transcription
 
 /// Owns the app's whole non-scene lifecycle: the menu-bar status item, the standalone
 /// launcher window, the floating camera bubble, and editor windows opened from the
@@ -21,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var launcherWindowController: LauncherWindowController!
     private var statusItemController: StatusItemController!
     private var editorWindowManager: EditorWindowManager!
+    private var recordingsLibraryWindowController: RecordingsLibraryWindowController!
     private let cameraFrameMulticast = Multicast<CVPixelBuffer>()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -61,30 +61,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         previewController.viewModel = vm
         recorderViewModel = vm
 
-        let windowController = LauncherWindowController(viewModel: vm)
+        let libraryController = RecordingsLibraryWindowController(directory: vm.projectsDirectory,
+                                                                   editorWindowManager: editorManager)
+        recordingsLibraryWindowController = libraryController
+        let windowController = LauncherWindowController(viewModel: vm, onShowLibrary: { [weak libraryController] in
+            libraryController?.show()
+        })
         launcherWindowController = windowController
         statusItemController = StatusItemController(windowController: windowController,
                                                       cameraPreviewController: previewController,
                                                       viewModel: vm)
 
-        // The launcher is the app's primary surface (like Loom) — show it on launch, not
-        // just after the first click on the menu-bar icon. Still toggled by that icon
-        // afterward.
-        windowController.show()
+        // The library is the primary app window. Recording stays one click away in the
+        // menu bar, while launching the app no longer opens an idle camera preview.
+        libraryController.show()
 
-        // Background prewarm: loading the CoreML transcription pipeline still takes a
-        // few seconds even on the fast `.cpuAndGPU` compute-unit default (measured ~8s
-        // cold / ~5s warm — see `WhisperKitEngineLive.defaultComputeOptions` for the full
-        // benchmark that picked it over the ANE default's ~211s cold load). Kicking this
-        // off now, low-priority and off the main actor, means the editor's "Расшифровка"
-        // panel is more likely to hit an already-loaded pipeline later instead of paying
-        // that cost inline. Best-effort: errors are swallowed here,
-        // `TranscriptionViewModel` surfaces a proper Russian error message if the real
-        // transcribe call ever fails, and `TranscriptionSection` shows a real "loading
-        // the model" state for whatever wait remains even when prewarm hasn't won yet.
-        Task.detached(priority: .background) {
-            await WhisperKitEngineLive().prewarm()
-        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

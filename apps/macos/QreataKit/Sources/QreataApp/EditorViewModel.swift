@@ -93,6 +93,17 @@ public final class EditorViewModel: ObservableObject {
         commit(segments: segments)
     }
 
+    /// Applies a set of source-time cuts as one history entry, so automatic cleanup can
+    /// always be reverted with a single Undo. Returns `false` when the ranges are invalid,
+    /// do not intersect the current edit, or would remove the whole recording.
+    @discardableResult
+    public func removeSourceRanges(_ ranges: [TimeRange]) -> Bool {
+        guard let segments = SegmentOperations.removing(ranges, from: state.segments,
+                                                        newId: idGenerator) else { return false }
+        commit(segments: segments)
+        return true
+    }
+
     // MARK: - Zoom regions
 
     public func addZoomRegion(atSource t: Double, x: Double, y: Double) {
@@ -136,6 +147,23 @@ public final class EditorViewModel: ObservableObject {
 
     public func removeZoomRegion(id: String) {
         commit(zoomRegions: ZoomOperations.remove(state.zoomRegions, id: id))
+    }
+
+    /// Adds non-overlapping zoom regions for recorded mouse clicks as one undoable edit.
+    /// Existing manual and automatic regions are preserved, making repeated runs cheap
+    /// and idempotent. Returns the number of regions that were added.
+    @discardableResult
+    public func addZoomsForRecordedClicks() -> Int {
+        let regions = AutoZoomPlanner.plan(
+            timeline: cursorTimeline,
+            in: TimeRange(start: 0, end: manifest.durationSeconds),
+            sourceDuration: manifest.durationSeconds,
+            existingRegions: state.zoomRegions
+        )
+        let addedCount = regions.count - state.zoomRegions.count
+        guard addedCount > 0 else { return 0 }
+        commit(zoomRegions: regions)
+        return addedCount
     }
 
     /// Consumes an in-flight zoom-creation tap: no-op unless `isCreatingZoom` is set.

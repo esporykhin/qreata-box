@@ -36,4 +36,60 @@ final class SegmentOperationsTests: XCTestCase {
         XCTAssertNil(SegmentOperations.trim(segs, id: "a", newStart: -1, newEnd: 3))     // < 0
         XCTAssertNil(SegmentOperations.trim(segs, id: "zzz", newStart: 1, newEnd: 2))    // нет id
     }
+
+    func testRemovingRangeSplitsSegmentAndAssignsFreshID() {
+        var ids = ["new"].makeIterator()
+        let output = SegmentOperations.removing(
+            [TimeRange(start: 2, end: 3)],
+            from: [EditSegment(id: "original", start: 0, end: 5)],
+            newId: { ids.next() ?? "fallback" }
+        )
+
+        XCTAssertEqual(output, [
+            EditSegment(id: "original", start: 0, end: 2),
+            EditSegment(id: "new", start: 3, end: 5)
+        ])
+    }
+
+    func testRemovingMergesOverlappingCutsAndDropsTinyFragments() {
+        let output = SegmentOperations.removing(
+            [TimeRange(start: 1, end: 2.2), TimeRange(start: 2, end: 3.8)],
+            from: [EditSegment(id: "a", start: 0, end: 4)],
+            newId: { "unused" }
+        )
+
+        XCTAssertEqual(output, [EditSegment(id: "a", start: 0, end: 1)])
+    }
+
+    func testRemovingAcrossExistingSegmentsPreservesSourceGaps() {
+        let output = SegmentOperations.removing(
+            [TimeRange(start: 2, end: 6)],
+            from: [
+                EditSegment(id: "a", start: 0, end: 3),
+                EditSegment(id: "b", start: 5, end: 8)
+            ],
+            newId: { "unused" }
+        )
+
+        XCTAssertEqual(output, [
+            EditSegment(id: "a", start: 0, end: 2),
+            EditSegment(id: "b", start: 6, end: 8)
+        ])
+    }
+
+    func testRemovingInvalidOrNonIntersectingRangesIsNoOp() {
+        XCTAssertNil(SegmentOperations.removing(
+            [TimeRange(start: 5, end: 4), TimeRange(start: 10, end: 11)],
+            from: segs,
+            newId: { "unused" }
+        ))
+    }
+
+    func testRemovingEverythingIsRejected() {
+        XCTAssertNil(SegmentOperations.removing(
+            [TimeRange(start: 0, end: 10)],
+            from: segs,
+            newId: { "unused" }
+        ))
+    }
 }

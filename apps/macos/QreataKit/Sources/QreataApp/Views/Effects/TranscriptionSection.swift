@@ -13,7 +13,9 @@ import SwiftUI
 /// user's report that transcription belonged on its own tab.
 struct TranscriptionSection: View {
     @ObservedObject var transcription: TranscriptionViewModel
+    @ObservedObject var editor: EditorViewModel
     let player: PlayerController
+    @State private var cleanupMessage: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.md) {
@@ -91,9 +93,21 @@ struct TranscriptionSection: View {
                 }
                 .frame(maxHeight: 220)
 
-                Button("Копировать текст", action: { copyFullText(transcript) })
+                HStack {
+                    Button("Копировать текст", action: { copyFullText(transcript) })
+                        .buttonStyle(.qreataSecondary)
+                    Button(action: { removeFillers(from: transcript) }) {
+                        Label("Убрать слова-паразиты", systemImage: "scissors")
+                    }
                     .buttonStyle(.qreataSecondary)
-                    .disabled(transcript.segments.isEmpty)
+                }
+                .disabled(transcript.segments.isEmpty)
+
+                if let cleanupMessage {
+                    Text(cleanupMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
         case .failed(let message):
@@ -108,6 +122,27 @@ struct TranscriptionSection: View {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
+    }
+
+    private func removeFillers(from transcript: Transcript) {
+        let analysis = FillerWordDetector().analyze(
+            transcript.segments,
+            duration: editor.manifest.durationSeconds
+        )
+        let applied = editor.removeSourceRanges(analysis.deletionRanges)
+        let reviewCount = analysis.candidates.filter { $0.confidence == .review }.count
+        cleanupMessage = cleanupResult(applied: applied,
+                                       removedCount: analysis.deletionRanges.count,
+                                       reviewCount: reviewCount)
+    }
+
+    private func cleanupResult(applied: Bool, removedCount: Int, reviewCount: Int) -> String {
+        guard applied else {
+            return reviewCount == 0 ? "Слов-паразитов не найдено" : "На проверку: \(reviewCount)"
+        }
+        return reviewCount == 0
+            ? "Удалено фрагментов: \(removedCount)"
+            : "Удалено: \(removedCount), на проверку: \(reviewCount)"
     }
 
     private static func formatTimestamp(_ seconds: Double) -> String {

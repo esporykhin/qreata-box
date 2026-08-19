@@ -90,6 +90,29 @@ final class EditorViewModelTests: XCTestCase {
         XCTAssertFalse(vm.canUndo)
     }
 
+    func testRemoveSourceRangesCommitsAllCutsAsOneUndoStep() throws {
+        let vm = try makeVM(duration: 10)
+
+        XCTAssertTrue(vm.removeSourceRanges([
+            TimeRange(start: 1, end: 2),
+            TimeRange(start: 4, end: 5)
+        ]))
+        XCTAssertEqual(vm.state.segments.map { [$0.start, $0.end] }, [[0, 1], [2, 4], [5, 10]])
+        XCTAssertTrue(vm.isDirty)
+
+        vm.undo()
+        XCTAssertEqual(vm.state.segments, [EditSegment(id: "s1", start: 0, end: 10)])
+        XCTAssertFalse(vm.canUndo)
+    }
+
+    func testRemoveSourceRangesRejectsWholeRecording() throws {
+        let vm = try makeVM(duration: 10)
+
+        XCTAssertFalse(vm.removeSourceRanges([TimeRange(start: 0, end: 10)]))
+        XCTAssertFalse(vm.isDirty)
+        XCTAssertFalse(vm.canUndo)
+    }
+
     // MARK: - Trim
 
     func testTrimSegmentMutatesState() throws {
@@ -199,6 +222,32 @@ final class EditorViewModelTests: XCTestCase {
         let vm = try makeVM(duration: 10)
         vm.removeZoomRegion(id: "missing")
         XCTAssertFalse(vm.isDirty)
+    }
+
+    func testAddZoomsForRecordedClicksCommitsOnceAndIsIdempotent() throws {
+        try store.create(at: dir, manifest: makeManifest(duration: 10))
+        try store.saveCursorTimeline(CursorTimeline(events: [
+            CursorEvent(t: 2, x: 0.2, y: 0.3, type: .down),
+            CursorEvent(t: 7, x: 0.8, y: 0.6, type: .down)
+        ]), to: dir)
+        let vm = try EditorViewModel(projectURL: dir, store: store)
+
+        XCTAssertEqual(vm.addZoomsForRecordedClicks(), 2)
+        XCTAssertEqual(vm.state.zoomRegions.count, 2)
+        XCTAssertTrue(vm.canUndo)
+        XCTAssertEqual(vm.addZoomsForRecordedClicks(), 0)
+
+        vm.undo()
+        XCTAssertTrue(vm.state.zoomRegions.isEmpty)
+        XCTAssertFalse(vm.canUndo)
+    }
+
+    func testAddZoomsForRecordedClicksWithoutClicksIsNoOp() throws {
+        let vm = try makeVM(duration: 10)
+
+        XCTAssertEqual(vm.addZoomsForRecordedClicks(), 0)
+        XCTAssertFalse(vm.isDirty)
+        XCTAssertFalse(vm.canUndo)
     }
 
     // MARK: - Drag-to-create zoom regions

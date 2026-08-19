@@ -63,7 +63,7 @@ public struct EffectsPanelView: View {
 
     private var transcriptTab: some View {
         ScrollView {
-            TranscriptionSection(transcription: transcription, player: player)
+            TranscriptionSection(transcription: transcription, editor: viewModel, player: player)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(Theme.Spacing.md)
         }

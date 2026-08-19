@@ -31,6 +31,57 @@ enum SelfPreviewAuthorization: Equatable {
     case denied
 }
 
+/// Pure lifecycle state for an opt-in self-preview. AVFoundation startup is asynchronous,
+/// so `stop()` can arrive before `ensureRunning` finishes. The generation makes that stale
+/// completion observable, while `shouldTearDown` distinguishes dismissal from a handoff to
+/// recording, which deliberately keeps the session warm for that recording start.
+struct SelfPreviewLifecycle: Equatable {
+    private(set) var generation = 0
+    private var shouldStopSupersededStart = false
+
+    mutating func beginStart() -> Int {
+        generation += 1
+        shouldStopSupersededStart = false
+        return generation
+    }
+
+    mutating func releaseForRecording() {
+        generation += 1
+        shouldStopSupersededStart = false
+    }
+
+    mutating func stop() {
+        generation += 1
+        shouldStopSupersededStart = true
+    }
+
+    func shouldTearDown(completedStartGeneration: Int) -> Bool {
+        completedStartGeneration != generation && shouldStopSupersededStart
+    }
+}
+
+enum SelfPreviewAction: Equatable {
+    case start
+    case releaseForRecording
+    case stop
+
+    static func resolve(phase: RecorderPhase, cameraEnabled: Bool,
+                        previewEnabled: Bool) -> SelfPreviewAction {
+        switch phase {
+        case .preparing, .recording:
+            return .releaseForRecording
+        case .idle:
+            return idleAction(cameraEnabled: cameraEnabled, previewEnabled: previewEnabled)
+        case .error:
+            return .stop
+        }
+    }
+
+    private static func idleAction(cameraEnabled: Bool, previewEnabled: Bool) -> SelfPreviewAction {
+        cameraEnabled && previewEnabled ? .start : .stop
+    }
+}
+
 @MainActor
 final class SelfPreviewController: ObservableObject {
     // Session/device ownership lives in `CameraSessionHubLive` (shared with
@@ -48,7 +99,7 @@ final class SelfPreviewController: ObservableObject {
     /// change while a `requestAccess` from the previous call is still in flight) racing
     /// each other's authorization checks — also invalidates any in-flight `start()` once
     /// `releaseForRecording()`/`stop()` supersedes it.
-    private var startGeneration = 0
+    private var lifecycle = SelfPreviewLifecycle()
 
     /// Non-nil (and running) only once `start(deviceID:)` has actually resolved a
     /// device. No longer used to build an `AVCaptureVideoPreviewLayer` (see
@@ -134,8 +185,7 @@ final class SelfPreviewController: ObservableObject {
             return
         }
         if isRunning, currentDeviceID == deviceID { return }
-        startGeneration += 1
-        let generation = startGeneration
+        let generation = lifecycle.beginStart()
         currentDeviceID = deviceID
         FileLog.log("SelfPreviewController.start: requesting hub session for deviceID=\(deviceID ?? "default")")
 
@@ -148,7 +198,12 @@ final class SelfPreviewController: ObservableObject {
         // this, well before "Записать" is ever clicked.
         Task {
             let session = await CameraSessionHubLive.shared.ensureRunning(deviceID: deviceID)
-            guard generation == self.startGeneration else { return } // superseded meanwhile
+            guard generation == self.lifecycle.generation else {
+                if self.lifecycle.shouldTearDown(completedStartGeneration: generation) {
+                    await CameraSessionHubLive.shared.stop()
+                }
+                return
+            }
             switch CameraSessionHubLive.shared.authorization {
             case .authorized:
                 self.authorization = .authorized
@@ -210,8 +265,7 @@ final class SelfPreviewController: ObservableObject {
     /// consumer owns the hub's single frame slot.
     func releaseForRecording() {
         FileLog.log("SelfPreviewController.releaseForRecording: called (isRunning=\(isRunning))")
-        guard isRunning else { return }
-        startGeneration += 1 // invalidate any in-flight start()
+        lifecycle.releaseForRecording()
         isRunning = false
         currentDeviceID = nil
         compositedFrame = nil
@@ -227,8 +281,7 @@ final class SelfPreviewController: ObservableObject {
     /// it — no double-teardown, no deadlock.
     func stop() async {
         FileLog.log("SelfPreviewController.stop: called (isRunning=\(isRunning))")
-        guard isRunning else { return }
-        startGeneration += 1
+        lifecycle.stop()
         isRunning = false
         currentDeviceID = nil
         compositedFrame = nil

@@ -29,6 +29,7 @@ let package = Package(
         ]),
         .executableTarget(name: "qreata-smoke", dependencies: ["Recorder", "EditModel", "RenderEngine", "Transcription",
                                                                 .product(name: "WhisperKit", package: "WhisperKit")],
+                          exclude: ["Info.plist"],
                           linkerSettings: [
                               .unsafeFlags(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT",
                                             "-Xlinker", "__info_plist",

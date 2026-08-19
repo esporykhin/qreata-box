@@ -379,6 +379,52 @@ final class RecorderViewModelTests: XCTestCase {
         XCTAssertNil(sut.cameraBackground)
     }
 
+    func test_cameraPreview_defaultsToDisabled() {
+        let tempDir = makeTempDirectory()
+        let sut = RecorderViewModel(sessionFactory: { _ in FakeSessionHandle() },
+                                    projectDirectory: tempDir)
+
+        XCTAssertFalse(sut.cameraPreviewEnabled)
+    }
+
+    func test_startRecording_disablesIdleCameraPreview() async {
+        let tempDir = makeTempDirectory()
+        let sut = RecorderViewModel(sessionFactory: { _ in FakeSessionHandle() },
+                                    projectDirectory: tempDir)
+        sut.cameraPreviewEnabled = true
+
+        await sut.startRecording()
+
+        XCTAssertFalse(sut.cameraPreviewEnabled)
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_stopRecording_disablesIdleCameraPreview() async {
+        let tempDir = makeTempDirectory()
+        let sut = RecorderViewModel(sessionFactory: { _ in FakeSessionHandle() },
+                                    projectDirectory: tempDir)
+        await sut.startRecording()
+        sut.cameraPreviewEnabled = true
+
+        _ = await sut.stopRecording()
+
+        XCTAssertFalse(sut.cameraPreviewEnabled)
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_cancelRecording_disablesIdleCameraPreview() async {
+        let tempDir = makeTempDirectory()
+        let sut = RecorderViewModel(sessionFactory: { _ in FakeSessionHandle() },
+                                    projectDirectory: tempDir)
+        await sut.startRecording()
+        sut.cameraPreviewEnabled = true
+
+        await sut.cancelRecording()
+
+        XCTAssertFalse(sut.cameraPreviewEnabled)
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
     func test_cursorEnabled_defaultsToTrue() {
         let tempDir = makeTempDirectory()
         let sut = RecorderViewModel(sessionFactory: { _ in FakeSessionHandle() },
@@ -434,6 +480,51 @@ final class RecorderViewModelTests: XCTestCase {
 
         XCTAssertEqual(events, ["handoff:begin", "handoff:end", "factory"])
 
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_startRecording_failureRollsBackWarmCameraHandoffBeforeShowingError() async {
+        enum FactoryError: Error { case failed }
+
+        let tempDir = makeTempDirectory()
+        var events: [String] = []
+        let sut = RecorderViewModel(sessionFactory: { _ in
+            events.append("factory")
+            throw FactoryError.failed
+        }, projectDirectory: tempDir)
+        sut.preRecordingHandoff = {
+            events.append("handoff")
+        }
+        sut.preRecordingRollback = {
+            events.append("rollback:begin")
+            try? await Task.sleep(nanoseconds: 1_000_000)
+            events.append("rollback:end")
+        }
+
+        await sut.startRecording()
+
+        XCTAssertEqual(events, ["handoff", "factory", "rollback:begin", "rollback:end"])
+        guard case .error = sut.phase else {
+            return XCTFail("expected an error after the failed factory")
+        }
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func test_startRecording_handleStartFailureAlsoRollsBackWarmCameraHandoff() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        fake.startError = RecordingError.deviceUnavailable("camera")
+        var events: [String] = []
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        sut.preRecordingHandoff = { events.append("handoff") }
+        sut.preRecordingRollback = { events.append("rollback") }
+
+        await sut.startRecording()
+
+        XCTAssertEqual(events, ["handoff", "rollback"])
+        guard case .error = sut.phase else {
+            return XCTFail("expected an error after the failed handle start")
+        }
         try? FileManager.default.removeItem(at: tempDir)
     }
 

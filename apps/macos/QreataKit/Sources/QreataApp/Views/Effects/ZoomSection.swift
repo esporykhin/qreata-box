@@ -6,6 +6,7 @@ import SwiftUI
 /// wrapped in the new card styling.
 struct ZoomSection: View {
     @ObservedObject var viewModel: EditorViewModel
+    @State private var automationMessage: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
@@ -24,11 +25,32 @@ struct ZoomSection: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                Button("Добавить zoom") { viewModel.isCreatingZoom = true }
+                HStack {
+                    Button("Добавить zoom") { viewModel.isCreatingZoom = true }
+                        .buttonStyle(.qreataSecondary)
+                    Button(action: addZoomsForClicks) {
+                        Label("По кликам", systemImage: "cursorarrow.click")
+                    }
                     .buttonStyle(.qreataSecondary)
+                    .disabled(viewModel.cursorTimeline.events.isEmpty)
+                    .help("Расставить зумы по записанным кликам")
+                }
+            }
+
+            if let automationMessage {
+                Text(automationMessage)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .qreataSectionCard()
+    }
+
+    private func addZoomsForClicks() {
+        let count = viewModel.addZoomsForRecordedClicks()
+        automationMessage = count == 0
+            ? "Новых мест для зума не найдено"
+            : "Добавлено зумов: \(count)"
     }
 
     private func zoomRegionRow(_ region: ZoomRegion) -> some View {

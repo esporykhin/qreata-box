@@ -8,6 +8,7 @@ import SwiftUI
 /// opens it straight in the editor, same as double-clicking a `.qreataproj` used to.
 struct RecordingsMenuButton: View {
     @ObservedObject var viewModel: RecorderViewModel
+    let onShowLibrary: () -> Void
     @State private var isHovering = false
 
     private var directory: URL { viewModel.projectsDirectory }
@@ -24,6 +25,9 @@ struct RecordingsMenuButton: View {
                     }
                 }
                 Divider()
+            }
+            Button("Открыть библиотеку") {
+                onShowLibrary()
             }
             Button("Показать в Finder") {
                 showInFinder()

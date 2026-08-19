@@ -29,6 +29,58 @@ public enum SegmentOperations {
         return out
     }
 
+    /// Removes source-time ranges from the editable segments. The first surviving
+    /// fragment keeps its original id; additional fragments receive fresh ids.
+    public static func removing(_ ranges: [TimeRange], from segments: [EditSegment],
+                                newId: () -> String) -> [EditSegment]? {
+        let cuts = normalized(ranges)
+        guard !cuts.isEmpty else { return nil }
+
+        let output = segments.flatMap { fragments(of: $0, removing: cuts, newId: newId) }
+        guard !output.isEmpty, output != segments else { return nil }
+        return output
+    }
+
+    private static func normalized(_ ranges: [TimeRange]) -> [TimeRange] {
+        let valid = ranges
+            .filter { $0.start.isFinite && $0.end.isFinite && $0.end > $0.start }
+            .sorted { $0.start < $1.start }
+        return valid.reduce(into: []) { merged, range in
+            guard let last = merged.last, range.start <= last.end else {
+                merged.append(range)
+                return
+            }
+            merged[merged.count - 1].end = max(last.end, range.end)
+        }
+    }
+
+    private static func fragments(of segment: EditSegment, removing cuts: [TimeRange],
+                                  newId: () -> String) -> [EditSegment] {
+        var cursor = segment.start
+        var intervals: [(Double, Double)] = []
+
+        for cut in intersecting(cuts, segment: segment) {
+            appendIfLongEnough(start: cursor, end: min(cut.start, segment.end), to: &intervals)
+            cursor = max(cursor, cut.end)
+            if cursor >= segment.end { break }
+        }
+        appendIfLongEnough(start: cursor, end: segment.end, to: &intervals)
+
+        return intervals.enumerated().map { index, interval in
+            EditSegment(id: index == 0 ? segment.id : newId(), start: interval.0, end: interval.1)
+        }
+    }
+
+    private static func intersecting(_ cuts: [TimeRange], segment: EditSegment) -> [TimeRange] {
+        cuts.filter { $0.end > segment.start && $0.start < segment.end }
+    }
+
+    private static func appendIfLongEnough(start: Double, end: Double,
+                                           to intervals: inout [(Double, Double)]) {
+        guard isLongEnough(start, end) else { return }
+        intervals.append((start, end))
+    }
+
     static func isLongEnough(_ start: Double, _ end: Double) -> Bool {
         end - start >= Timeline.minSegmentLength
     }

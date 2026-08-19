@@ -140,7 +140,8 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
         let isRecordingNow = movieOutput?.isRecording ?? false
         FileLog.log("CameraTrackRecorderLive.stop: begin isRecording=\(isRecordingNow)")
         guard let movieOutput else {
-            FileLog.log("CameraTrackRecorderLive.stop: no movie output, no-op")
+            FileLog.log("CameraTrackRecorderLive.stop: no movie output; releasing hub")
+            await releaseCameraSession()
             return
         }
         // `didFinishRecordingTo` — the delegate callback `stopContinuation` waits on — only
@@ -150,14 +151,27 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
         // calling `stopRecording()` and waiting for that callback can hang forever — a live
         // repro found exactly this. Skip the continuation entirely in that case; there is
         // nothing to wait for.
-        if movieOutput.isRecording {
-            withLockedState { $0.stopWasRequested = true }
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                withLockedState { $0.stopContinuation = continuation }
-                movieOutput.stopRecording()
+        do {
+            if movieOutput.isRecording {
+                withLockedState { $0.stopWasRequested = true }
+                try await withTaskCancellationHandler(operation: {
+                    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                        withLockedState { $0.stopContinuation = continuation }
+                        movieOutput.stopRecording()
+                    }
+                }, onCancel: { [weak self] in
+                    // `withStopStageTimeout` cancels its operation task when the delegate
+                    // callback wedges. Cancellation cannot force AVFoundation to return,
+                    // so release the physical device independently of that continuation.
+                    Task { await self?.releaseCameraSession() }
+                })
+            } else {
+                FileLog.log("CameraTrackRecorderLive.stop: output not recording, skipping stopRecording() wait")
             }
-        } else {
-            FileLog.log("CameraTrackRecorderLive.stop: output not recording, skipping stopRecording() wait")
+        } catch {
+            await releaseCameraSession()
+            self.movieOutput = nil
+            throw error
         }
         // Safety net (see `logAnchorCrossCheck`'s doc comment): captured right after the
         // movie output actually stopped, BEFORE any further await lets more wall-clock time
@@ -165,16 +179,7 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
         // moment — same reasoning `MicTrackRecorderLive.stop()` uses.
         let stopHostTime = CACurrentMediaTime()
         let originalOutputURL = withLockedState { $0.originalOutputURL }
-        // Detach the movie output but deliberately do NOT stop the shared session — the
-        // launcher preview (or the next recording) picks it right back up with no fresh
-        // device negotiation. This is the crux of the warm-start fix.
-        await CameraSessionHubLive.shared.detachMovieOutput()
-        await MainActor.run {
-            CameraSessionHubLive.shared.frameHandler = nil
-            // Structural immutability guard: the graph is free to mutate again now that
-            // recording has actually stopped. Idempotent — safe even if never locked.
-            CameraSessionHubLive.shared.unlockGraphForRecording()
-        }
+        await releaseCameraSession()
         self.movieOutput = nil
         if let originalOutputURL {
             await logAnchorCrossCheck(outputURL: originalOutputURL, stopHostTime: stopHostTime)
@@ -245,15 +250,25 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFi
     }
 
     /// Undoes the movie-output state built up before the failure so a retry at the same
-    /// `outputURL` starts from a clean slate. Deliberately does NOT touch the shared hub
-    /// session — a failed camera-track start must not tear down a session something else
-    /// (the launcher preview) might still be using.
+    /// `outputURL` starts from a clean slate. Recording has already taken ownership from
+    /// any opt-in preview, so this must also release the physical camera.
     private func cleanUpAfterStartFailure(outputURL: URL) async {
-        await CameraSessionHubLive.shared.detachMovieOutput()
-        await MainActor.run { CameraSessionHubLive.shared.unlockGraphForRecording() }
+        await releaseCameraSession()
         movieOutput = nil
         withLockedState { $0 = MutableState() }
         try? FileManager.default.removeItem(at: outputURL)
+    }
+
+    /// Releases every recording-owned camera resource. The graph must be unlocked before
+    /// `CameraSessionHubLive.stop()` so its structural recording guard can never leave the
+    /// privacy indicator on after stop, cancel, or a failed start.
+    private func releaseCameraSession() async {
+        await CameraSessionHubLive.shared.detachMovieOutput()
+        await MainActor.run {
+            CameraSessionHubLive.shared.frameHandler = nil
+            CameraSessionHubLive.shared.unlockGraphForRecording()
+        }
+        await CameraSessionHubLive.shared.stop()
     }
 
     public func fileOutput(_ output: AVCaptureFileOutput, didStartRecordingTo fileURL: URL,
