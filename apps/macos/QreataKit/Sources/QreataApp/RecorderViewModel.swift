@@ -247,6 +247,10 @@ public final class RecorderViewModel: ObservableObject {
     /// Creates `~/Movies/Qreata/<yyyyMMdd-HHmmss>.qreataproj`, starts the session, and
     /// moves to `.recording`. Any failure (directory creation, session factory, or the
     /// session's own `start`) lands in `.error` with a Russian message instead of throwing.
+    /// Reads `projectDirectory` exactly once, into a local, at the top of this method —
+    /// `await preRecordingHandoff?()` below yields back to the run loop mid-call, and a
+    /// settings-driven write to `projectDirectory` landing in that window must not let the
+    /// directory `createDirectory` creates diverge from the one `projectURL` is built under.
     public func startRecording() async {
         // Reentrancy guard: only idle/error phases may start a new recording. Without
         // this, a double-tap (or a second `Task { await viewModel.startRecording() }`
@@ -276,6 +280,7 @@ public final class RecorderViewModel: ObservableObject {
                                                     cameraBackground: cameraEnabled ? cameraBackground : nil,
                                                     cursorEnabled: cursorEnabled,
                                                     cameraShape: launcherShape.cameraShape)
+        let projectDirectory = self.projectDirectory
         do {
             try FileManager.default.createDirectory(at: projectDirectory,
                                                      withIntermediateDirectories: true)
