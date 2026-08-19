@@ -9,6 +9,7 @@ let package = Package(
         .library(name: "Recorder", targets: ["Recorder"]),
         .library(name: "RenderEngine", targets: ["RenderEngine"]),
         .library(name: "Transcription", targets: ["Transcription"]),
+        .library(name: "Licensing", targets: ["Licensing"]),
         .executable(name: "qreata-smoke", targets: ["qreata-smoke"]),
         .executable(name: "QreataApp", targets: ["QreataApp"])
     ],
@@ -35,11 +36,13 @@ let package = Package(
                                             "-Xlinker", "__info_plist",
                                             "-Xlinker", "Sources/qreata-smoke/Info.plist"])
                           ]),
-        .executableTarget(name: "QreataApp", dependencies: ["EditModel", "Recorder", "RenderEngine", "Transcription"]),
+        .target(name: "Licensing"),
+        .executableTarget(name: "QreataApp", dependencies: ["EditModel", "Recorder", "RenderEngine", "Transcription", "Licensing"]),
         .testTarget(name: "EditModelTests", dependencies: ["EditModel"]),
         .testTarget(name: "RecorderTests", dependencies: ["Recorder", "EditModel"]),
         .testTarget(name: "RenderEngineTests", dependencies: ["RenderEngine", "EditModel"]),
         .testTarget(name: "TranscriptionTests", dependencies: ["Transcription", "EditModel"]),
+        .testTarget(name: "LicensingTests", dependencies: ["Licensing"]),
         .testTarget(name: "QreataAppTests", dependencies: ["QreataApp"])
     ]
 )
