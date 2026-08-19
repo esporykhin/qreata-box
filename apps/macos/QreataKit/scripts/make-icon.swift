@@ -54,7 +54,7 @@ func makeImage(size: Int) -> CGImage {
 
     let colors = [
         CGColor(red: CGFloat(0xF4) / 255, green: CGFloat(0x3F) / 255, blue: CGFloat(0x5E) / 255, alpha: 1),
-        CGColor(red: CGFloat(0xFB) / 255, green: CGFloat(0x92) / 255, blue: CGFloat(0x3F) / 255, alpha: 1)
+        CGColor(red: CGFloat(0xFB) / 255, green: CGFloat(0x92) / 255, blue: CGFloat(0x3C) / 255, alpha: 1)
     ] as CFArray
     guard let gradient = CGGradient(colorsSpace: colorSpace, colors: colors, locations: [0, 1]) else {
         fatalError("Failed to create gradient")

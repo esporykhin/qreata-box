@@ -14,6 +14,7 @@ struct RecordingCardView: View {
     @State private var thumbnail: CGImage?
     @State private var isRenaming = false
     @State private var draftTitle = ""
+    @State private var isHovering = false
     @FocusState private var titleFieldFocused: Bool
 
     var body: some View {
@@ -24,6 +25,13 @@ struct RecordingCardView: View {
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+        }
+        .scaleEffect(isHovering ? 1.02 : 1)
+        .shadow(color: isHovering ? .black.opacity(0.35) : .clear, radius: 14, y: 6)
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.15)) {
+                isHovering = hovering
+            }
         }
         .task(id: entry.url) {
             thumbnail = await RecordingThumbnails.generate(for: entry.url)
@@ -72,8 +80,7 @@ struct RecordingCardView: View {
         }
         .aspectRatio(16.0 / 10.0, contentMode: .fit)
         .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
-        .onTapGesture(count: 2, perform: onOpen)
-        .onTapGesture(count: 1, perform: onOpen)
+        .onTapGesture(perform: onOpen)
     }
 
     @ViewBuilder

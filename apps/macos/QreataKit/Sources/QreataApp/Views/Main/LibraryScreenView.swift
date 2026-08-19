@@ -19,6 +19,11 @@ struct LibraryScreenView: View {
     @State private var query: String = ""
     @State private var pendingDeletion: RecordingEntry?
     @State private var errorMessage: String?
+    /// Bumped every `reload()` (initial load, directory change, refresh, app-activation) to
+    /// replay the grid's staggered entrance animation. Search filtering never touches this,
+    /// so typing in the search field does not re-trigger the entrance.
+    @State private var entranceGeneration = 0
+    @FocusState private var searchFieldFocused: Bool
 
     private let columns = [
         GridItem(.adaptive(minimum: 224, maximum: 280), spacing: Theme.Spacing.md)
@@ -64,16 +69,22 @@ struct LibraryScreenView: View {
     }
 
     private var searchField: some View {
-        HStack {
+        HStack(spacing: Theme.Spacing.sm) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
             TextField("Поиск", text: $query)
                 .textFieldStyle(.plain)
+                .focused($searchFieldFocused)
         }
         .padding(.horizontal, Theme.Spacing.md)
         .padding(.vertical, Theme.Spacing.sm)
         .background(Theme.elevatedSurface)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Theme.accent.opacity(searchFieldFocused ? 0.6 : 0), lineWidth: 1.5)
+        )
+        .animation(.easeOut(duration: 0.15), value: searchFieldFocused)
         .padding(.horizontal, Theme.Spacing.lg)
         .padding(.bottom, Theme.Spacing.md)
     }
@@ -90,8 +101,8 @@ struct LibraryScreenView: View {
         } else {
             ScrollView {
                 LazyVGrid(columns: columns, spacing: Theme.Spacing.md) {
-                    ForEach(visibleEntries) { entry in
-                        recordingCard(entry)
+                    ForEach(Array(visibleEntries.enumerated()), id: \.element.id) { index, entry in
+                        recordingCard(entry, index: index)
                     }
                 }
                 .padding(Theme.Spacing.lg)
@@ -110,7 +121,7 @@ struct LibraryScreenView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
             Button("Записать первое видео", action: onRecordNew)
-                .buttonStyle(.qreataPrimary)
+                .buttonStyle(.qreataRecord)
                 .fixedSize()
                 .padding(.top, Theme.Spacing.sm)
         }
@@ -120,7 +131,7 @@ struct LibraryScreenView: View {
         RecordingsLibraryModel.filtered(entries, query: query)
     }
 
-    private func recordingCard(_ entry: RecordingEntry) -> some View {
+    private func recordingCard(_ entry: RecordingEntry, index: Int) -> some View {
         RecordingCardView(
             entry: entry,
             onOpen: { onOpen(entry.url) },
@@ -128,6 +139,7 @@ struct LibraryScreenView: View {
             onRevealInFinder: { NSWorkspace.shared.activateFileViewerSelecting([entry.url]) },
             onDelete: { pendingDeletion = entry }
         )
+        .modifier(GridEntranceModifier(index: index, generation: entranceGeneration))
     }
 
     private var errorIsPresented: Binding<Bool> {
@@ -146,6 +158,7 @@ struct LibraryScreenView: View {
 
     private func reload() {
         entries = RecordingsLibrary.allEntries(in: directoryProvider())
+        entranceGeneration += 1
     }
 
     private func rename(_ entry: RecordingEntry, to newName: String) {
@@ -170,5 +183,35 @@ struct LibraryScreenView: View {
         guard let entry = pendingDeletion else { return }
         pendingDeletion = nil
         delete(entry)
+    }
+}
+
+/// Fade/slide-in for a grid cell, staggered by `index` (capped at the first 8 cards, 0.03s
+/// steps). Replays whenever `generation` changes (i.e. on `reload()`) but not merely because
+/// the view re-renders — search filtering never bumps `generation`, so typing doesn't
+/// re-trigger the entrance for cards that stay on screen.
+private struct GridEntranceModifier: ViewModifier {
+    let index: Int
+    let generation: Int
+
+    @State private var appeared = false
+    @State private var lastGeneration = -1
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(appeared ? 1 : 0)
+            .offset(y: appeared ? 0 : 6)
+            .onAppear { trigger() }
+            .onChange(of: generation) { _, _ in trigger() }
+    }
+
+    private func trigger() {
+        guard generation != lastGeneration else { return }
+        lastGeneration = generation
+        appeared = false
+        let delay = Double(min(index, 7)) * 0.03
+        withAnimation(.easeOut(duration: 0.2).delay(delay)) {
+            appeared = true
+        }
     }
 }

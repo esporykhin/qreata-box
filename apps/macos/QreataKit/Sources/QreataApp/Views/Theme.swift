@@ -294,3 +294,36 @@ extension ButtonStyle where Self == LauncherPrimaryButtonStyle {
 extension ButtonStyle where Self == LauncherSecondaryButtonStyle {
     static var launcherSecondary: LauncherSecondaryButtonStyle { LauncherSecondaryButtonStyle() }
 }
+
+// MARK: - Record button (main-window top bar + library empty-state CTA)
+
+/// Capsule, accent → accentSecondary gradient fill, white 13pt semibold label — the
+/// single main window's primary "start recording" action. Glows on hover, compresses
+/// slightly while pressed; both states are pure presentation, no behavior change.
+struct RecordButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, Theme.Spacing.md)
+            .padding(.vertical, Theme.Spacing.sm)
+            .background(
+                LinearGradient(colors: [Theme.accent, Theme.accentSecondary],
+                               startPoint: .leading, endPoint: .trailing)
+            )
+            .clipShape(Capsule())
+            .shadow(color: isHovering ? Theme.accent.opacity(0.5) : .clear, radius: 10)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .opacity(isEnabled ? 1 : 0.4)
+            .onHover { isHovering = $0 }
+            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+            .animation(.easeOut(duration: 0.15), value: isHovering)
+    }
+}
+
+extension ButtonStyle where Self == RecordButtonStyle {
+    static var qreataRecord: RecordButtonStyle { RecordButtonStyle() }
+}

@@ -32,7 +32,7 @@ struct AboutSheetView: View {
                 .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
         }
-        .padding(24)
+        .padding(Theme.Spacing.lg)
         .frame(width: 320, height: 360)
     }
 

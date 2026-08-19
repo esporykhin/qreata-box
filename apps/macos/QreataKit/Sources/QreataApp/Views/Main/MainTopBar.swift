@@ -81,12 +81,7 @@ struct MainTopBar: View {
             }
         } label: {
             Text("Записать")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, Theme.Spacing.md)
-                .padding(.vertical, 6)
-                .background(Theme.accent, in: RoundedRectangle(cornerRadius: Theme.Radius.control))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.qreataRecord)
     }
 }
