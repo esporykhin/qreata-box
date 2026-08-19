@@ -8,6 +8,8 @@ import SwiftUI
 struct EditorToolbar: View {
     @ObservedObject var viewModel: EditorViewModel
     @ObservedObject var exportViewModel: ExportViewModel
+    var isExportAllowed: Bool = true
+    var onExportBlocked: () -> Void = {}
 
     var body: some View {
         HStack(spacing: Theme.Spacing.sm) {
@@ -37,7 +39,11 @@ struct EditorToolbar: View {
             .help("Повторить")
 
             Button {
-                Task { await exportViewModel.start() }
+                if isExportAllowed {
+                    Task { await exportViewModel.start() }
+                } else {
+                    onExportBlocked()
+                }
             } label: {
                 Text("Экспорт")
             }

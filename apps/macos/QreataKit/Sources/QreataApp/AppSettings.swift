@@ -54,9 +54,9 @@ public final class AppSettings {
     }
 }
 
-/// Settings-window tabs. Only «Общие» exists in this wave — `CaseIterable` so
-/// `SettingsView`'s `TabView` can enumerate tabs without listing them by hand, ready for
-/// wave 2's `.license` and wave 3's `.accounts`.
+/// Settings-window tabs — `CaseIterable` so `SettingsView`'s `TabView` can enumerate tabs
+/// without listing them by hand, ready for wave 3's `.accounts`.
 enum SettingsTab: String, CaseIterable {
     case general
+    case license
 }

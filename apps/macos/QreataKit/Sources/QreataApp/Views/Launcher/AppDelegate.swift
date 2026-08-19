@@ -1,10 +1,10 @@
 import AppKit
 import Combine
+import Licensing
 import SwiftUI
 
 /// Owns the app's whole non-scene lifecycle: the menu-bar status item, the single main
-/// window (library/record/editor screens), the floating camera bubble, and the settings
-/// and about windows.
+/// window (library/record/editor screens), and the floating camera bubble.
 ///
 /// Replaces the construction that used to live in `QreataApp.init()` back when the
 /// launcher was a `MenuBarExtra(.window)` popover — that scene-based hosting supplied
@@ -12,8 +12,9 @@ import SwiftUI
 /// not, so the editor screen is reached by navigating `MainWindowModel` instead of through
 /// `WindowGroup`/`openWindow`. `QreataApp`'s `body` now has no scenes of its own — an
 /// `LSUIElement` menu-bar app needs no visible scene at launch, and every window this app
-/// shows (main window, settings, about) is opened explicitly through an `NSWindow`
-/// controller instead.
+/// shows (only the main window now — Settings/About/License moved from their own
+/// `NSWindow`s to sheets over it) is opened explicitly through an `NSWindow` controller
+/// instead.
 ///
 /// RECORDING: the record screen lives embedded in the main window (`RecordScreenView`,
 /// reached via `MainWindowModel.go(to: .record)`), replacing the old standalone floating
@@ -26,10 +27,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var recorderViewModel: RecorderViewModel!
     private var cameraPreviewController: CameraPreviewWindowController!
     private var statusItemController: StatusItemController!
-    private var settingsWindowController: SettingsWindowController!
-    private var aboutWindowController: AboutWindowController!
     private var mainWindowModel: MainWindowModel!
     private var mainWindowController: MainWindowController!
+    private var licenseController: LicenseController!
     private let cameraFrameMulticast = Multicast<CVPixelBuffer>()
     private let settings = AppSettings()
     /// Auto-hides the main window the instant a recording actually starts — the main-window
@@ -75,10 +75,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let windowModel = MainWindowModel()
         mainWindowModel = windowModel
+        let license = LicenseController()
+        licenseController = license
+        let onDirectoryChange: (URL?) -> Void = { [weak vm, weak windowModel] newDirectory in
+            vm?.projectDirectory = newDirectory ?? RecorderViewModel.defaultProjectDirectory
+            // Bumps the library screen's refresh token so it reloads its entries in place —
+            // the main window is never re-shown, so this never steals focus.
+            windowModel?.bumpLibraryRefresh()
+        }
         let mainController = MainWindowController(model: windowModel) {
-            MainWindowView(model: windowModel, recorderViewModel: vm, directoryProvider: { [weak vm] in
+            MainWindowView(model: windowModel, recorderViewModel: vm, licenseController: license,
+                           settings: self.settings, directoryProvider: { [weak vm] in
                 vm?.projectsDirectory ?? RecorderViewModel.defaultProjectDirectory
-            })
+            }, onDirectoryChange: onDirectoryChange)
         }
         mainWindowController = mainController
 
@@ -114,27 +123,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if case .recording = phase { mainController?.hide() }
             }
 
-        let settingsController = SettingsWindowController(settings: settings, onDirectoryChange: { [weak vm, weak windowModel] newDirectory in
-            vm?.projectDirectory = newDirectory ?? RecorderViewModel.defaultProjectDirectory
-            // Bumps the library screen's refresh token so it reloads its entries in place —
-            // the main window is never re-shown, so this never steals focus.
-            windowModel?.bumpLibraryRefresh()
-        })
-        settingsWindowController = settingsController
-        let aboutController = AboutWindowController()
-        aboutWindowController = aboutController
-
+        // «Настройки…»/«О программе Qreata» in the status-item context menu show the main
+        // window, then set its sheet — replaces the old `SettingsWindowController`/
+        // `AboutWindowController` pair, which opened their own separate `NSWindow`s.
         statusItemController = StatusItemController(cameraPreviewController: previewController,
                                                       viewModel: vm,
                                                       onShowMainWindow: { [weak mainController] in
                                                           mainController?.show()
                                                       },
                                                       onShowLibrary: showLibrary,
-                                                      onShowSettings: { [weak settingsController] in
-                                                          settingsController?.show()
+                                                      onShowSettings: { [weak mainController, weak windowModel] in
+                                                          mainController?.show()
+                                                          windowModel?.sheet = .settings
                                                       },
-                                                      onShowAbout: { [weak aboutController] in
-                                                          aboutController?.show()
+                                                      onShowAbout: { [weak mainController, weak windowModel] in
+                                                          mainController?.show()
+                                                          windowModel?.sheet = .about
                                                       })
 
         // The single main window is the primary app surface. Recording stays one click

@@ -18,12 +18,25 @@ public struct EditorWindowView: View {
     /// transcription must not block the editor from opening (see the
     /// `TranscriptionViewModel` doc comment).
     @StateObject private var transcriptionViewModel: TranscriptionViewModel
+    /// `false` once the trial has expired with no active license — editing itself is never
+    /// gated, only starting an export. `onLicenseRequired` opens the main window's license
+    /// sheet (this editor screen has no window of its own to hang a sheet on beyond its own
+    /// export sheet).
+    let isExportAllowed: Bool
+    let onLicenseRequired: () -> Void
+    /// Set instead of calling `exportViewModel.start()` when a tap on «Экспорт» lands while
+    /// `isExportAllowed` is `false` — shows the blocked message in the export sheet instead
+    /// of starting an export. Reset whenever the sheet is dismissed.
+    @State private var exportBlocked = false
 
     private static let autosaveInterval: Duration = .seconds(2)
 
-    public init(viewModel: EditorViewModel, player: PlayerController) {
+    public init(viewModel: EditorViewModel, player: PlayerController,
+                isExportAllowed: Bool = true, onLicenseRequired: @escaping () -> Void = {}) {
         self.viewModel = viewModel
         self.player = player
+        self.isExportAllowed = isExportAllowed
+        self.onLicenseRequired = onLicenseRequired
         _exportViewModel = StateObject(wrappedValue: ExportViewModel(editor: viewModel, exporter: Exporter()))
         _transcriptionViewModel = StateObject(wrappedValue: TranscriptionViewModel(
             projectURL: viewModel.projectURL, manifest: viewModel.manifest))
@@ -31,7 +44,8 @@ public struct EditorWindowView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            EditorToolbar(viewModel: viewModel, exportViewModel: exportViewModel)
+            EditorToolbar(viewModel: viewModel, exportViewModel: exportViewModel,
+                         isExportAllowed: isExportAllowed, onExportBlocked: { exportBlocked = true })
 
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
@@ -78,14 +92,20 @@ public struct EditorWindowView: View {
             try? viewModel.saveIfNeeded()
         }
         .sheet(isPresented: exportSheetIsPresented) {
-            ExportSheetView(viewModel: exportViewModel)
+            ExportSheetView(viewModel: exportViewModel, isExportAllowed: isExportAllowed,
+                            onLicenseRequired: onLicenseRequired)
         }
     }
 
     private var exportSheetIsPresented: Binding<Bool> {
         Binding(
-            get: { exportViewModel.phase != .idle },
-            set: { presented in if !presented { exportViewModel.dismiss() } }
+            get: { exportViewModel.phase != .idle || exportBlocked },
+            set: { presented in
+                if !presented {
+                    exportViewModel.dismiss()
+                    exportBlocked = false
+                }
+            }
         )
     }
 }

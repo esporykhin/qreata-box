@@ -1,3 +1,4 @@
+import Licensing
 import Recorder
 import SwiftUI
 
@@ -18,6 +19,7 @@ import SwiftUI
 struct EditorScreenView: View {
     @ObservedObject var model: MainWindowModel
     let projectURL: URL
+    @ObservedObject var licenseController: LicenseController
 
     @State private var viewModel: EditorViewModel?
     @State private var player: PlayerController?
@@ -26,7 +28,9 @@ struct EditorScreenView: View {
     var body: some View {
         Group {
             if let viewModel, let player {
-                EditorWindowView(viewModel: viewModel, player: player)
+                EditorWindowView(viewModel: viewModel, player: player,
+                                 isExportAllowed: licenseController.isActionAllowed,
+                                 onLicenseRequired: { model.sheet = .license })
             } else if let loadErrorMessage {
                 errorState(loadErrorMessage)
             } else {

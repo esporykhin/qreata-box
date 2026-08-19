@@ -1,0 +1,92 @@
+import Foundation
+import Licensing
+
+/// UI-facing wrapper around `LicenseStore`: exposes `LicenseState` as `@Published` so
+/// SwiftUI views observe it directly, maps `LicenseError` to the Russian strings shown in
+/// `LicenseSheetView`, and derives `isActionAllowed`/`trialBadgeText` so views never touch
+/// `LicenseStore`/`LicenseError` themselves.
+@MainActor
+public final class LicenseController: ObservableObject {
+    @Published public private(set) var state: LicenseState
+
+    private let store: LicenseStore
+
+    /// Test/DI entry point — pass a `LicenseStore` pointed at a temp directory with a
+    /// runtime-generated keypair.
+    public init(store: LicenseStore) {
+        self.store = store
+        self.state = store.currentState()
+    }
+
+    /// Production convenience: `~/Library/Application Support/Qreata` + the app's embedded
+    /// production public key.
+    public convenience init() {
+        let supportDirectory = FileManager.default
+            .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Qreata", isDirectory: true)
+        self.init(store: LicenseStore(directory: supportDirectory, publicKey: ProductionLicense.publicKey))
+    }
+
+    /// Re-reads state from disk — call after activation/deactivation elsewhere, or whenever
+    /// a sheet reappears, so the badge/gating reflect the latest trial/license status.
+    public func refresh() {
+        state = store.currentState()
+    }
+
+    /// Verifies and persists `key`. Returns a Russian error message on failure, `nil` on
+    /// success (after which `state` has already been refreshed to `.licensed`).
+    @discardableResult
+    public func activate(key: String) -> String? {
+        do {
+            _ = try store.activate(key: key)
+            refresh()
+            return nil
+        } catch let error as LicenseError {
+            return Self.message(for: error)
+        } catch {
+            return Self.message(for: .malformed)
+        }
+    }
+
+    /// Removes the stored license key and refreshes `state` back to trial/expired.
+    public func deactivate() {
+        try? store.deactivate()
+        refresh()
+    }
+
+    /// The stored raw key, masked for display — `nil` if none is stored.
+    public func maskedStoredKey() -> String? {
+        store.maskedStoredKey()
+    }
+
+    /// `false` only once the trial has expired with no active license — gates «Записать»
+    /// and export starts. Editing an already-open project is never gated.
+    public var isActionAllowed: Bool {
+        if case .expired = state { return false }
+        return true
+    }
+
+    /// «Триал: N дн.» while trialing, «Триал истёк» once expired, `nil` once licensed (the
+    /// trial pill hides itself).
+    public var trialBadgeText: String? {
+        switch state {
+        case .trial(let daysLeft):
+            return "Триал: \(daysLeft) дн."
+        case .expired:
+            return "Триал истёк"
+        case .licensed:
+            return nil
+        }
+    }
+
+    private static func message(for error: LicenseError) -> String {
+        switch error {
+        case .malformed:
+            return "Ключ не распознан. Проверьте, что скопировали его целиком."
+        case .badSignature:
+            return "Подпись ключа неверна."
+        case .wrongProduct, .unsupportedVersion:
+            return "Этот ключ не подходит для данной версии Qreata."
+        }
+    }
+}

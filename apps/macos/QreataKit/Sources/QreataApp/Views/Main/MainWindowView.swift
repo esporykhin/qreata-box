@@ -1,3 +1,4 @@
+import Licensing
 import SwiftUI
 
 /// Root view of the single main window: `MainTopBar` over a screen container that
@@ -13,11 +14,14 @@ import SwiftUI
 struct MainWindowView: View {
     @ObservedObject var model: MainWindowModel
     @ObservedObject var recorderViewModel: RecorderViewModel
+    @ObservedObject var licenseController: LicenseController
+    let settings: AppSettings
     let directoryProvider: () -> URL
+    var onDirectoryChange: (URL?) -> Void = { _ in }
 
     var body: some View {
         VStack(spacing: 0) {
-            MainTopBar(model: model)
+            MainTopBar(model: model, licenseController: licenseController)
             Theme.separator
             ZStack {
                 screen(for: model.screen)
@@ -29,6 +33,18 @@ struct MainWindowView: View {
         }
         .background(Theme.editorBackground)
         .frame(minWidth: 1000, minHeight: 640)
+        .sheet(item: $model.sheet) { sheet in
+            switch sheet {
+            case .settings:
+                SettingsSheetView(settings: settings, licenseController: licenseController,
+                                  onDirectoryChange: onDirectoryChange,
+                                  onOpenLicenseSheet: { model.sheet = .license })
+            case .about:
+                AboutSheetView()
+            case .license:
+                LicenseSheetView(controller: licenseController)
+            }
+        }
     }
 
     @ViewBuilder
@@ -39,12 +55,24 @@ struct MainWindowView: View {
                 directoryProvider: directoryProvider,
                 refreshToken: model.libraryRefreshToken,
                 onOpen: { url in model.go(to: .editor(url)) },
-                onRecordNew: { model.go(to: .record) }
+                onRecordNew: { startRecording() }
             )
         case .record:
             RecordScreenView(viewModel: recorderViewModel, onShowLibrary: { model.go(to: .library) })
         case .editor(let url):
-            EditorScreenView(model: model, projectURL: url)
+            EditorScreenView(model: model, projectURL: url, licenseController: licenseController)
+        }
+    }
+
+    /// Gates the library screen's "Записать первое видео" empty-state button — `MainTopBar`'s
+    /// own «Записать» button applies the same `isActionAllowed` check independently, since
+    /// it owns its own tap handler. Jumps to `.record` unless the trial has expired, in
+    /// which case it opens the license sheet instead.
+    private func startRecording() {
+        if licenseController.isActionAllowed {
+            model.go(to: .record)
+        } else {
+            model.sheet = .license
         }
     }
 

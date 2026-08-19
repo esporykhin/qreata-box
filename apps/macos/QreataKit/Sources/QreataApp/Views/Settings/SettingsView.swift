@@ -1,22 +1,29 @@
 import AppKit
+import Licensing
 import SwiftUI
 
-/// Content of the settings window — currently a single «Общие» tab (recordings folder +
-/// countdown). Reads/writes `AppSettings` directly; `onDirectoryChange` additionally lets
-/// `AppDelegate` live-update the already-running `RecorderViewModel`/library window the
-/// instant the user picks (or resets) a folder, without either of them polling
-/// `UserDefaults` themselves.
+/// Content of the settings window — «Общие» (recordings folder + countdown) and
+/// «Лицензия» (status, masked key, email, deactivate/activate). Reads/writes `AppSettings`
+/// directly; `onDirectoryChange` additionally lets `AppDelegate` live-update the
+/// already-running `RecorderViewModel`/library window the instant the user picks (or
+/// resets) a folder, without either of them polling `UserDefaults` themselves.
 struct SettingsView: View {
     let settings: AppSettings
+    @ObservedObject var licenseController: LicenseController
     var onDirectoryChange: (URL?) -> Void = { _ in }
+    var onOpenLicenseSheet: () -> Void = {}
 
     @State private var selectedTab: SettingsTab
     @State private var recordingsDirectory: URL?
     @State private var countdownSeconds: Int
+    @State private var showDeactivateConfirm = false
 
-    init(settings: AppSettings, initialTab: SettingsTab = .general, onDirectoryChange: @escaping (URL?) -> Void = { _ in }) {
+    init(settings: AppSettings, licenseController: LicenseController, initialTab: SettingsTab = .general,
+         onDirectoryChange: @escaping (URL?) -> Void = { _ in }, onOpenLicenseSheet: @escaping () -> Void = {}) {
         self.settings = settings
+        self.licenseController = licenseController
         self.onDirectoryChange = onDirectoryChange
+        self.onOpenLicenseSheet = onOpenLicenseSheet
         _selectedTab = State(initialValue: initialTab)
         _recordingsDirectory = State(initialValue: settings.recordingsDirectory)
         _countdownSeconds = State(initialValue: settings.countdownSeconds)
@@ -27,8 +34,11 @@ struct SettingsView: View {
             generalTab
                 .tabItem { Text("Общие") }
                 .tag(SettingsTab.general)
+            licenseTab
+                .tabItem { Text("Лицензия") }
+                .tag(SettingsTab.license)
         }
-        .frame(width: 450, height: 260)
+        .frame(width: 450, height: 300)
     }
 
     private var generalTab: some View {
@@ -91,5 +101,65 @@ struct SettingsView: View {
         recordingsDirectory = url
         settings.recordingsDirectory = url
         onDirectoryChange(url)
+    }
+
+    private var licenseTab: some View {
+        Form {
+            Section {
+                VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                    Text("Статус")
+                        .font(.system(size: 12, weight: .medium))
+                    Text(licenseStatusText)
+                        .foregroundStyle(.secondary)
+                }
+                if let masked = licenseController.maskedStoredKey() {
+                    VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                        Text("Ключ")
+                            .font(.system(size: 12, weight: .medium))
+                        Text(masked)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if case .licensed(let email) = licenseController.state {
+                    VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                        Text("Email")
+                            .font(.system(size: 12, weight: .medium))
+                        Text(email)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Section {
+                if case .licensed = licenseController.state {
+                    Button("Деактивировать", role: .destructive) {
+                        showDeactivateConfirm = true
+                    }
+                    .confirmationDialog("Деактивировать лицензию?", isPresented: $showDeactivateConfirm) {
+                        Button("Деактивировать", role: .destructive) {
+                            licenseController.deactivate()
+                        }
+                        Button("Отмена", role: .cancel) {}
+                    } message: {
+                        Text("Qreata вернётся в режим триала на этом Mac.")
+                    }
+                } else {
+                    Button("Ввести ключ…", action: onOpenLicenseSheet)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .padding(Theme.Spacing.md)
+    }
+
+    private var licenseStatusText: String {
+        switch licenseController.state {
+        case .trial(let daysLeft):
+            return "Триал: осталось \(daysLeft) дн."
+        case .expired:
+            return "Триал истёк"
+        case .licensed:
+            return "Лицензия активна"
+        }
     }
 }

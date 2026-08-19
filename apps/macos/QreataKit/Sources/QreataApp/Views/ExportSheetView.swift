@@ -1,27 +1,51 @@
 import AppKit
 import SwiftUI
 
-/// Sheet presented over `EditorWindowView` whenever `ExportViewModel.phase != .idle` —
-/// progress while exporting, a "Показать в Finder" / "Закрыть" pair once done, or the
-/// failure message with a "Закрыть" once failed.
+/// Sheet presented over `EditorWindowView` whenever `ExportViewModel.phase != .idle` (or a
+/// tap on «Экспорт» landed while `isExportAllowed` is `false`) — progress while exporting,
+/// a "Показать в Finder" / "Закрыть" pair once done, the failure message with a "Закрыть"
+/// once failed, or — while blocked — a trial-expired message with an «Активировать…» button
+/// that opens the license sheet.
 struct ExportSheetView: View {
     @ObservedObject var viewModel: ExportViewModel
+    var isExportAllowed: Bool = true
+    var onLicenseRequired: () -> Void = {}
+
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(spacing: Theme.Spacing.lg) {
-            switch viewModel.phase {
-            case .idle:
-                EmptyView()
-            case .exporting(let progress):
-                exportingContent(progress: progress)
-            case .done(let url):
-                doneContent(url: url)
-            case .failed(let message):
-                failedContent(message: message)
+            if !isExportAllowed && viewModel.phase == .idle {
+                blockedContent
+            } else {
+                switch viewModel.phase {
+                case .idle:
+                    EmptyView()
+                case .exporting(let progress):
+                    exportingContent(progress: progress)
+                case .done(let url):
+                    doneContent(url: url)
+                case .failed(let message):
+                    failedContent(message: message)
+                }
             }
         }
         .padding(Theme.Spacing.lg)
         .frame(width: 320)
+    }
+
+    private var blockedContent: some View {
+        VStack(spacing: Theme.Spacing.md) {
+            Text("Триал истёк. Активируйте лицензию, чтобы экспортировать.")
+                .multilineTextAlignment(.center)
+            Button("Активировать…") {
+                dismiss()
+                onLicenseRequired()
+            }
+            .buttonStyle(.qreataPrimary)
+            Button("Закрыть") { dismiss() }
+                .buttonStyle(.qreataSecondary)
+        }
     }
 
     private func exportingContent(progress: Double) -> some View {
