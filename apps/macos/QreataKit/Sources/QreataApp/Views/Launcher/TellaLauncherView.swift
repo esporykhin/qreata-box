@@ -18,6 +18,8 @@ struct TellaLauncherView: View {
     @State private var displays: [DisplayInfo] = []
     @State private var openBottomMenu: LauncherSettingsSection?
     @State private var showAdvancedMenu = false
+    @State private var countdownRemaining: Int?
+    @State private var countdownTask: Task<Void, Never>?
     let onShowLibrary: () -> Void
 
     var body: some View {
@@ -43,6 +45,10 @@ struct TellaLauncherView: View {
             if showAdvancedMenu {
                 advancedMenuOverlay
             }
+
+            if let countdownRemaining {
+                countdownOverlay(remaining: countdownRemaining)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
@@ -53,6 +59,9 @@ struct TellaLauncherView: View {
         }
         .onChange(of: viewModel.cameraBackground) { _, newValue in
             selfPreview.setEffect(newValue)
+        }
+        .onChange(of: viewModel.phase) { _, _ in
+            cancelCountdown()
         }
         .onExitCommand(perform: handleExitCommand)
     }
@@ -272,7 +281,7 @@ struct TellaLauncherView: View {
 
     private var recordButton: some View {
         Button {
-            Task { await viewModel.startRecording() }
+            beginRecordingWithCountdown()
         } label: {
             ZStack {
                 Circle()
@@ -550,6 +559,55 @@ struct TellaLauncherView: View {
                 .frame(height: 24)
             }
         }
+    }
+
+    // MARK: - Recording countdown
+
+    /// Reads the configured countdown length fresh on every press (rather than caching it
+    /// in `@State`) so a change made in Settings takes effect on the very next recording.
+    /// `0` skips the overlay entirely and keeps the pre-countdown start path unchanged.
+    private func beginRecordingWithCountdown() {
+        let ticks = CountdownPolicy.ticks(forSeconds: AppSettings().countdownSeconds)
+        guard let first = ticks.first else {
+            Task { await viewModel.startRecording() }
+            return
+        }
+        countdownRemaining = first
+        countdownTask = Task {
+            for tick in ticks.dropFirst() {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if Task.isCancelled { return }
+                countdownRemaining = tick
+            }
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            if Task.isCancelled { return }
+            countdownRemaining = nil
+            await viewModel.startRecording()
+        }
+    }
+
+    private func cancelCountdown() {
+        countdownTask?.cancel()
+        countdownTask = nil
+        countdownRemaining = nil
+    }
+
+    private func countdownOverlay(remaining: Int) -> some View {
+        ZStack {
+            Color.black.opacity(0.6)
+                .ignoresSafeArea()
+
+            VStack(spacing: 20) {
+                Text("\(remaining)")
+                    .font(.system(size: 96, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white)
+
+                Button("Отмена", action: cancelCountdown)
+                    .buttonStyle(.launcherSecondary)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .transition(.opacity)
     }
 
     // MARK: - Helpers

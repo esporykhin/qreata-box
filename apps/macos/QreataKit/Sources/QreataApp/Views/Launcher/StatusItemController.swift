@@ -8,8 +8,9 @@ import Combine
 /// re-surfaces whichever recording UI is up (`CameraPreviewWindowController.bringToFront`,
 /// the floating bubble or the camera-off HUD pill), so recording controls are never more
 /// than a click away even if some other window is covering them. Right-clicking (or
-/// Control-click) shows a small context menu with "Выход", since the launcher window
-/// itself has no menu bar of its own to hang that on.
+/// Control-click) shows a small context menu — "Мои записи", "Настройки…", "О программе
+/// Qreata", then "Выход" — since the launcher window itself has no menu bar of its own to
+/// hang any of that on.
 ///
 /// `Live`-ish/AppKit controller: excluded from the coverage gate via the `Views` path
 /// segment (see `scripts/check-coverage.sh`), same rationale as
@@ -20,13 +21,20 @@ final class StatusItemController: NSObject {
     private let windowController: LauncherWindowController
     private let cameraPreviewController: CameraPreviewWindowController
     private let viewModel: RecorderViewModel
+    private let onShowLibrary: () -> Void
+    private let onShowSettings: () -> Void
+    private let onShowAbout: () -> Void
     private var phaseObservation: AnyCancellable?
 
     init(windowController: LauncherWindowController, cameraPreviewController: CameraPreviewWindowController,
-         viewModel: RecorderViewModel) {
+         viewModel: RecorderViewModel, onShowLibrary: @escaping () -> Void = {},
+         onShowSettings: @escaping () -> Void = {}, onShowAbout: @escaping () -> Void = {}) {
         self.windowController = windowController
         self.cameraPreviewController = cameraPreviewController
         self.viewModel = viewModel
+        self.onShowLibrary = onShowLibrary
+        self.onShowSettings = onShowSettings
+        self.onShowAbout = onShowAbout
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         super.init()
 
@@ -77,9 +85,28 @@ final class StatusItemController: NSObject {
     private func showContextMenu() {
         guard let button = statusItem.button else { return }
         let menu = NSMenu()
+        menu.addItem(withTitle: "Мои записи", action: #selector(showLibrary), keyEquivalent: "")
+            .target = self
+        menu.addItem(withTitle: "Настройки…", action: #selector(showSettings), keyEquivalent: ",")
+            .target = self
+        menu.addItem(withTitle: "О программе Qreata", action: #selector(showAbout), keyEquivalent: "")
+            .target = self
+        menu.addItem(.separator())
         menu.addItem(withTitle: "Выход", action: #selector(quit), keyEquivalent: "q")
             .target = self
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height), in: button)
+    }
+
+    @objc private func showLibrary() {
+        onShowLibrary()
+    }
+
+    @objc private func showSettings() {
+        onShowSettings()
+    }
+
+    @objc private func showAbout() {
+        onShowAbout()
     }
 
     @objc private func quit() {

@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var editorWindowManager: EditorWindowManager!
     private var recordingsLibraryWindowController: RecordingsLibraryWindowController!
     private var settingsWindowController: SettingsWindowController!
+    private var aboutWindowController: AboutWindowController!
     private let cameraFrameMulticast = Multicast<CVPixelBuffer>()
     private let settings = AppSettings()
 
@@ -75,12 +76,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         libraryController.onRecordNew = { [weak windowController] in
             windowController?.show()
         }
-        settingsWindowController = SettingsWindowController(settings: settings, onDirectoryChange: { [weak vm] newDirectory in
+        let settingsController = SettingsWindowController(settings: settings, onDirectoryChange: { [weak vm] newDirectory in
             vm?.projectDirectory = newDirectory ?? RecorderViewModel.defaultProjectDirectory
         })
+        settingsWindowController = settingsController
+        let aboutController = AboutWindowController()
+        aboutWindowController = aboutController
         statusItemController = StatusItemController(windowController: windowController,
                                                       cameraPreviewController: previewController,
-                                                      viewModel: vm)
+                                                      viewModel: vm,
+                                                      onShowLibrary: { [weak libraryController] in
+                                                          libraryController?.show()
+                                                      },
+                                                      onShowSettings: { [weak settingsController] in
+                                                          settingsController?.show()
+                                                      },
+                                                      onShowAbout: { [weak aboutController] in
+                                                          aboutController?.show()
+                                                      })
 
         // The library is the primary app window. Recording stays one click away in the
         // menu bar, while launching the app no longer opens an idle camera preview.
