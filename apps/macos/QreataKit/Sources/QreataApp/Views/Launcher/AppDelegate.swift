@@ -146,11 +146,123 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // preview.
         mainController.show()
 
+        NSApp.mainMenu = Self.buildMainMenu(mainWindowController: mainController, windowModel: windowModel)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        // `LSUIElement` menu-bar app: closing the launcher window (or every editor
-        // window) must never quit the app — only the status item's "Выход" or Cmd+Q does.
+        // Now a regular (Dock-visible) app rather than an `LSUIElement` menu-bar app, but
+        // closing the main window (or every editor window) still must never quit the app —
+        // only the status item's "Выход", the App menu's "Выход", or Cmd+Q does.
         false
     }
+
+    /// Dock icon click (with no window visible) re-shows the single main window — the
+    /// regular-app equivalent of the status item's left click.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        mainWindowController.show()
+        return false
+    }
+
+    /// Builds the standard main menu now that the app is a regular (Dock-visible,
+    /// `LSUIElement = false`) app rather than a menu-bar-only utility — a regular app is
+    /// expected to have an App/Edit/Window menu, and text fields across the main window
+    /// need the standard Edit selectors (Cut/Copy/Paste/etc.) wired up to work at all.
+    private static func buildMainMenu(mainWindowController: MainWindowController,
+                                       windowModel: MainWindowModel) -> NSMenu {
+        let mainMenu = NSMenu()
+
+        let appMenuItem = NSMenuItem()
+        mainMenu.addItem(appMenuItem)
+        let appMenu = NSMenu()
+        appMenuItem.submenu = appMenu
+        appMenu.addItem(withTitle: "О программе Qreata", action: #selector(AppMenuTarget.showAbout),
+                         keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Настройки…", action: #selector(AppMenuTarget.showSettings),
+                         keyEquivalent: ",")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Выход", action: #selector(NSApplication.terminate(_:)),
+                         keyEquivalent: "q")
+
+        let editMenuItem = NSMenuItem()
+        mainMenu.addItem(editMenuItem)
+        let editMenu = NSMenu(title: "Edit")
+        editMenuItem.submenu = editMenu
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+
+        let windowMenuItem = NSMenuItem()
+        mainMenu.addItem(windowMenuItem)
+        let windowMenu = NSMenu(title: "Window")
+        windowMenuItem.submenu = windowMenu
+        windowMenu.addItem(withTitle: "Close", action: #selector(AppMenuTarget.closeKeyWindow), keyEquivalent: "w")
+        windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)),
+                            keyEquivalent: "m")
+        windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        NSApp.windowsMenu = windowMenu
+
+        // The App menu's "About"/"Settings" items need a concrete target — they show the
+        // main window then set its sheet, same as the status item's context menu — so a
+        // small retained target object closes over both, since `NSMenuItem` targets are
+        // weak and a closure-based `#selector` isn't possible.
+        let target = AppMenuTarget(onShowAbout: { [weak mainWindowController, weak windowModel] in
+            mainWindowController?.show()
+            windowModel?.sheet = .about
+        }, onShowSettings: { [weak mainWindowController, weak windowModel] in
+            mainWindowController?.show()
+            windowModel?.sheet = .settings
+        }, onCloseKeyWindow: { [weak mainWindowController] in
+            // The single main window is never destructively closed from the Window
+            // menu — Cmd+W just hides it, same as the status item's phase-driven
+            // auto-hide, so its autosaved frame/state survives. Any other key window
+            // (a future non-main window) gets the standard close behavior.
+            // `MainWindowController` is its own window's `NSWindowDelegate` (its only
+            // window), so identifying "is this the main window" doesn't need the
+            // window itself to be exposed as a public property.
+            if let keyWindow = NSApp.keyWindow, keyWindow.delegate !== mainWindowController {
+                keyWindow.performClose(nil)
+            } else {
+                mainWindowController?.hide()
+            }
+        })
+        appMenuTarget = target
+        for item in appMenu.items where item.action == #selector(AppMenuTarget.showAbout)
+            || item.action == #selector(AppMenuTarget.showSettings) {
+            item.target = target
+        }
+        for item in windowMenu.items where item.action == #selector(AppMenuTarget.closeKeyWindow) {
+            item.target = target
+        }
+
+        return mainMenu
+    }
+
+    /// Retains the App menu's action target for the app's lifetime — `NSMenuItem.target`
+    /// is weak, so nothing else would keep it alive.
+    private static var appMenuTarget: AppMenuTarget?
+}
+
+/// Action target for the App menu's "О программе Qreata"/"Настройки…" items — a plain
+/// closure can't back an `@objc` `#selector`, so this small object forwards to one.
+@MainActor
+private final class AppMenuTarget: NSObject {
+    private let onShowAbout: () -> Void
+    private let onShowSettings: () -> Void
+    private let onCloseKeyWindow: () -> Void
+
+    init(onShowAbout: @escaping () -> Void, onShowSettings: @escaping () -> Void,
+         onCloseKeyWindow: @escaping () -> Void) {
+        self.onShowAbout = onShowAbout
+        self.onShowSettings = onShowSettings
+        self.onCloseKeyWindow = onCloseKeyWindow
+    }
+
+    @objc func showAbout() { onShowAbout() }
+    @objc func showSettings() { onShowSettings() }
+    @objc func closeKeyWindow() { onCloseKeyWindow() }
 }

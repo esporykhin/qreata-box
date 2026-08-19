@@ -33,6 +33,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <string>Qreata</string>
     <key>CFBundleExecutable</key>
     <string>Qreata</string>
+    <key>CFBundleIconFile</key>
+    <string>Qreata</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -40,7 +42,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
-    <true/>
+    <false/>
     <key>NSCameraUsageDescription</key>
     <string>Qreata записывает видео с камеры для кружочка автора поверх экрана.</string>
     <key>NSMicrophoneUsageDescription</key>
@@ -55,6 +57,9 @@ PLIST
 # Sources/Transcription/ModelLocation.swift). Vendor/Models/ is gitignored and populated
 # by `scripts/fetch-model.sh` — run that once before packaging a distributable build.
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
+mkdir -p "$RESOURCES_DIR"
+cp "Resources/Qreata.icns" "$RESOURCES_DIR/Qreata.icns"
+
 if [ -d "Vendor/Models" ]; then
     mkdir -p "$RESOURCES_DIR/Models"
     cp -R "Vendor/Models/." "$RESOURCES_DIR/Models/"
