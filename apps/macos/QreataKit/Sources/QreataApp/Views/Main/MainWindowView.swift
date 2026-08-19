@@ -2,10 +2,11 @@ import SwiftUI
 
 /// Root view of the single main window: `MainTopBar` over a screen container that
 /// cross-fades/scales between the library, record, and editor screens as `model.screen`
-/// changes. Task 1 wires up the navigation shell only — the three screens are placeholder
-/// `Text`s here; real content lands in Tasks 2–4.
+/// changes. The library screen renders `LibraryScreenView`; record and editor remain
+/// placeholder `Text`s until Tasks 3–4 land their real content.
 struct MainWindowView: View {
     @ObservedObject var model: MainWindowModel
+    let directoryProvider: () -> URL
 
     var body: some View {
         VStack(spacing: 0) {
@@ -27,8 +28,12 @@ struct MainWindowView: View {
     private func screen(for screen: MainScreen) -> some View {
         switch screen {
         case .library:
-            Text("Библиотека")
-                .foregroundStyle(.white)
+            LibraryScreenView(
+                directoryProvider: directoryProvider,
+                refreshToken: model.libraryRefreshToken,
+                onOpen: { url in model.go(to: .editor(url)) },
+                onRecordNew: { model.go(to: .record) }
+            )
         case .record:
             Text("Запись")
                 .foregroundStyle(.white)

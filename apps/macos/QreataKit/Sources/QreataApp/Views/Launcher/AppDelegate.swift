@@ -20,7 +20,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var launcherWindowController: LauncherWindowController!
     private var statusItemController: StatusItemController!
     private var editorWindowManager: EditorWindowManager!
-    private var recordingsLibraryWindowController: RecordingsLibraryWindowController!
     private var settingsWindowController: SettingsWindowController!
     private var aboutWindowController: AboutWindowController!
     private var mainWindowModel: MainWindowModel!
@@ -66,35 +65,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         previewController.viewModel = vm
         recorderViewModel = vm
 
-        let libraryController = RecordingsLibraryWindowController(directoryProvider: { [weak vm] in
-                                                                       vm?.projectsDirectory ?? RecorderViewModel.defaultProjectDirectory
-                                                                   },
-                                                                   editorWindowManager: editorManager)
-        recordingsLibraryWindowController = libraryController
-        let windowController = LauncherWindowController(viewModel: vm, onShowLibrary: { [weak libraryController] in
-            libraryController?.show()
-        })
-        launcherWindowController = windowController
-        libraryController.onRecordNew = { [weak windowController] in
-            windowController?.show()
+        let windowModel = MainWindowModel()
+        mainWindowModel = windowModel
+        let mainController = MainWindowController(model: windowModel) {
+            MainWindowView(model: windowModel, directoryProvider: { [weak vm] in
+                vm?.projectsDirectory ?? RecorderViewModel.defaultProjectDirectory
+            })
         }
-        let settingsController = SettingsWindowController(settings: settings, onDirectoryChange: { [weak vm, weak libraryController] newDirectory in
+        mainWindowController = mainController
+
+        // Shows the single main window on the library screen — used by both the launcher
+        // window's "Мои записи" button and the status-item context menu below.
+        let showLibrary = { [weak mainController, weak windowModel] in
+            mainController?.show()
+            windowModel?.go(to: .library)
+        }
+
+        let windowController = LauncherWindowController(viewModel: vm, onShowLibrary: showLibrary)
+        launcherWindowController = windowController
+        let settingsController = SettingsWindowController(settings: settings, onDirectoryChange: { [weak vm, weak windowModel] newDirectory in
             vm?.projectDirectory = newDirectory ?? RecorderViewModel.defaultProjectDirectory
-            // Re-show refreshes the hosted view with the new directory in place; skip when
-            // the library isn't currently visible so this never forces the window open.
-            if libraryController?.isWindowVisible == true {
-                libraryController?.show()
-            }
+            // Bumps the library screen's refresh token so it reloads its entries in place —
+            // the main window is never re-shown, so this never steals focus.
+            windowModel?.bumpLibraryRefresh()
         })
         settingsWindowController = settingsController
         let aboutController = AboutWindowController()
         aboutWindowController = aboutController
-        let windowModel = MainWindowModel()
-        mainWindowModel = windowModel
-        let mainController = MainWindowController(model: windowModel) {
-            MainWindowView(model: windowModel)
-        }
-        mainWindowController = mainController
 
         statusItemController = StatusItemController(windowController: windowController,
                                                       cameraPreviewController: previewController,
@@ -102,9 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                       onShowMainWindow: { [weak mainController] in
                                                           mainController?.show()
                                                       },
-                                                      onShowLibrary: { [weak libraryController] in
-                                                          libraryController?.show()
-                                                      },
+                                                      onShowLibrary: showLibrary,
                                                       onShowSettings: { [weak settingsController] in
                                                           settingsController?.show()
                                                       },

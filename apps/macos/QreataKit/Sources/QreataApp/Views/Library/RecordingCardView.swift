@@ -3,7 +3,7 @@ import SwiftUI
 
 /// One tile in the recordings grid: cached/async thumbnail, duration badge, editable
 /// title, «date · size» subtitle. Pure presentation — every action is a callback owned by
-/// `RecordingsLibraryView`.
+/// `LibraryScreenView`.
 struct RecordingCardView: View {
     let entry: RecordingEntry
     let onOpen: () -> Void

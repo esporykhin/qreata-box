@@ -1,10 +1,17 @@
 import AppKit
 import SwiftUI
 
-/// Full recordings browser. It owns only its short-lived list state; project discovery and
-/// deletion remain in `RecordingsLibrary` so they stay independently testable.
-struct RecordingsLibraryView: View {
-    let directory: URL
+/// The main window's library screen: header + search field over the recordings grid.
+/// Content extracted from the old standalone `RecordingsLibraryView` (now deleted) — this
+/// view owns the same short-lived list state, but renders in-content chrome («Мои записи»
+/// title + search field) instead of a `navigationTitle`/`.toolbar`, since the single main
+/// window has no native window toolbar.
+struct LibraryScreenView: View {
+    let directoryProvider: () -> URL
+    /// Bumped by `AppDelegate` when the recordings directory changes in Settings. The view
+    /// reloads its entries on every change — no window re-show, no focus stealing, unlike
+    /// the old `RecordingsLibraryWindowController.show()` re-show dance this replaces.
+    let refreshToken: Int
     let onOpen: (URL) -> Void
     let onRecordNew: () -> Void
 
@@ -18,18 +25,16 @@ struct RecordingsLibraryView: View {
     ]
 
     var body: some View {
-        libraryContent
-        .frame(minWidth: 560, minHeight: 380)
-        .navigationTitle("Мои записи")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button(action: reload) {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .help("Обновить список")
-            }
+        VStack(spacing: 0) {
+            header
+            searchField
+            Divider().overlay(Theme.hairline)
+            gridOrEmptyState
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.editorBackground)
         .onAppear(perform: reload)
+        .onChange(of: refreshToken) { _, _ in reload() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             reload()
         }
@@ -48,15 +53,14 @@ struct RecordingsLibraryView: View {
         }
     }
 
-    @ViewBuilder
-    private var libraryContent: some View {
-        VStack(spacing: 0) {
-            searchField
-            Divider().overlay(Theme.hairline)
-            gridOrEmptyState
-        }
-        .background(Theme.editorBackground)
-        .preferredColorScheme(.dark)
+    private var header: some View {
+        Text("Мои записи")
+            .font(.system(size: 20, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Theme.Spacing.lg)
+            .padding(.top, Theme.Spacing.lg)
+            .padding(.bottom, Theme.Spacing.md)
     }
 
     private var searchField: some View {
@@ -68,6 +72,10 @@ struct RecordingsLibraryView: View {
         }
         .padding(.horizontal, Theme.Spacing.md)
         .padding(.vertical, Theme.Spacing.sm)
+        .background(Theme.elevatedSurface)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+        .padding(.horizontal, Theme.Spacing.lg)
+        .padding(.bottom, Theme.Spacing.md)
     }
 
     @ViewBuilder
@@ -137,7 +145,7 @@ struct RecordingsLibraryView: View {
     }
 
     private func reload() {
-        entries = RecordingsLibrary.allEntries(in: directory)
+        entries = RecordingsLibrary.allEntries(in: directoryProvider())
     }
 
     private func rename(_ entry: RecordingEntry, to newName: String) {
