@@ -11,7 +11,8 @@ let package = Package(
         .library(name: "Transcription", targets: ["Transcription"]),
         .library(name: "Licensing", targets: ["Licensing"]),
         .executable(name: "qreata-smoke", targets: ["qreata-smoke"]),
-        .executable(name: "QreataApp", targets: ["QreataApp"])
+        .executable(name: "QreataApp", targets: ["QreataApp"]),
+        .executable(name: "qreata-license", targets: ["qreata-license"])
     ],
     dependencies: [
         // Pure-compute on-device Whisper (CoreML), no TCC/usage-description prompt —
@@ -38,6 +39,7 @@ let package = Package(
                           ]),
         .target(name: "Licensing"),
         .executableTarget(name: "QreataApp", dependencies: ["EditModel", "Recorder", "RenderEngine", "Transcription", "Licensing"]),
+        .executableTarget(name: "qreata-license", dependencies: ["Licensing"]),
         .testTarget(name: "EditModelTests", dependencies: ["EditModel"]),
         .testTarget(name: "RecorderTests", dependencies: ["Recorder", "EditModel"]),
         .testTarget(name: "RenderEngineTests", dependencies: ["RenderEngine", "EditModel"]),
