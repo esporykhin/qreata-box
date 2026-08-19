@@ -31,7 +31,7 @@ struct MainTopBar: View {
             }
             .buttonStyle(.plain)
 
-            Text(url.deletingPathExtension().lastPathComponent)
+            Text(RecordingsLibrary.displayTitle(for: url))
                 .font(.system(size: 13, weight: .regular))
                 .foregroundStyle(.white.opacity(0.6))
         } else {

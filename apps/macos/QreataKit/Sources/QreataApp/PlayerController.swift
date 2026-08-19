@@ -279,6 +279,23 @@ public final class PlayerController: ObservableObject {
         stopDiagnosticsTimer()
     }
 
+    /// Explicit stop for embedded hosting: the editor screen (`EditorScreenView`) calls
+    /// this from `MainWindowModel.editorTeardown` when navigating away from `.editor`,
+    /// rather than relying on `deinit` alone. SwiftUI view teardown does not pin down
+    /// exactly when the last strong reference to a `PlayerController` is released (ARC-
+    /// dependent — e.g. an in-flight closure elsewhere in the view chain could keep it
+    /// alive briefly), so this stops playback and tears down the periodic time observer
+    /// deterministically, on navigation, instead of waiting for `deinit`. Idempotent and
+    /// safe to call more than once — including from `deinit` itself, which still runs
+    /// afterward and finds nothing left to tear down.
+    public func shutdown() {
+        pause()
+        if let timeObserverToken {
+            screenPlayer.removeTimeObserver(timeObserverToken)
+            self.timeObserverToken = nil
+        }
+    }
+
     // MARK: - Diagnostics
 
     /// One-shot snapshot of the camera player's playback state — `rate`,

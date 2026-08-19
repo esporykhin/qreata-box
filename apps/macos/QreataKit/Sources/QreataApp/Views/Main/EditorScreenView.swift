@@ -1,0 +1,120 @@
+import Recorder
+import SwiftUI
+
+/// The main window's editor screen: loads the project at `projectURL` into an
+/// `EditorViewModel` + `PlayerController` pair, then hands off to `EditorWindowView` — the
+/// embedded-in-main-window replacement for the old `EditorWindowManager`/
+/// `EditorWindowLoaderView` pair, which opened a separate scene-hosted `NSWindow` per
+/// project. Construction can fail (missing/corrupt project), so it happens once in
+/// `.task` rather than in a throwing `View` initializer, exactly like the loader this
+/// replaces.
+///
+/// Registers `model.editorTeardown` once the load succeeds, so leaving `.editor` (the
+/// "← Библиотека" button, or opening a different project) autosaves and stops playback
+/// deterministically instead of relying on `PlayerController`'s `deinit` — SwiftUI view
+/// teardown timing is ARC-dependent, not a hard guarantee. The hook is cleared on
+/// `onDisappear` only if it's still this instance's own closure, so a fast re-navigation
+/// that has already installed a newer hook is never clobbered.
+struct EditorScreenView: View {
+    @ObservedObject var model: MainWindowModel
+    let projectURL: URL
+
+    @State private var viewModel: EditorViewModel?
+    @State private var player: PlayerController?
+    @State private var loadErrorMessage: String?
+
+    var body: some View {
+        Group {
+            if let viewModel, let player {
+                EditorWindowView(viewModel: viewModel, player: player)
+            } else if let loadErrorMessage {
+                errorState(loadErrorMessage)
+            } else {
+                loadingState
+            }
+        }
+        .preferredColorScheme(.dark)
+        .task(id: projectURL) {
+            await load()
+        }
+        .onDisappear {
+            clearTeardownIfOwn()
+        }
+    }
+
+    private var loadingState: some View {
+        VStack(spacing: Theme.Spacing.md) {
+            ProgressView()
+            Text("Открываю запись…")
+                .font(.system(size: 13))
+                .foregroundStyle(.white.opacity(0.7))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.editorBackground)
+    }
+
+    private func errorState(_ message: String) -> some View {
+        VStack(spacing: Theme.Spacing.md) {
+            Text(message)
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, Theme.Spacing.lg)
+
+            Button {
+                model.go(to: .library)
+            } label: {
+                Text("← Библиотека")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.editorBackground)
+    }
+
+    private func load() async {
+        guard viewModel == nil, loadErrorMessage == nil else { return }
+        let store = ProjectStore()
+        do {
+            let vm = try EditorViewModel(projectURL: projectURL, store: store)
+            let manifest = vm.manifest
+            let screenURL = store.mediaURL(in: projectURL, file: manifest.screenFile)
+            let screenPlayback = try await ScreenPlaybackAssetBuilder.build(projectURL: projectURL,
+                                                                            manifest: manifest)
+            let cameraURL = manifest.cameraFile.map { store.mediaURL(in: projectURL, file: $0) }
+            let micURL = manifest.micFile.map { store.mediaURL(in: projectURL, file: $0) }
+            let controller = PlayerController(viewModel: vm, screenURL: screenURL,
+                                              screenAsset: screenPlayback.asset,
+                                              screenLeadInOverride: screenPlayback.leadIn,
+                                              cameraURL: cameraURL, micURL: micURL,
+                                              screenStartHostTime: manifest.screenStartHostTime,
+                                              cameraStartHostTime: manifest.cameraStartHostTime,
+                                              micStartHostTime: manifest.micStartHostTime,
+                                              sessionStartHostTime: manifest.sessionStartHostTime)
+            viewModel = vm
+            player = controller
+            installTeardown(viewModel: vm, player: controller)
+        } catch {
+            loadErrorMessage = "Не удалось открыть проект: \(error.localizedDescription)"
+        }
+    }
+
+    private func installTeardown(viewModel: EditorViewModel, player: PlayerController) {
+        model.editorTeardown = { [weak viewModel, weak player] in
+            try? viewModel?.saveIfNeeded()
+            player?.shutdown()
+        }
+    }
+
+    /// Clears `model.editorTeardown` on disappear, once `model.go(to:)` has already run
+    /// it while leaving `.editor` — a re-navigation into a different (or the same)
+    /// project since then has already replaced the hook with its own, which must not be
+    /// dropped here, so this only clears while the model is no longer on `.editor`.
+    private func clearTeardownIfOwn() {
+        if case .editor = model.screen {
+            return
+        }
+        model.editorTeardown = nil
+    }
+}

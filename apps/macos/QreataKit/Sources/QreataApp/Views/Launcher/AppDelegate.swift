@@ -26,7 +26,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var recorderViewModel: RecorderViewModel!
     private var cameraPreviewController: CameraPreviewWindowController!
     private var statusItemController: StatusItemController!
-    private var editorWindowManager: EditorWindowManager!
     private var settingsWindowController: SettingsWindowController!
     private var aboutWindowController: AboutWindowController!
     private var mainWindowModel: MainWindowModel!
@@ -47,8 +46,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let previewController = CameraPreviewWindowController()
         cameraPreviewController = previewController
         let multicast = cameraFrameMulticast
-        let editorManager = EditorWindowManager()
-        editorWindowManager = editorManager
 
         var vm: RecorderViewModel!
         vm = RecorderViewModel(sessionFactory: { configuration in

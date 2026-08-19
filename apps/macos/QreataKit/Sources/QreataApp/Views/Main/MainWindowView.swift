@@ -6,8 +6,10 @@ import SwiftUI
 /// `RecordScreenView` — the same recorder content that used to live in its own floating
 /// panel, now embedded and swapped fully out of the view hierarchy (not just hidden)
 /// whenever `model.screen` leaves `.record`, so its self-preview camera releases the same
-/// way it did when that panel was hidden. Editor remains a placeholder `Text` until Task 4
-/// lands its real content.
+/// way it did when that panel was hidden. The editor screen renders `EditorScreenView`,
+/// which owns the async project load that used to live in the per-project
+/// `EditorWindowManager`/`EditorWindowLoaderView` pair (both retired) and registers
+/// `model.editorTeardown` for explicit save/stop on the way out.
 struct MainWindowView: View {
     @ObservedObject var model: MainWindowModel
     @ObservedObject var recorderViewModel: RecorderViewModel
@@ -42,8 +44,7 @@ struct MainWindowView: View {
         case .record:
             RecordScreenView(viewModel: recorderViewModel, onShowLibrary: { model.go(to: .library) })
         case .editor(let url):
-            Text("Редактор — \(url.deletingPathExtension().lastPathComponent)")
-                .foregroundStyle(.white)
+            EditorScreenView(model: model, projectURL: url)
         }
     }
 

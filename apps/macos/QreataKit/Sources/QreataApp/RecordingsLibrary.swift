@@ -96,6 +96,21 @@ public enum RecordingsLibrary {
         }
     }
 
+    /// The display title for a single project, without listing its containing directory —
+    /// used by the editor screen's top bar (`MainTopBar`), which only ever has the one
+    /// project URL it's currently showing on hand. Same precedence as `allEntries`'
+    /// per-entry `title`: the manifest's `displayName` when set, otherwise the
+    /// date-derived title. Falls back to the project folder's own name when neither the
+    /// manifest nor a derivable date is available (e.g. a hand-copied or corrupt package).
+    public static func displayTitle(for projectURL: URL, fileManager: FileManager = .default) -> String {
+        let manifest = readManifest(at: projectURL, fileManager: fileManager)
+        let trimmedDisplayName = manifest?.displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let trimmedDisplayName, !trimmedDisplayName.isEmpty {
+            return trimmedDisplayName
+        }
+        return formattedTitle(for: sortDate(for: projectURL, fileManager: fileManager))
+    }
+
     /// Sets `project.json`'s `displayName` to `name`, trimmed of surrounding whitespace.
     /// Throws `CocoaError(.fileWriteInvalidFileName)` if the trimmed name is empty, or if
     /// `project.json` can't be read/decoded/written — renaming an unreadable manifest isn't
