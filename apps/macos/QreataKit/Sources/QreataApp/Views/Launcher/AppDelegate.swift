@@ -21,7 +21,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItemController: StatusItemController!
     private var editorWindowManager: EditorWindowManager!
     private var recordingsLibraryWindowController: RecordingsLibraryWindowController!
+    private var settingsWindowController: SettingsWindowController!
     private let cameraFrameMulticast = Multicast<CVPixelBuffer>()
+    private let settings = AppSettings()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Two-phase construction: `sessionFactory` needs to read the view model's current
@@ -42,7 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                               displayID: vm.selectedDisplayID,
                               cameraPreviewPresenter: vm.cameraPreviewPresenter,
                               cameraFrameSink: vm.cameraFrameSink)
-        })
+        }, projectDirectory: settings.effectiveRecordingsDirectory)
         vm.cameraPreviewPresenter = { session in
             previewController.present(session: session)
         }
@@ -61,7 +63,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         previewController.viewModel = vm
         recorderViewModel = vm
 
-        let libraryController = RecordingsLibraryWindowController(directory: vm.projectsDirectory,
+        let libraryController = RecordingsLibraryWindowController(directoryProvider: { [weak vm] in
+                                                                       vm?.projectsDirectory ?? RecorderViewModel.defaultProjectDirectory
+                                                                   },
                                                                    editorWindowManager: editorManager)
         recordingsLibraryWindowController = libraryController
         let windowController = LauncherWindowController(viewModel: vm, onShowLibrary: { [weak libraryController] in
@@ -71,6 +75,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         libraryController.onRecordNew = { [weak windowController] in
             windowController?.show()
         }
+        settingsWindowController = SettingsWindowController(settings: settings, onDirectoryChange: { [weak vm] newDirectory in
+            vm?.projectDirectory = newDirectory ?? RecorderViewModel.defaultProjectDirectory
+        })
         statusItemController = StatusItemController(windowController: windowController,
                                                       cameraPreviewController: previewController,
                                                       viewModel: vm)

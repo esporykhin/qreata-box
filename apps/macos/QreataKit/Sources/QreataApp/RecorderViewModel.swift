@@ -198,7 +198,14 @@ public final class RecorderViewModel: ObservableObject {
     public var preRecordingRollback: (() async -> Void)?
 
     private let sessionFactory: (RecordingConfiguration) throws -> SessionHandle
-    private let projectDirectory: URL
+    /// Where the NEXT recording will land. Settable so the settings window can repoint it
+    /// after the user picks a new "Папка записей" — `AppDelegate` is the only writer, and
+    /// only from that settings sheet. Never mutate this while `phase == .recording`:
+    /// `startRecording()` reads it once, at the start of a NEW recording, so a change here
+    /// mid-recording has no effect on the recording already in flight but would confuse a
+    /// *second*, concurrently-prepared one — same reentrancy boundary `startRecording()`
+    /// already guards with its `.preparing`/`.recording` early return.
+    public var projectDirectory: URL
     private let now: () -> Date
     private var session: SessionHandle?
 

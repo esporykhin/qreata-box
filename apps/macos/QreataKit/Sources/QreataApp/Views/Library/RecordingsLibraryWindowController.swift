@@ -5,7 +5,7 @@ import SwiftUI
 /// activation, so reopening this window is inexpensive and always shows fresh projects.
 @MainActor
 final class RecordingsLibraryWindowController: NSObject, NSWindowDelegate {
-    private let directory: URL
+    private let directoryProvider: () -> URL
     private let editorWindowManager: EditorWindowManager
     private var window: NSWindow?
 
@@ -14,14 +14,28 @@ final class RecordingsLibraryWindowController: NSObject, NSWindowDelegate {
     /// at `init` time.
     var onRecordNew: () -> Void = {}
 
-    init(directory: URL, editorWindowManager: EditorWindowManager) {
-        self.directory = directory
+    init(directoryProvider: @escaping () -> URL, editorWindowManager: EditorWindowManager) {
+        self.directoryProvider = directoryProvider
         self.editorWindowManager = editorWindowManager
     }
 
+    /// Re-reads `directoryProvider()` on every call — cheap enough (the settings window is
+    /// the only thing that ever changes it) to just rebuild the hosted `RecordingsLibraryView`
+    /// with the current directory rather than tracking whether it changed since last shown.
     func show() {
         let window = self.window ?? makeWindow()
         self.window = window
+        window.contentView = NSHostingView(
+            rootView: RecordingsLibraryView(
+                directory: directoryProvider(),
+                onOpen: { [weak self] projectURL in
+                    self?.editorWindowManager.open(projectURL: projectURL)
+                },
+                onRecordNew: { [weak self] in
+                    self?.onRecordNew()
+                }
+            )
+        )
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
     }
@@ -35,17 +49,6 @@ final class RecordingsLibraryWindowController: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.minSize = NSSize(width: 560, height: 380)
-        window.contentView = NSHostingView(
-            rootView: RecordingsLibraryView(
-                directory: directory,
-                onOpen: { [weak self] projectURL in
-                    self?.editorWindowManager.open(projectURL: projectURL)
-                },
-                onRecordNew: { [weak self] in
-                    self?.onRecordNew()
-                }
-            )
-        )
         window.center()
         return window
     }
