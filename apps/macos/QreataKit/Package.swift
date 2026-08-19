@@ -10,6 +10,7 @@ let package = Package(
         .library(name: "RenderEngine", targets: ["RenderEngine"]),
         .library(name: "Transcription", targets: ["Transcription"]),
         .library(name: "Licensing", targets: ["Licensing"]),
+        .library(name: "CloudUpload", targets: ["CloudUpload"]),
         .executable(name: "qreata-smoke", targets: ["qreata-smoke"]),
         .executable(name: "QreataApp", targets: ["QreataApp"]),
         .executable(name: "qreata-license", targets: ["qreata-license"])
@@ -38,13 +39,15 @@ let package = Package(
                                             "-Xlinker", "Sources/qreata-smoke/Info.plist"])
                           ]),
         .target(name: "Licensing"),
-        .executableTarget(name: "QreataApp", dependencies: ["EditModel", "Recorder", "RenderEngine", "Transcription", "Licensing"]),
+        .target(name: "CloudUpload"),
+        .executableTarget(name: "QreataApp", dependencies: ["EditModel", "Recorder", "RenderEngine", "Transcription", "Licensing", "CloudUpload"]),
         .executableTarget(name: "qreata-license", dependencies: ["Licensing"]),
         .testTarget(name: "EditModelTests", dependencies: ["EditModel"]),
         .testTarget(name: "RecorderTests", dependencies: ["Recorder", "EditModel"]),
         .testTarget(name: "RenderEngineTests", dependencies: ["RenderEngine", "EditModel"]),
         .testTarget(name: "TranscriptionTests", dependencies: ["Transcription", "EditModel"]),
         .testTarget(name: "LicensingTests", dependencies: ["Licensing"]),
+        .testTarget(name: "CloudUploadTests", dependencies: ["CloudUpload"]),
         .testTarget(name: "QreataAppTests", dependencies: ["QreataApp"])
     ]
 )
