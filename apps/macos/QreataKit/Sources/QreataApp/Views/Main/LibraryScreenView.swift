@@ -19,10 +19,12 @@ struct LibraryScreenView: View {
     @State private var query: String = ""
     @State private var pendingDeletion: RecordingEntry?
     @State private var errorMessage: String?
-    /// Bumped every `reload()` (initial load, directory change, refresh, app-activation) to
-    /// replay the grid's staggered entrance animation. Search filtering never touches this,
-    /// so typing in the search field does not re-trigger the entrance.
-    @State private var entranceGeneration = 0
+    /// Entry ids that have already played their grid-entrance animation. Lives on this
+    /// view (not the per-cell modifier), so a card that's unmounted/remounted by search
+    /// filtering — type then backspace — finds its id already here and appears instantly
+    /// instead of replaying the stagger. Cleared only in `reload()` (initial load, directory
+    /// change, refresh token, app-activation), never by `query` changes.
+    @State private var animatedEntryIDs: Set<RecordingEntry.ID> = []
     @FocusState private var searchFieldFocused: Bool
 
     private let columns = [
@@ -79,9 +81,9 @@ struct LibraryScreenView: View {
         .padding(.horizontal, Theme.Spacing.md)
         .padding(.vertical, Theme.Spacing.sm)
         .background(Theme.elevatedSurface)
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.field, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.Radius.field, style: .continuous)
                 .strokeBorder(Theme.accent.opacity(searchFieldFocused ? 0.6 : 0), lineWidth: 1.5)
         )
         .animation(.easeOut(duration: 0.15), value: searchFieldFocused)
@@ -139,7 +141,11 @@ struct LibraryScreenView: View {
             onRevealInFinder: { NSWorkspace.shared.activateFileViewerSelecting([entry.url]) },
             onDelete: { pendingDeletion = entry }
         )
-        .modifier(GridEntranceModifier(index: index, generation: entranceGeneration))
+        .modifier(GridEntranceModifier(
+            index: index,
+            alreadyAnimated: animatedEntryIDs.contains(entry.id),
+            onAnimate: { animatedEntryIDs.insert(entry.id) }
+        ))
     }
 
     private var errorIsPresented: Binding<Bool> {
@@ -158,7 +164,7 @@ struct LibraryScreenView: View {
 
     private func reload() {
         entries = RecordingsLibrary.allEntries(in: directoryProvider())
-        entranceGeneration += 1
+        animatedEntryIDs.removeAll()
     }
 
     private func rename(_ entry: RecordingEntry, to newName: String) {
@@ -187,31 +193,32 @@ struct LibraryScreenView: View {
 }
 
 /// Fade/slide-in for a grid cell, staggered by `index` (capped at the first 8 cards, 0.03s
-/// steps). Replays whenever `generation` changes (i.e. on `reload()`) but not merely because
-/// the view re-renders — search filtering never bumps `generation`, so typing doesn't
-/// re-trigger the entrance for cards that stay on screen.
+/// steps). `alreadyAnimated` is looked up from `LibraryScreenView.animatedEntryIDs` — a set
+/// that lives on the parent, not on this modifier's own `@State` — so a card unmounted and
+/// remounted by search filtering (type then backspace) finds its id already recorded and
+/// appears instantly instead of replaying the stagger. `onAnimate` records the id the first
+/// time a card actually plays the entrance.
 private struct GridEntranceModifier: ViewModifier {
     let index: Int
-    let generation: Int
+    let alreadyAnimated: Bool
+    let onAnimate: () -> Void
 
     @State private var appeared = false
-    @State private var lastGeneration = -1
 
     func body(content: Content) -> some View {
         content
             .opacity(appeared ? 1 : 0)
             .offset(y: appeared ? 0 : 6)
-            .onAppear { trigger() }
-            .onChange(of: generation) { _, _ in trigger() }
-    }
-
-    private func trigger() {
-        guard generation != lastGeneration else { return }
-        lastGeneration = generation
-        appeared = false
-        let delay = Double(min(index, 7)) * 0.03
-        withAnimation(.easeOut(duration: 0.2).delay(delay)) {
-            appeared = true
-        }
+            .onAppear {
+                guard !alreadyAnimated else {
+                    appeared = true
+                    return
+                }
+                onAnimate()
+                let delay = Double(min(index, 7)) * 0.03
+                withAnimation(.easeOut(duration: 0.2).delay(delay)) {
+                    appeared = true
+                }
+            }
     }
 }

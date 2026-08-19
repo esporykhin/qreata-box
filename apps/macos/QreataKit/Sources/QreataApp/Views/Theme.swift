@@ -54,6 +54,8 @@ enum Theme {
         static let segment: CGFloat = 8
         /// Effects-panel section cards.
         static let sectionCard: CGFloat = 10
+        /// Main-window search field.
+        static let field: CGFloat = 8
     }
 
     // MARK: - Launcher design system (flat, light — matches apps/web's globals.css)
