@@ -6,10 +6,16 @@ import SwiftUI
 struct RecordingsLibraryView: View {
     let directory: URL
     let onOpen: (URL) -> Void
+    let onRecordNew: () -> Void
 
     @State private var entries: [RecordingEntry] = []
+    @State private var query: String = ""
     @State private var pendingDeletion: RecordingEntry?
     @State private var errorMessage: String?
+
+    private let columns = [
+        GridItem(.adaptive(minimum: 224, maximum: 280), spacing: Theme.Spacing.md)
+    ]
 
     var body: some View {
         libraryContent
@@ -44,27 +50,76 @@ struct RecordingsLibraryView: View {
 
     @ViewBuilder
     private var libraryContent: some View {
+        VStack(spacing: 0) {
+            searchField
+            Divider().overlay(Theme.hairline)
+            gridOrEmptyState
+        }
+        .background(Theme.editorBackground)
+        .preferredColorScheme(.dark)
+    }
+
+    private var searchField: some View {
+        HStack {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            TextField("Поиск", text: $query)
+                .textFieldStyle(.plain)
+        }
+        .padding(.horizontal, Theme.Spacing.md)
+        .padding(.vertical, Theme.Spacing.sm)
+    }
+
+    @ViewBuilder
+    private var gridOrEmptyState: some View {
         if entries.isEmpty {
-            VStack(spacing: Theme.Spacing.sm) {
-                Image(systemName: "video")
-                    .font(.system(size: 28))
-                    .foregroundStyle(.secondary)
-                Text("Записей пока нет")
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            emptyLibraryState
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if visibleEntries.isEmpty {
+            Text("Ничего не нашлось")
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            List(entries) { entry in
-                recordingRow(entry)
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: Theme.Spacing.md) {
+                    ForEach(visibleEntries) { entry in
+                        recordingCard(entry)
+                    }
+                }
+                .padding(Theme.Spacing.lg)
             }
-            .listStyle(.inset)
         }
     }
 
-    private func recordingRow(_ entry: RecordingEntry) -> some View {
-        RecordingRow(entry: entry,
-                     onOpen: { onOpen(entry.url) },
-                     onDelete: { pendingDeletion = entry })
+    private var emptyLibraryState: some View {
+        VStack(spacing: Theme.Spacing.sm) {
+            Image(systemName: "video.badge.plus")
+                .font(.system(size: 40))
+                .foregroundStyle(.secondary)
+            Text("Записей пока нет")
+                .font(.system(size: 15, weight: .medium))
+            Text("Нажмите, чтобы записать первое видео")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+            Button("Записать первое видео", action: onRecordNew)
+                .buttonStyle(.qreataPrimary)
+                .fixedSize()
+                .padding(.top, Theme.Spacing.sm)
+        }
+    }
+
+    private var visibleEntries: [RecordingEntry] {
+        RecordingsLibraryModel.filtered(entries, query: query)
+    }
+
+    private func recordingCard(_ entry: RecordingEntry) -> some View {
+        RecordingCardView(
+            entry: entry,
+            onOpen: { onOpen(entry.url) },
+            onRename: { newName in rename(entry, to: newName) },
+            onRevealInFinder: { NSWorkspace.shared.activateFileViewerSelecting([entry.url]) },
+            onDelete: { pendingDeletion = entry }
+        )
     }
 
     private var errorIsPresented: Binding<Bool> {
@@ -85,6 +140,15 @@ struct RecordingsLibraryView: View {
         entries = RecordingsLibrary.allEntries(in: directory)
     }
 
+    private func rename(_ entry: RecordingEntry, to newName: String) {
+        do {
+            try RecordingsLibrary.rename(entry.url, to: newName)
+            reload()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     private func delete(_ entry: RecordingEntry) {
         do {
             try RecordingsLibrary.moveToTrash(entry.url)
@@ -98,46 +162,5 @@ struct RecordingsLibraryView: View {
         guard let entry = pendingDeletion else { return }
         pendingDeletion = nil
         delete(entry)
-    }
-}
-
-private struct RecordingRow: View {
-    let entry: RecordingEntry
-    let onOpen: () -> Void
-    let onDelete: () -> Void
-
-    var body: some View {
-        HStack(spacing: Theme.Spacing.md) {
-            Image(systemName: "video")
-                .foregroundStyle(Theme.accent)
-                .frame(width: 20)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(entry.title)
-                    .font(.system(size: 14, weight: .medium))
-                if let duration = entry.duration {
-                    Text(RecordingsLibrary.formattedDuration(duration))
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            Spacer()
-
-            Button(action: onOpen) {
-                Image(systemName: "pencil")
-            }
-            .buttonStyle(.borderless)
-            .help("Открыть в редакторе")
-
-            Button(role: .destructive, action: onDelete) {
-                Image(systemName: "trash")
-            }
-            .buttonStyle(.borderless)
-            .help("Переместить в корзину")
-        }
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onOpen)
-        .padding(.vertical, 3)
     }
 }

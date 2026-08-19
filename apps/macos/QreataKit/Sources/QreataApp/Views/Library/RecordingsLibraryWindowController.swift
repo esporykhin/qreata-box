@@ -9,6 +9,11 @@ final class RecordingsLibraryWindowController: NSObject, NSWindowDelegate {
     private let editorWindowManager: EditorWindowManager
     private var window: NSWindow?
 
+    /// Shows the launcher window. Assigned by `AppDelegate` after the launcher controller
+    /// is constructed — this controller is created first, so the closure can't be supplied
+    /// at `init` time.
+    var onRecordNew: () -> Void = {}
+
     init(directory: URL, editorWindowManager: EditorWindowManager) {
         self.directory = directory
         self.editorWindowManager = editorWindowManager
@@ -31,9 +36,15 @@ final class RecordingsLibraryWindowController: NSObject, NSWindowDelegate {
         window.delegate = self
         window.minSize = NSSize(width: 560, height: 380)
         window.contentView = NSHostingView(
-            rootView: RecordingsLibraryView(directory: directory) { [weak self] projectURL in
-                self?.editorWindowManager.open(projectURL: projectURL)
-            }
+            rootView: RecordingsLibraryView(
+                directory: directory,
+                onOpen: { [weak self] projectURL in
+                    self?.editorWindowManager.open(projectURL: projectURL)
+                },
+                onRecordNew: { [weak self] in
+                    self?.onRecordNew()
+                }
+            )
         )
         window.center()
         return window

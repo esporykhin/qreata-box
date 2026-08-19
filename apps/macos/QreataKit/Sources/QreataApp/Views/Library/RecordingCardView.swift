@@ -1,0 +1,112 @@
+import AppKit
+import SwiftUI
+
+/// One tile in the recordings grid: cached/async thumbnail, duration badge, editable
+/// title, «date · size» subtitle. Pure presentation — every action is a callback owned by
+/// `RecordingsLibraryView`.
+struct RecordingCardView: View {
+    let entry: RecordingEntry
+    let onOpen: () -> Void
+    let onRename: (String) -> Void
+    let onRevealInFinder: () -> Void
+    let onDelete: () -> Void
+
+    @State private var thumbnail: CGImage?
+    @State private var isRenaming = false
+    @State private var draftTitle = ""
+    @FocusState private var titleFieldFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            thumbnailView
+            titleView
+            Text(entry.subtitle)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .task(id: entry.url) {
+            thumbnail = await RecordingThumbnails.generate(for: entry.url)
+        }
+        .contextMenu {
+            Button("Открыть в редакторе", action: onOpen)
+            Button("Переименовать", action: startRenaming)
+            Button("Показать в Finder", action: onRevealInFinder)
+            Divider()
+            Button("Переместить в корзину", role: .destructive, action: onDelete)
+        }
+    }
+
+    private var thumbnailView: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                .fill(Theme.elevatedSurface)
+
+            if let thumbnail {
+                Image(decorative: thumbnail, scale: 1)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+            } else {
+                Image(systemName: "video")
+                    .font(.system(size: 24))
+                    .foregroundStyle(.secondary)
+            }
+
+            if let duration = entry.duration {
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        Text(RecordingsLibrary.formattedDuration(duration))
+                            .font(.system(size: 11, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.black.opacity(0.55)))
+                            .padding(6)
+                    }
+                }
+            }
+        }
+        .aspectRatio(16.0 / 10.0, contentMode: .fit)
+        .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .onTapGesture(count: 2, perform: onOpen)
+        .onTapGesture(count: 1, perform: onOpen)
+    }
+
+    @ViewBuilder
+    private var titleView: some View {
+        if isRenaming {
+            TextField("Название", text: $draftTitle)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13, weight: .medium))
+                .focused($titleFieldFocused)
+                .onSubmit {
+                    commitRename()
+                }
+                .onExitCommand {
+                    isRenaming = false
+                }
+        } else {
+            Text(entry.title)
+                .font(.system(size: 13, weight: .medium))
+                .lineLimit(1)
+                .onTapGesture(count: 2, perform: startRenaming)
+        }
+    }
+
+    private func startRenaming() {
+        draftTitle = entry.title
+        isRenaming = true
+        titleFieldFocused = true
+    }
+
+    private func commitRename() {
+        isRenaming = false
+        let trimmed = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != entry.title else { return }
+        onRename(trimmed)
+    }
+}

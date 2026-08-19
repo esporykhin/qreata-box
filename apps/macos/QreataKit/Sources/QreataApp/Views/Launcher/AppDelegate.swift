@@ -68,6 +68,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             libraryController?.show()
         })
         launcherWindowController = windowController
+        libraryController.onRecordNew = { [weak windowController] in
+            windowController?.show()
+        }
         statusItemController = StatusItemController(windowController: windowController,
                                                       cameraPreviewController: previewController,
                                                       viewModel: vm)
