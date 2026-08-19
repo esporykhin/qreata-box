@@ -14,6 +14,11 @@ final class RecordingsLibraryWindowController: NSObject, NSWindowDelegate {
     /// at `init` time.
     var onRecordNew: () -> Void = {}
 
+    /// Whether the library window is currently on screen. Lets callers (e.g. a recordings
+    /// folder change from Settings) decide whether to refresh the window in place without
+    /// forcing it open when it's closed.
+    var isWindowVisible: Bool { window?.isVisible ?? false }
+
     init(directoryProvider: @escaping () -> URL, editorWindowManager: EditorWindowManager) {
         self.directoryProvider = directoryProvider
         self.editorWindowManager = editorWindowManager

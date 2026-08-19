@@ -76,8 +76,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         libraryController.onRecordNew = { [weak windowController] in
             windowController?.show()
         }
-        let settingsController = SettingsWindowController(settings: settings, onDirectoryChange: { [weak vm] newDirectory in
+        let settingsController = SettingsWindowController(settings: settings, onDirectoryChange: { [weak vm, weak libraryController] newDirectory in
             vm?.projectDirectory = newDirectory ?? RecorderViewModel.defaultProjectDirectory
+            // Re-show refreshes the hosted view with the new directory in place; skip when
+            // the library isn't currently visible so this never forces the window open.
+            if libraryController?.isWindowVisible == true {
+                libraryController?.show()
+            }
         })
         settingsWindowController = settingsController
         let aboutController = AboutWindowController()

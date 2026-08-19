@@ -630,7 +630,9 @@ struct TellaLauncherView: View {
     }
 
     private func handleExitCommand() {
-        if openBottomMenu != nil {
+        if countdownRemaining != nil {
+            cancelCountdown()
+        } else if openBottomMenu != nil {
             openBottomMenu = nil
         } else if showAdvancedMenu {
             showAdvancedMenu = false
