@@ -1,0 +1,129 @@
+import CryptoKit
+import XCTest
+@testable import Licensing
+
+final class LicenseStoreTests: XCTestCase {
+    private var tempDirectory: URL!
+    private var publicKey: Curve25519.Signing.PublicKey!
+    private var privateKey: Curve25519.Signing.PrivateKey!
+
+    override func setUp() {
+        super.setUp()
+        tempDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LicenseStoreTests-\(UUID().uuidString)")
+        privateKey = Curve25519.Signing.PrivateKey()
+        publicKey = privateKey.publicKey
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: tempDirectory)
+        super.tearDown()
+    }
+
+    private func makeStore(now: @escaping () -> Date) -> LicenseStore {
+        LicenseStore(directory: tempDirectory, publicKey: publicKey, now: now)
+    }
+
+    private func validKey(email: String = "user@example.com") throws -> String {
+        let payload = LicensePayload(email: email, issuedAt: "2026-08-20T00:00:00Z")
+        return try LicenseKey.encode(payload, privateKey: privateKey)
+    }
+
+    func testFirstCallCreatesTrialAndReturnsSevenDaysLeft() {
+        let fixedNow = Date(timeIntervalSince1970: 1_000_000)
+        let store = makeStore(now: { fixedNow })
+
+        let state = store.currentState()
+
+        XCTAssertEqual(state, .trial(daysLeft: 7))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tempDirectory.appendingPathComponent("trial.json").path))
+    }
+
+    func testAdvancingNowEightDaysExpires() {
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        var now = start
+        let store = makeStore(now: { now })
+
+        _ = store.currentState()
+        now = start.addingTimeInterval(8 * 86400)
+        let state = store.currentState()
+
+        XCTAssertEqual(state, .expired)
+    }
+
+    func testActivateWithValidKeyReturnsLicensedAndSurvivesRestart() throws {
+        let fixedNow = Date(timeIntervalSince1970: 1_000_000)
+        let store = makeStore(now: { fixedNow })
+        let key = try validKey(email: "user@example.com")
+
+        let payload = try store.activate(key: key)
+        XCTAssertEqual(payload.email, "user@example.com")
+        XCTAssertEqual(store.currentState(), .licensed(email: "user@example.com"))
+
+        let restarted = makeStore(now: { fixedNow })
+        XCTAssertEqual(restarted.currentState(), .licensed(email: "user@example.com"))
+    }
+
+    func testActivateWithBadKeyThrowsAndStateUnchanged() throws {
+        let fixedNow = Date(timeIntervalSince1970: 1_000_000)
+        let store = makeStore(now: { fixedNow })
+        _ = store.currentState()
+
+        XCTAssertThrowsError(try store.activate(key: "garbage"))
+        XCTAssertEqual(store.currentState(), .trial(daysLeft: 7))
+    }
+
+    func testDeactivateReturnsToTrialState() throws {
+        let fixedNow = Date(timeIntervalSince1970: 1_000_000)
+        let store = makeStore(now: { fixedNow })
+        let key = try validKey()
+        _ = try store.activate(key: key)
+        XCTAssertEqual(store.currentState(), .licensed(email: "user@example.com"))
+
+        try store.deactivate()
+
+        XCTAssertEqual(store.currentState(), .trial(daysLeft: 7))
+    }
+
+    func testCorruptLicenseFileFallsBackToTrialWithoutCrashing() throws {
+        let fixedNow = Date(timeIntervalSince1970: 1_000_000)
+        try FileManager.default.createDirectory(at: tempDirectory, withIntermediateDirectories: true)
+        try Data("not json at all".utf8).write(to: tempDirectory.appendingPathComponent("license.json"))
+        let store = makeStore(now: { fixedNow })
+
+        let state = store.currentState()
+
+        XCTAssertEqual(state, .trial(daysLeft: 7))
+    }
+
+    func testClockRollbackDoesNotImproveState() {
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        var now = start
+        let store = makeStore(now: { now })
+        _ = store.currentState() // establishes firstLaunch at `start`
+
+        now = start.addingTimeInterval(5 * 86400)
+        let stateAtDayFive = store.currentState()
+
+        now = start.addingTimeInterval(2 * 86400)
+        let stateAfterRollback = store.currentState()
+
+        XCTAssertEqual(stateAtDayFive, .trial(daysLeft: 2))
+        XCTAssertEqual(stateAfterRollback, .trial(daysLeft: 2))
+    }
+
+    func testMaskedStoredKeyMasksCorrectly() throws {
+        let fixedNow = Date(timeIntervalSince1970: 1_000_000)
+        let store = makeStore(now: { fixedNow })
+        XCTAssertNil(store.maskedStoredKey())
+
+        let key = try validKey()
+        _ = try store.activate(key: key)
+
+        let masked = store.maskedStoredKey()
+        XCTAssertNotNil(masked)
+        XCTAssertTrue(masked!.hasPrefix(String(key.prefix(8))))
+        XCTAssertTrue(masked!.hasSuffix(String(key.suffix(4))))
+        XCTAssertTrue(masked!.contains("…"))
+    }
+}
