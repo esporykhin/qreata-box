@@ -6,6 +6,7 @@ import SwiftUI
 struct SettingsSheetView: View {
     let settings: AppSettings
     @ObservedObject var licenseController: LicenseController
+    @ObservedObject var driveController: GoogleDriveController
     var initialTab: SettingsTab = .general
     var onDirectoryChange: (URL?) -> Void = { _ in }
     var onOpenLicenseSheet: () -> Void = {}
@@ -28,6 +29,7 @@ struct SettingsSheetView: View {
 
             SettingsView(settings: settings,
                          licenseController: licenseController,
+                         driveController: driveController,
                          initialTab: initialTab,
                          onDirectoryChange: onDirectoryChange,
                          onOpenLicenseSheet: onOpenLicenseSheet)

@@ -18,6 +18,9 @@ public struct EditorWindowView: View {
     /// transcription must not block the editor from opening (see the
     /// `TranscriptionViewModel` doc comment).
     @StateObject private var transcriptionViewModel: TranscriptionViewModel
+    /// Drives the export sheet's «Загрузить на Google Диск» step — passed through
+    /// unmodified to `ExportSheetView`.
+    @ObservedObject var driveController: GoogleDriveController
     /// `false` once the trial has expired with no active license — editing itself is never
     /// gated, only starting an export. Drives the export sheet's blocked-message display;
     /// the actual gate decision at tap time goes through `checkExportAllowed` instead, so a
@@ -28,6 +31,9 @@ public struct EditorWindowView: View {
     /// immediately instead of waiting for this view to re-render.
     let checkExportAllowed: () -> Bool
     let onLicenseRequired: () -> Void
+    /// Opens the settings sheet on the «Аккаунты» tab — wired to the export sheet's
+    /// «Открыть настройки» button when Google Drive isn't connected yet.
+    let onOpenDriveSettings: () -> Void
     /// Set instead of calling `exportViewModel.start()` when a tap on «Экспорт» lands while
     /// `isExportAllowed` is `false` — shows the blocked message in the export sheet instead
     /// of starting an export. Reset whenever the sheet is dismissed.
@@ -36,13 +42,16 @@ public struct EditorWindowView: View {
     private static let autosaveInterval: Duration = .seconds(2)
 
     public init(viewModel: EditorViewModel, player: PlayerController,
+                driveController: GoogleDriveController,
                 isExportAllowed: Bool = true, checkExportAllowed: @escaping () -> Bool = { true },
-                onLicenseRequired: @escaping () -> Void = {}) {
+                onLicenseRequired: @escaping () -> Void = {}, onOpenDriveSettings: @escaping () -> Void = {}) {
         self.viewModel = viewModel
         self.player = player
+        self.driveController = driveController
         self.isExportAllowed = isExportAllowed
         self.checkExportAllowed = checkExportAllowed
         self.onLicenseRequired = onLicenseRequired
+        self.onOpenDriveSettings = onOpenDriveSettings
         _exportViewModel = StateObject(wrappedValue: ExportViewModel(editor: viewModel, exporter: Exporter()))
         _transcriptionViewModel = StateObject(wrappedValue: TranscriptionViewModel(
             projectURL: viewModel.projectURL, manifest: viewModel.manifest))
@@ -98,8 +107,10 @@ public struct EditorWindowView: View {
             try? viewModel.saveIfNeeded()
         }
         .sheet(isPresented: exportSheetIsPresented) {
-            ExportSheetView(viewModel: exportViewModel, isExportAllowed: isExportAllowed,
-                            onLicenseRequired: onLicenseRequired)
+            ExportSheetView(viewModel: exportViewModel, driveController: driveController,
+                            isExportAllowed: isExportAllowed,
+                            onLicenseRequired: onLicenseRequired,
+                            onOpenDriveSettings: onOpenDriveSettings)
         }
     }
 

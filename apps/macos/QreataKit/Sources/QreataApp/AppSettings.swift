@@ -7,6 +7,7 @@ public final class AppSettings {
     private enum Key {
         static let recordingsDirectory = "settings.recordingsDirectory"
         static let countdownSeconds = "settings.countdownSeconds"
+        static let googleClientID = "settings.googleClientID"
     }
 
     /// Countdown values the "Отсчёт перед записью" picker offers. Anything else stored
@@ -52,11 +53,31 @@ public final class AppSettings {
     public var effectiveRecordingsDirectory: URL {
         recordingsDirectory ?? RecorderViewModel.defaultProjectDirectory
     }
+
+    /// User-supplied Google OAuth Client ID (Аккаунты settings tab), overriding the
+    /// bundled `QreataGoogleClientID` Info.plist value. Trimmed of whitespace; an
+    /// empty/whitespace-only string reads back and stores as `nil` so `AppDelegate`'s
+    /// `clientIDProvider` can fall through to the bundled default with a single `??`.
+    public var googleClientID: String? {
+        get {
+            let stored = defaults.string(forKey: Key.googleClientID)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (stored?.isEmpty ?? true) ? nil : stored
+        }
+        set {
+            let trimmed = newValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let trimmed, !trimmed.isEmpty {
+                defaults.set(trimmed, forKey: Key.googleClientID)
+            } else {
+                defaults.removeObject(forKey: Key.googleClientID)
+            }
+        }
+    }
 }
 
 /// Settings-window tabs — `CaseIterable` so `SettingsView`'s `TabView` can enumerate tabs
 /// without listing them by hand, ready for wave 3's `.accounts`.
 enum SettingsTab: String, CaseIterable {
     case general
+    case accounts
     case license
 }

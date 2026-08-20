@@ -8,10 +8,18 @@ import SwiftUI
 /// that opens the license sheet.
 struct ExportSheetView: View {
     @ObservedObject var viewModel: ExportViewModel
+    @ObservedObject var driveController: GoogleDriveController
     var isExportAllowed: Bool = true
     var onLicenseRequired: () -> Void = {}
+    /// Opens the settings sheet on the «Аккаунты» tab — wired to the «Открыть настройки»
+    /// button shown next to «Загрузить на Google Диск» when no account is connected.
+    var onOpenDriveSettings: () -> Void = {}
 
     @Environment(\.dismiss) private var dismiss
+    /// The `Task` currently running `driveController.uploadFile`, so «Отмена» has
+    /// something to cancel. `nil` whenever `driveController.upload` isn't `.running`.
+    @State private var uploadTask: Task<Void, Never>?
+    @State private var linkCopied = false
 
     var body: some View {
         VStack(spacing: Theme.Spacing.lg) {
@@ -57,6 +65,15 @@ struct ExportSheetView: View {
             Button("Отменить") { viewModel.cancel() }
                 .buttonStyle(.qreataSecondary)
         }
+        // Clears any leftover Google Drive upload state from a previous export the
+        // instant a new one starts — `driveController` outlives this sheet, so without
+        // this a re-export would reopen straight onto a stale "Ссылка скопирована" from
+        // the last one.
+        .onAppear {
+            driveController.resetUpload()
+            uploadTask = nil
+            linkCopied = false
+        }
     }
 
     private func doneContent(url: URL) -> some View {
@@ -67,9 +84,86 @@ struct ExportSheetView: View {
                 NSWorkspace.shared.activateFileViewerSelecting([url])
             }
             .buttonStyle(.qreataPrimary)
+            driveSection(url: url)
             Button("Закрыть") { viewModel.dismiss() }
                 .buttonStyle(.qreataSecondary)
         }
+        .onChange(of: driveController.upload) { _, newValue in
+            if case .done(let link) = newValue {
+                copyLinkToPasteboard(link)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func driveSection(url: URL) -> some View {
+        switch driveController.upload {
+        case .none:
+            if case .connected = driveController.connectionState {
+                Button("Загрузить на Google Диск") {
+                    startUpload(url: url)
+                }
+                .buttonStyle(.qreataSecondary)
+            } else {
+                VStack(spacing: Theme.Spacing.sm) {
+                    Text("Подключите Google Диск, чтобы загрузить видео")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    Button("Открыть настройки") {
+                        dismiss()
+                        onOpenDriveSettings()
+                    }
+                    .buttonStyle(.qreataSecondary)
+                }
+            }
+        case .running(let fraction):
+            VStack(spacing: Theme.Spacing.sm) {
+                ProgressView(value: fraction)
+                    .tint(Theme.accent)
+                Button("Отмена") {
+                    uploadTask?.cancel()
+                }
+                .buttonStyle(.qreataSecondary)
+            }
+        case .done(let link):
+            VStack(spacing: Theme.Spacing.sm) {
+                Text(linkCopied ? "Ссылка скопирована" : "Загружено на Google Диск")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                Button("Открыть") {
+                    if let driveURL = URL(string: link) {
+                        NSWorkspace.shared.open(driveURL)
+                    }
+                }
+                .buttonStyle(.qreataSecondary)
+            }
+        case .failed(let message):
+            VStack(spacing: Theme.Spacing.sm) {
+                Text(message)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.danger)
+                    .multilineTextAlignment(.center)
+                Button("Повторить") {
+                    startUpload(url: url)
+                }
+                .buttonStyle(.qreataSecondary)
+            }
+        }
+    }
+
+    private func startUpload(url: URL) {
+        linkCopied = false
+        uploadTask = Task {
+            await driveController.uploadFile(at: url, name: url.lastPathComponent)
+        }
+    }
+
+    private func copyLinkToPasteboard(_ link: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(link, forType: .string)
+        linkCopied = true
     }
 
     private func failedContent(message: String) -> some View {

@@ -20,6 +20,7 @@ struct EditorScreenView: View {
     @ObservedObject var model: MainWindowModel
     let projectURL: URL
     @ObservedObject var licenseController: LicenseController
+    @ObservedObject var driveController: GoogleDriveController
 
     @State private var viewModel: EditorViewModel?
     @State private var player: PlayerController?
@@ -29,9 +30,11 @@ struct EditorScreenView: View {
         Group {
             if let viewModel, let player {
                 EditorWindowView(viewModel: viewModel, player: player,
+                                 driveController: driveController,
                                  isExportAllowed: licenseController.isActionAllowed,
                                  checkExportAllowed: { licenseController.gateAllowed() },
-                                 onLicenseRequired: { model.sheet = .license })
+                                 onLicenseRequired: { model.sheet = .license },
+                                 onOpenDriveSettings: { model.openSettingsAccountsTab() })
             } else if let loadErrorMessage {
                 errorState(loadErrorMessage)
             } else {

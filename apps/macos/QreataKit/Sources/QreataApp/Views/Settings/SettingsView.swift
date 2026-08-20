@@ -10,6 +10,7 @@ import SwiftUI
 struct SettingsView: View {
     let settings: AppSettings
     @ObservedObject var licenseController: LicenseController
+    @ObservedObject var driveController: GoogleDriveController
     var onDirectoryChange: (URL?) -> Void = { _ in }
     var onOpenLicenseSheet: () -> Void = {}
 
@@ -17,16 +18,21 @@ struct SettingsView: View {
     @State private var recordingsDirectory: URL?
     @State private var countdownSeconds: Int
     @State private var showDeactivateConfirm = false
+    @State private var clientIDText: String
+    @State private var showDisconnectConfirm = false
 
-    init(settings: AppSettings, licenseController: LicenseController, initialTab: SettingsTab = .general,
+    init(settings: AppSettings, licenseController: LicenseController, driveController: GoogleDriveController,
+         initialTab: SettingsTab = .general,
          onDirectoryChange: @escaping (URL?) -> Void = { _ in }, onOpenLicenseSheet: @escaping () -> Void = {}) {
         self.settings = settings
         self.licenseController = licenseController
+        self.driveController = driveController
         self.onDirectoryChange = onDirectoryChange
         self.onOpenLicenseSheet = onOpenLicenseSheet
         _selectedTab = State(initialValue: initialTab)
         _recordingsDirectory = State(initialValue: settings.recordingsDirectory)
         _countdownSeconds = State(initialValue: settings.countdownSeconds)
+        _clientIDText = State(initialValue: settings.googleClientID ?? "")
     }
 
     var body: some View {
@@ -34,6 +40,9 @@ struct SettingsView: View {
             generalTab
                 .tabItem { Text("Общие") }
                 .tag(SettingsTab.general)
+            accountsTab
+                .tabItem { Text("Аккаунты") }
+                .tag(SettingsTab.accounts)
             licenseTab
                 .tabItem { Text("Лицензия") }
                 .tag(SettingsTab.license)
@@ -150,6 +159,73 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .padding(Theme.Spacing.md)
+    }
+
+    private var accountsTab: some View {
+        Form {
+            Section {
+                if driveController.connectionState == .missingClientID {
+                    Text("Укажите Client ID в настройках")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.danger)
+                }
+                VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                    Text("Client ID")
+                        .font(.system(size: 12, weight: .medium))
+                    TextField("Client ID из Google Cloud Console", text: $clientIDText)
+                        .font(.system(size: 12, design: .monospaced))
+                        .textFieldStyle(.roundedBorder)
+                        .onChange(of: clientIDText) { _, newValue in
+                            settings.googleClientID = newValue
+                        }
+                }
+            }
+            Section {
+                driveConnectionRow
+                if let connectError = driveController.connectError {
+                    Text(connectError)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.danger)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .padding(Theme.Spacing.md)
+    }
+
+    @ViewBuilder
+    private var driveConnectionRow: some View {
+        switch driveController.connectionState {
+        case .connected(let email):
+            VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+                Text("Подключено как \(email)")
+                    .foregroundStyle(.secondary)
+                Button("Отключить", role: .destructive) {
+                    showDisconnectConfirm = true
+                }
+                .confirmationDialog("Отключить Google Диск?", isPresented: $showDisconnectConfirm) {
+                    Button("Отключить", role: .destructive) {
+                        driveController.disconnect()
+                    }
+                    Button("Отмена", role: .cancel) {}
+                }
+            }
+        case .connecting:
+            HStack(spacing: Theme.Spacing.sm) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Подключение…")
+                    .foregroundStyle(.secondary)
+            }
+        case .disconnected, .missingClientID:
+            VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+                Text("Не подключено")
+                    .foregroundStyle(.secondary)
+                Button("Подключить Google Диск") {
+                    Task { await driveController.connect() }
+                }
+            }
+        }
     }
 
     private var licenseStatusText: String {

@@ -195,6 +195,14 @@ public final class GoogleDriveController: ObservableObject {
         upload = nil
     }
 
+    /// Clears `upload` back to `nil` — called by the export sheet each time it starts a
+    /// fresh export, so a previous export's leftover `.done`/`.failed` upload state
+    /// doesn't linger onto the next one (`GoogleDriveController` outlives any single
+    /// export sheet presentation: it's owned by `EditorWindowView`, not the sheet).
+    public func resetUpload() {
+        upload = nil
+    }
+
     // MARK: - Upload
 
     /// Uploads `url` (read in 8 MiB chunks, never fully loaded into memory) as `name`,

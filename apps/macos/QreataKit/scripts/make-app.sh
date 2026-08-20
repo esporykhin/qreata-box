@@ -49,6 +49,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <string>Qreata записывает звук с микрофона для дорожки голоса в видео.</string>
     <key>NSScreenCaptureDescription</key>
     <string>Qreata записывает содержимое экрана для создания видео.</string>
+    <key>QreataGoogleClientID</key>
+    <string></string>
 </dict>
 </plist>
 PLIST

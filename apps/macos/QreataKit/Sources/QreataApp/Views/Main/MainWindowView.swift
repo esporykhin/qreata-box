@@ -15,6 +15,7 @@ struct MainWindowView: View {
     @ObservedObject var model: MainWindowModel
     @ObservedObject var recorderViewModel: RecorderViewModel
     @ObservedObject var licenseController: LicenseController
+    @ObservedObject var driveController: GoogleDriveController
     let settings: AppSettings
     let directoryProvider: () -> URL
     var onDirectoryChange: (URL?) -> Void = { _ in }
@@ -37,6 +38,8 @@ struct MainWindowView: View {
             switch sheet {
             case .settings:
                 SettingsSheetView(settings: settings, licenseController: licenseController,
+                                  driveController: driveController,
+                                  initialTab: model.settingsInitialTab,
                                   onDirectoryChange: onDirectoryChange,
                                   onOpenLicenseSheet: { model.sheet = .license })
             case .about:
@@ -60,7 +63,8 @@ struct MainWindowView: View {
         case .record:
             RecordScreenView(viewModel: recorderViewModel, onShowLibrary: { model.go(to: .library) })
         case .editor(let url):
-            EditorScreenView(model: model, projectURL: url, licenseController: licenseController)
+            EditorScreenView(model: model, projectURL: url, licenseController: licenseController,
+                             driveController: driveController)
         }
     }
 

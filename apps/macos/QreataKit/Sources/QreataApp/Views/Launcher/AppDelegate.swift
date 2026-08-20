@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var mainWindowModel: MainWindowModel!
     private var mainWindowController: MainWindowController!
     private var licenseController: LicenseController!
+    private var driveController: GoogleDriveController!
     private let cameraFrameMulticast = Multicast<CVPixelBuffer>()
     private let settings = AppSettings()
     /// Auto-hides the main window the instant a recording actually starts — the main-window
@@ -81,6 +82,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainWindowModel = windowModel
         let license = LicenseController()
         licenseController = license
+        // Client ID resolution: the Settings "Аккаунты" tab override always wins; failing
+        // that, fall back to the `QreataGoogleClientID` Info.plist key `make-app.sh` bundles
+        // (empty string in the placeholder build ships this feature disabled until someone
+        // fills it in — see docs/macos-google-drive-setup.md). `AppSettings()` is
+        // reconstructed here rather than reusing `self.settings` so this stays a plain
+        // read-only closure with no captured reference cycle.
+        let drive = GoogleDriveController(
+            clientIDProvider: {
+                if let override = AppSettings().googleClientID {
+                    return override
+                }
+                let bundled = Bundle.main.infoDictionary?["QreataGoogleClientID"] as? String
+                let trimmed = bundled?.trimmingCharacters(in: .whitespacesAndNewlines)
+                return (trimmed?.isEmpty ?? true) ? nil : trimmed
+            },
+            transport: URLSessionTransport(),
+            tokens: KeychainTokenStore(),
+            openURL: { NSWorkspace.shared.open($0) }
+        )
+        driveController = drive
         let onDirectoryChange: (URL?) -> Void = { [weak vm, weak windowModel] newDirectory in
             vm?.projectDirectory = newDirectory ?? RecorderViewModel.defaultProjectDirectory
             // Bumps the library screen's refresh token so it reloads its entries in place —
@@ -89,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let mainController = MainWindowController(model: windowModel) {
             MainWindowView(model: windowModel, recorderViewModel: vm, licenseController: license,
+                           driveController: drive,
                            settings: self.settings, directoryProvider: { [weak vm] in
                 vm?.projectsDirectory ?? RecorderViewModel.defaultProjectDirectory
             }, onDirectoryChange: onDirectoryChange)
@@ -138,7 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                       onShowLibrary: showLibrary,
                                                       onShowSettings: { [weak mainController, weak windowModel] in
                                                           mainController?.show()
-                                                          windowModel?.sheet = .settings
+                                                          windowModel?.openSettings()
                                                       },
                                                       onShowAbout: { [weak mainController, weak windowModel] in
                                                           mainController?.show()
@@ -235,7 +257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             windowModel?.sheet = .about
         }, onShowSettings: { [weak mainWindowController, weak windowModel] in
             mainWindowController?.show()
-            windowModel?.sheet = .settings
+            windowModel?.openSettings()
         }, onCloseKeyWindow: { [weak mainWindowController] in
             // The single main window is never destructively closed from the Window
             // menu — Cmd+W just hides it, same as the status item's phase-driven

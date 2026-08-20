@@ -30,6 +30,12 @@ public final class MainWindowModel: ObservableObject {
     @Published public private(set) var libraryRefreshToken: Int = 0
     /// The sheet currently presented over the main window, if any — `nil` means none.
     @Published public var sheet: MainSheet?
+    /// The tab `SettingsSheetView` opens on, read once when `.settings` is presented.
+    /// Lets the export sheet's «Открыть настройки» button land directly on «Аккаунты»
+    /// instead of always reopening on «Общие». Internal (not `public`, unlike `sheet`)
+    /// since `SettingsTab` itself is internal — both are only ever touched from within
+    /// this module.
+    @Published var settingsInitialTab: SettingsTab = .general
 
     /// Called just before leaving `.editor` — save/stop hooks registered by the editor screen.
     public var editorTeardown: (() -> Void)?
@@ -37,6 +43,21 @@ public final class MainWindowModel: ObservableObject {
     public var recordTeardown: (() -> Void)?
 
     public init() {}
+
+    /// Opens the settings sheet on its default «Общие» tab — the status item / App menu
+    /// entry points. Resets `settingsInitialTab` so a previous «Аккаунты» deep-link
+    /// (`openSettingsAccountsTab`) doesn't linger into an unrelated settings visit.
+    public func openSettings() {
+        settingsInitialTab = .general
+        sheet = .settings
+    }
+
+    /// Opens the settings sheet directly on the «Аккаунты» tab — used by the export
+    /// sheet's «Открыть настройки» button when Google Drive isn't connected yet.
+    public func openSettingsAccountsTab() {
+        settingsInitialTab = .accounts
+        sheet = .settings
+    }
 
     /// Signals `LibraryScreenView` to reload its entries, regardless of which screen is
     /// currently visible.
