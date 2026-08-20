@@ -42,6 +42,27 @@ public final class MainWindowModel: ObservableObject {
     /// Called just before leaving `.record` — releases the self-preview camera.
     public var recordTeardown: (() -> Void)?
 
+    /// Editor-mode top-bar context, published by `EditorWindowView` once its project has
+    /// finished loading so `MainTopBar` — a sibling of the editor screen in the view
+    /// tree, not an ancestor — can render undo/redo/«Экспорт» without owning either view
+    /// model itself. `nil` outside `.editor` or before the load completes.
+    ///
+    /// `editorViewModel`/`editorExportViewModel` are reassigned to the SAME object
+    /// reference on every relevant state change (see `EditorWindowView`'s `onChange`
+    /// hooks) purely to ride `@Published`'s "publish on every set" semantics — that
+    /// reassignment is what tells `MainTopBar` (via its own `@ObservedObject var model`)
+    /// to re-render and re-read `canUndo`/`canRedo`/`phase`, without `MainTopBar` needing
+    /// its own direct subscription to either view model.
+    @Published public var editorViewModel: EditorViewModel?
+    @Published public var editorExportViewModel: ExportViewModel?
+    /// Re-checked at "Экспорт" tap time rather than trusting a cached bool, so a trial
+    /// that expires mid-session blocks the export immediately. Set alongside
+    /// `editorViewModel`/`editorExportViewModel`.
+    public var editorCheckExportAllowed: () -> Bool = { true }
+    /// Called instead of starting the export when `editorCheckExportAllowed()` fails —
+    /// shows the blocked message in `EditorWindowView`'s export sheet.
+    public var editorOnExportBlocked: () -> Void = {}
+
     public init() {}
 
     /// Opens the settings sheet on its default «Общие» tab — the status item / App menu

@@ -3,9 +3,15 @@ import SwiftUI
 
 /// The main window's persistent top bar. Shows the «Qreata» wordmark on the library and
 /// record screens; switches to a «← Библиотека» back button plus the project title while
-/// in the editor. The right side carries the trial pill (hidden once licensed; tapping it
-/// opens the license sheet) and the «Записать» button, which jumps to `.record` unless the
-/// trial has expired, in which case it opens the license sheet instead.
+/// in the editor. On the library/record screens the right side carries the trial pill
+/// (hidden once licensed; tapping it opens the license sheet) and the «Записать» button.
+/// In the editor, both of those are hidden and replaced with undo/redo + «Экспорт» —
+/// `EditorToolbar`'s former contents, merged in here — driven by
+/// `model.editorViewModel`/`model.editorExportViewModel` (published by `EditorWindowView`
+/// once its project finishes loading; see `MainWindowModel`'s doc comment for why this
+/// view doesn't own either view model directly). Export license gating
+/// (`editorCheckExportAllowed`/`editorOnExportBlocked`) is unchanged — still re-checked
+/// at tap time, not trusted from a cached bool.
 struct MainTopBar: View {
     @ObservedObject var model: MainWindowModel
     @ObservedObject var licenseController: LicenseController
@@ -14,8 +20,7 @@ struct MainTopBar: View {
         HStack(spacing: Theme.Spacing.md) {
             leading
             Spacer()
-            trialPill
-            recordButton
+            trailing
         }
         .padding(.horizontal, Theme.Spacing.lg)
         .frame(height: 52)
@@ -42,6 +47,60 @@ struct MainTopBar: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Theme.Light.textPrimary)
         }
+    }
+
+    @ViewBuilder
+    private var trailing: some View {
+        if case .editor = model.screen {
+            editorControls
+        } else {
+            trialPill
+            recordButton
+        }
+    }
+
+    // MARK: - Editor mode: undo/redo + Экспорт (moved from `EditorToolbar`)
+
+    @ViewBuilder
+    private var editorControls: some View {
+        HStack(spacing: Theme.Spacing.sm) {
+            Button {
+                model.editorViewModel?.undo()
+            } label: {
+                Image(systemName: "arrow.uturn.backward")
+            }
+            .buttonStyle(CircularSecondaryButtonStyle(diameter: 26))
+            .disabled(!(model.editorViewModel?.canUndo ?? false))
+            .help("Отменить")
+
+            Button {
+                model.editorViewModel?.redo()
+            } label: {
+                Image(systemName: "arrow.uturn.forward")
+            }
+            .buttonStyle(CircularSecondaryButtonStyle(diameter: 26))
+            .disabled(!(model.editorViewModel?.canRedo ?? false))
+            .help("Повторить")
+
+            Button {
+                guard let exportViewModel = model.editorExportViewModel else { return }
+                if model.editorCheckExportAllowed() {
+                    Task { await exportViewModel.start() }
+                } else {
+                    model.editorOnExportBlocked()
+                }
+            } label: {
+                Text("Экспорт")
+            }
+            .buttonStyle(.qreataPrimary)
+            .fixedSize()
+            .disabled(isEditorExporting || model.editorExportViewModel == nil)
+        }
+    }
+
+    private var isEditorExporting: Bool {
+        if case .exporting = model.editorExportViewModel?.phase { return true }
+        return false
     }
 
     /// Trial-status capsule — hidden once licensed. Amber-tinted while expiring soon or

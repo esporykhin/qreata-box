@@ -29,7 +29,7 @@ struct EditorScreenView: View {
     var body: some View {
         Group {
             if let viewModel, let player {
-                EditorWindowView(viewModel: viewModel, player: player,
+                EditorWindowView(model: model, viewModel: viewModel, player: player,
                                  driveController: driveController,
                                  isExportAllowed: licenseController.isActionAllowed,
                                  checkExportAllowed: { licenseController.gateAllowed() },

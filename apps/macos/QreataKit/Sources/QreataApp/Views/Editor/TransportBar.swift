@@ -1,21 +1,46 @@
 import SwiftUI
 
-/// Floating pill transport control anchored under the preview: a back-to-start button,
-/// a big circular accent play/pause button, and a monospaced elapsed/total time
-/// readout. Split out of `EditorWindowView` — the play/pause binding, its Space
-/// shortcut, and the time formatting all moved verbatim; back-to-start is new (calls
-/// straight into `PlayerController.seek(toEdited:)`, same seek the timeline's own
-/// scrubbing uses).
+/// Transport row, docked directly above `TimelineView`: playback transport (back-to-
+/// start / play-pause / forward-to-end — Space shortcut on play/pause, carried over
+/// unchanged), a playback-speed menu (`PlayerController.playbackRate`), the current/
+/// total elapsed time, «Разделить»/«Удалить» (moved out of `TimelineView`'s old inline
+/// toolbar), and the timeline zoom slider (1×–4×, drives `TimelineView.timelineScale`).
+/// Replaces the old floating pill (formerly overlaid on the preview) — this now spans
+/// the editor's full width as a plain docked row.
 struct TransportBar: View {
     @ObservedObject var viewModel: EditorViewModel
     @ObservedObject var player: PlayerController
+    @Binding var selectedSegmentID: String?
+    @Binding var timelineScale: CGFloat
+
+    private static let speeds: [Float] = [1.0, 1.25, 1.5, 2.0]
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: Theme.Spacing.md) {
+            transportControls
+            speedMenu
+            timeReadout
+            Spacer(minLength: Theme.Spacing.md)
+            splitDeleteControls
+            Spacer(minLength: Theme.Spacing.md)
+            zoomSlider
+        }
+        .padding(.horizontal, Theme.Spacing.md)
+        .padding(.vertical, Theme.Spacing.sm)
+        .background(Theme.Light.surface)
+        .overlay(alignment: .top) {
+            Rectangle().fill(Theme.Light.line).frame(height: 1)
+        }
+    }
+
+    // MARK: - Transport
+
+    private var transportControls: some View {
+        HStack(spacing: 10) {
             Button {
                 player.seek(toEdited: 0)
             } label: {
-                Image(systemName: "gobackward")
+                Image(systemName: "backward.end.fill")
             }
             .buttonStyle(.qreataCircularSecondary)
             .help("В начало")
@@ -31,20 +56,114 @@ struct TransportBar: View {
             }
             .buttonStyle(.qreataCircularAccent)
             .keyboardShortcut(.space, modifiers: [])
+            .help(player.isPlaying ? "Пауза" : "Воспроизвести")
 
-            Text("\(formatTime(viewModel.playheadEdited)) / \(formatTime(viewModel.editedDuration))")
+            Button {
+                player.seek(toEdited: viewModel.editedDuration)
+            } label: {
+                Image(systemName: "forward.end.fill")
+            }
+            .buttonStyle(.qreataCircularSecondary)
+            .help("В конец")
+        }
+    }
+
+    // MARK: - Speed menu
+
+    private var speedMenu: some View {
+        Menu {
+            ForEach(Self.speeds, id: \.self) { speed in
+                Button {
+                    player.playbackRate = speed
+                } label: {
+                    if player.playbackRate == speed {
+                        Label(Self.speedLabel(speed), systemImage: "checkmark")
+                    } else {
+                        Text(Self.speedLabel(speed))
+                    }
+                }
+            }
+        } label: {
+            Text(Self.speedLabel(player.playbackRate))
                 .font(.system(size: 12, weight: .medium))
-                .monospacedDigit()
+                .foregroundStyle(Theme.Light.textPrimary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Theme.Light.panel)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
+                        .strokeBorder(Theme.Light.line, lineWidth: 1)
+                )
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Скорость воспроизведения")
+    }
+
+    private static func speedLabel(_ speed: Float) -> String {
+        speed == speed.rounded() ? "\(Int(speed))x" : String(format: "%.2gx", speed)
+    }
+
+    private var timeReadout: some View {
+        Text("\(formatTime(viewModel.playheadEdited)) / \(formatTime(viewModel.editedDuration))")
+            .font(.system(size: 12, weight: .medium))
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+    }
+
+    // MARK: - Split / delete (moved from `TimelineView`'s old toolbar)
+
+    private var splitDeleteControls: some View {
+        HStack(spacing: Theme.Spacing.sm) {
+            toolbarTextButton("Разделить", action: viewModel.splitAtPlayhead)
+            toolbarTextButton("Удалить", action: deleteSelectedSegment)
+                .disabled(!canDeleteSelectedSegment)
+        }
+    }
+
+    /// Compact toolbar action — smaller footprint than `SecondaryButtonStyle`, which is
+    /// sized for full-width menu-bar/record-setup buttons rather than an inline toolbar.
+    private func toolbarTextButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+        }
+        .buttonStyle(.plain)
+        .background(.quaternary)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+    }
+
+    private var canDeleteSelectedSegment: Bool {
+        guard let id = selectedSegmentID else { return false }
+        return viewModel.state.segments.count > 1 && viewModel.state.segments.contains { $0.id == id }
+    }
+
+    private func deleteSelectedSegment() {
+        guard let id = selectedSegmentID else { return }
+        let wasPlaying = player.isPlaying
+        if wasPlaying { player.pause() }
+        viewModel.deleteSegment(id: id)
+        player.seek(toEdited: min(viewModel.playheadEdited, viewModel.editedDuration))
+        if wasPlaying { player.play() }
+        selectedSegmentID = nil
+    }
+
+    // MARK: - Timeline zoom
+
+    private var zoomSlider: some View {
+        HStack(spacing: Theme.Spacing.sm) {
+            Image(systemName: "minus.magnifyingglass")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            Slider(value: $timelineScale, in: 1...4, step: 0.5)
+                .frame(width: 100)
+            Image(systemName: "plus.magnifyingglass")
+                .font(.system(size: 11))
                 .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(
-            Capsule(style: .continuous)
-                .fill(Theme.Light.surface)
-                .overlay(Capsule(style: .continuous).stroke(Theme.Light.line, lineWidth: 1))
-                .shadow(color: Theme.Light.shadowColor, radius: 16, y: 4)
-        )
     }
 
     private func formatTime(_ seconds: Double) -> String {

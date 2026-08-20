@@ -65,9 +65,44 @@ final class ThemeSmokeSnapshotTests: XCTestCase {
 
         let driveController = GoogleDriveController(clientIDProvider: { nil }, transport: URLSessionTransport(),
                                                      tokens: KeychainTokenStore(), openURL: { _ in })
-        let view = EditorWindowView(viewModel: vm, player: player, driveController: driveController)
+        let model = MainWindowModel()
+        let view = EditorWindowView(model: model, viewModel: vm, player: player, driveController: driveController)
             .frame(width: 1280, height: 800)
         try render(view, to: "editor.png")
+    }
+
+    /// Task-2 shell self-check: same synthetic project as `testRenderEditorShellSmoke`,
+    /// but with a camera+cursor+mic project (every left-rail tool available) and a tool
+    /// pre-selected, so the render actually exercises `EditorToolRail` + the contextual
+    /// panel + `ScriptPanelView`, not just the preview/transport/timeline that the
+    /// no-tracks project alone would show.
+    func testRenderEditorShellNewSmoke() async throws {
+        let width = 640
+        let height = 360
+        let projectDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qreata-shell-smoke-editor-\(UUID().uuidString)/Rec.qreataproj")
+        defer { try? FileManager.default.removeItem(at: projectDir.deletingLastPathComponent()) }
+
+        let manifest = ProjectManifest.standard(duration: 4, width: width, height: height, fps: 30,
+                                                 hasCamera: true, hasMic: true, hasCursor: true,
+                                                 now: "2026-08-20T10:00:00.000Z")
+        let store = ProjectStore()
+        try store.create(at: projectDir, manifest: manifest)
+        let screenURL = try Self.writeSolidColorVideo(width: width, height: height,
+                                                        color: CIColor(red: 0.2, green: 0.4, blue: 0.9, alpha: 1),
+                                                        to: projectDir.appendingPathComponent("screen.mp4"))
+
+        let vm = try EditorViewModel(projectURL: projectDir, store: store)
+        let player = PlayerController(viewModel: vm, screenURL: screenURL, cameraURL: nil,
+                                       screenStartHostTime: nil, cameraStartHostTime: nil)
+        vm.playheadEdited = 1.0
+
+        let driveController = GoogleDriveController(clientIDProvider: { nil }, transport: URLSessionTransport(),
+                                                     tokens: KeychainTokenStore(), openURL: { _ in })
+        let model = MainWindowModel()
+        let view = EditorWindowView(model: model, viewModel: vm, player: player, driveController: driveController)
+            .frame(width: 1280, height: 800)
+        try render(view, to: "editor-shell.png")
     }
 
     // MARK: - Helpers

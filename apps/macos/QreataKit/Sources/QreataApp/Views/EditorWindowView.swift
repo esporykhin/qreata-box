@@ -4,15 +4,27 @@ import RenderEngine
 import SwiftUI
 import Transcription
 
-/// Editor window content: layered preview, transport bar, and segment/zoom timeline on
-/// the left; the effects panel (background/video/zoom/camera/transcription/export)
-/// docked on the right. Autosaves the edit state every 2 seconds while open, and once
-/// more when it disappears.
+/// Editor window content — Tella-style shell: a left tool rail (`EditorToolRail`), an
+/// optional contextual panel (`EffectsPanelView`, 300pt, keyed by the selected
+/// `EditorTool`) between the rail and the preview, the layered preview + transport row +
+/// segment/zoom timeline in the center, and a closable right script panel
+/// (`ScriptPanelView`, 280pt) carrying the readable transcript. The old unified top bar
+/// (project name/undo/redo/«Экспорт», formerly `EditorToolbar`) is gone from this view —
+/// those controls now render in `MainTopBar` while `.editor` is active, fed by
+/// `model.editorViewModel`/`model.editorExportViewModel` (see `syncTopBarContext`).
+/// Autosaves the edit state every 2 seconds while open, and once more when it disappears.
 public struct EditorWindowView: View {
+    /// Written to (never observed) — publishes `viewModel`/`exportViewModel` up for
+    /// `MainTopBar` to render undo/redo/«Экспорт» from a sibling view in the tree; see
+    /// `MainWindowModel`'s doc comment on `editorViewModel`. A plain reference, not
+    /// `@ObservedObject`, since this view never re-renders off `model`'s own published
+    /// properties (e.g. `model.sheet`) — only off its own `viewModel`/`exportViewModel`.
+    let model: MainWindowModel
     @ObservedObject var viewModel: EditorViewModel
     @ObservedObject var player: PlayerController
     /// Owned here (not `EffectsPanelView`) so it survives the effects panel's own
-    /// re-renders, and so `EditorWindowView` can also drive `ExportSheetView` from it.
+    /// re-renders, and so `EditorWindowView` can also drive `ExportSheetView` from it —
+    /// and publish it to `model.editorExportViewModel` for `MainTopBar`.
     @StateObject private var exportViewModel: ExportViewModel
     /// Also owned here for the same reason. Started once, in `.task` below — background
     /// transcription must not block the editor from opening (see the
@@ -26,25 +38,40 @@ public struct EditorWindowView: View {
     /// the actual gate decision at tap time goes through `checkExportAllowed` instead, so a
     /// trial that expired since this view last rendered still blocks the export.
     let isExportAllowed: Bool
-    /// Re-checked (not the cached `isExportAllowed`) at the moment «Экспорт» is tapped, via
-    /// `LicenseController.gateAllowed()`, so a trial that expired mid-session is caught
-    /// immediately instead of waiting for this view to re-render.
+    /// Re-checked (not the cached `isExportAllowed`) at the moment «Экспорт» is tapped —
+    /// from `MainTopBar` now, not a button in this view — via `LicenseController.gateAllowed()`,
+    /// so a trial that expired mid-session is caught immediately. Published to
+    /// `model.editorCheckExportAllowed` (see `syncTopBarContext`).
     let checkExportAllowed: () -> Bool
     let onLicenseRequired: () -> Void
     /// Opens the settings sheet on the «Аккаунты» tab — wired to the export sheet's
     /// «Открыть настройки» button when Google Drive isn't connected yet.
     let onOpenDriveSettings: () -> Void
-    /// Set instead of calling `exportViewModel.start()` when a tap on «Экспорт» lands while
-    /// `isExportAllowed` is `false` — shows the blocked message in the export sheet instead
-    /// of starting an export. Reset whenever the sheet is dismissed.
+    /// Set instead of calling `exportViewModel.start()` when «Экспорт» is tapped (in
+    /// `MainTopBar`) while `isExportAllowed` is `false` — shows the blocked message in
+    /// the export sheet instead of starting an export. Reset whenever the sheet is
+    /// dismissed. Reached from `MainTopBar` via `model.editorOnExportBlocked`.
     @State private var exportBlocked = false
 
-    private static let autosaveInterval: Duration = .seconds(2)
+    /// Which rail tool's contextual panel is open — `nil` closes the panel entirely.
+    @State private var selectedTool: EditorTool?
+    /// Selected segment — shared between `TimelineView` (tap-to-select, delete-key
+    /// shortcut) and the transport row's «Удалить» button.
+    @State private var selectedSegmentID: String?
+    /// Timeline zoom factor (1–4), driven by the transport row's slider.
+    @State private var timelineScale: CGFloat = 1
+    /// `false` hides the right script panel; the preview's own toggle button reopens it.
+    @State private var isScriptPanelOpen = true
 
-    public init(viewModel: EditorViewModel, player: PlayerController,
+    private static let autosaveInterval: Duration = .seconds(2)
+    private static let contextualPanelWidth: CGFloat = 300
+    private static let scriptPanelWidth: CGFloat = 280
+
+    public init(model: MainWindowModel, viewModel: EditorViewModel, player: PlayerController,
                 driveController: GoogleDriveController,
                 isExportAllowed: Bool = true, checkExportAllowed: @escaping () -> Bool = { true },
                 onLicenseRequired: @escaping () -> Void = {}, onOpenDriveSettings: @escaping () -> Void = {}) {
+        self.model = model
         self.viewModel = viewModel
         self.player = player
         self.driveController = driveController
@@ -58,37 +85,20 @@ public struct EditorWindowView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            EditorToolbar(viewModel: viewModel, exportViewModel: exportViewModel,
-                         checkExportAllowed: checkExportAllowed, onExportBlocked: { exportBlocked = true })
+        HStack(spacing: 0) {
+            EditorToolRail(tools: availableTools, selection: $selectedTool)
 
-            HStack(spacing: 0) {
-                VStack(spacing: 0) {
-                    ZStack {
-                        Theme.Light.canvas
+            if let selectedTool {
+                contextualPanel(for: selectedTool)
+                    .frame(width: Self.contextualPanelWidth)
+            }
 
-                        PreviewPlayerView(viewModel: viewModel, player: player)
-                            .frame(minWidth: 480, minHeight: 270)
-                            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-                                    .stroke(Theme.Light.line, lineWidth: 1)
-                            )
-                            .shadow(color: Theme.Light.shadowColor, radius: 32, y: 12)
-                            .padding(28)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay(alignment: .bottom) {
-                        TransportBar(viewModel: viewModel, player: player)
-                            .padding(.bottom, Theme.Spacing.lg)
-                    }
+            centerColumn
 
-                    TimelineView(viewModel: viewModel, player: player)
-                }
-                .background(Theme.Light.background)
-
-                EffectsPanelView(viewModel: viewModel, transcription: transcriptionViewModel, player: player)
-                    .frame(width: 340)
+            if isScriptPanelOpen {
+                ScriptPanelView(transcription: transcriptionViewModel, editor: viewModel, player: player,
+                                 onClose: { isScriptPanelOpen = false })
+                    .frame(width: Self.scriptPanelWidth)
             }
         }
         .frame(minWidth: 900, minHeight: 600)
@@ -102,8 +112,18 @@ public struct EditorWindowView: View {
                 try? viewModel.saveIfNeeded()
             }
         }
+        .onAppear {
+            syncTopBarContext()
+        }
+        .onChange(of: viewModel.state) { _, _ in
+            syncTopBarContext()
+        }
+        .onChange(of: exportViewModel.phase) { _, _ in
+            syncTopBarContext()
+        }
         .onDisappear {
             try? viewModel.saveIfNeeded()
+            clearTopBarContextIfOwn()
         }
         .sheet(isPresented: exportSheetIsPresented) {
             ExportSheetView(viewModel: exportViewModel, driveController: driveController,
@@ -111,6 +131,106 @@ public struct EditorWindowView: View {
                             onLicenseRequired: onLicenseRequired,
                             onOpenDriveSettings: onOpenDriveSettings)
         }
+    }
+
+    // MARK: - Center column (preview + transport row + timeline)
+
+    private var centerColumn: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Theme.Light.canvas
+
+                PreviewPlayerView(viewModel: viewModel, player: player)
+                    .frame(minWidth: 480, minHeight: 270)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                            .stroke(Theme.Light.line, lineWidth: 1)
+                    )
+                    .shadow(color: Theme.Light.shadowColor, radius: 32, y: 12)
+                    .padding(28)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .topTrailing) {
+                if !isScriptPanelOpen {
+                    scriptPanelToggle
+                        .padding(Theme.Spacing.md)
+                }
+            }
+
+            TransportBar(viewModel: viewModel, player: player,
+                        selectedSegmentID: $selectedSegmentID, timelineScale: $timelineScale)
+
+            TimelineView(viewModel: viewModel, player: player,
+                        selectedSegmentID: $selectedSegmentID, timelineScale: $timelineScale)
+        }
+        .background(Theme.Light.background)
+    }
+
+    private var scriptPanelToggle: some View {
+        Button {
+            isScriptPanelOpen = true
+        } label: {
+            Image(systemName: "text.bubble")
+        }
+        .buttonStyle(.qreataCircularSecondary)
+        .help("Показать сценарий")
+    }
+
+    // MARK: - Contextual panel (left rail's selected tool)
+
+    private var availableTools: [EditorTool] {
+        EditorTool.available(hasCamera: viewModel.manifest.cameraFile != nil,
+                              hasCursor: viewModel.manifest.cursorFile != nil,
+                              hasMic: viewModel.manifest.micFile != nil)
+    }
+
+    private func contextualPanel(for tool: EditorTool) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(tool.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.Light.textPrimary)
+                Spacer()
+                Button {
+                    selectedTool = nil
+                } label: {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(.qreataCircularSecondary)
+                .help("Закрыть панель")
+            }
+            .padding(Theme.Spacing.md)
+
+            Rectangle().fill(Theme.Light.line).frame(height: 1)
+
+            EffectsPanelView(viewModel: viewModel, tool: tool)
+        }
+        .background(Theme.Light.surface)
+        .overlay(alignment: .trailing) {
+            Rectangle().fill(Theme.Light.line).frame(width: 1)
+        }
+    }
+
+    // MARK: - Top-bar context publishing (see `MainWindowModel.editorViewModel`)
+
+    private func syncTopBarContext() {
+        model.editorViewModel = viewModel
+        model.editorExportViewModel = exportViewModel
+        model.editorCheckExportAllowed = checkExportAllowed
+        model.editorOnExportBlocked = { exportBlocked = true }
+    }
+
+    /// Mirrors `EditorScreenView.clearTeardownIfOwn`: only clears when the model has
+    /// already navigated off `.editor` — a fast re-navigation into a different (or the
+    /// same) project has already published its own newer context, which must not be
+    /// clobbered here.
+    private func clearTopBarContextIfOwn() {
+        if case .editor = model.screen {
+            return
+        }
+        model.editorViewModel = nil
+        model.editorExportViewModel = nil
     }
 
     private var exportSheetIsPresented: Binding<Bool> {

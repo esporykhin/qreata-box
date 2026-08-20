@@ -2,19 +2,24 @@ import EditModel
 import SwiftUI
 
 /// Segment/zoom-region timeline: a time ruler, a zoom-badge row (`ZoomLane`) above a
-/// segment track (`SegmentLane`), a draggable playhead spanning both, and a small
-/// toolbar (split / delete / undo / redo). All pixel math is delegated to
-/// `TimelineGeometry`; this view wires the toolbar/ruler/playhead/toast and hosts the
-/// two lane subviews.
+/// segment track (`SegmentLane`), and a draggable playhead spanning both, all wrapped in
+/// a horizontal `ScrollView` so `timelineScale` (1–4, driven by the transport row's zoom
+/// slider) can widen the tracks past the visible viewport. All pixel math is delegated
+/// to `TimelineGeometry`; this view wires the ruler/playhead/toast and hosts the two lane
+/// subviews. The old inline toolbar (split/delete/undo/redo) is gone — undo/redo moved to
+/// `MainTopBar`, split/delete moved to the transport row (`TransportBar`) — but the
+/// keyboard shortcuts for all four stay wired here via `hiddenShortcuts`.
 public struct TimelineView: View {
     @ObservedObject var viewModel: EditorViewModel
     @ObservedObject var player: PlayerController
 
-    /// Locally-selected segment, used to enable/highlight the delete button and passed
-    /// down to `SegmentLane` as a binding — unlike zoom-region selection (needed by the
-    /// effects panel in Task 8), no other view depends on this, so it stays view-local
-    /// rather than living on the VM.
-    @State private var selectedSegmentID: String?
+    /// Selected segment — owned by `EditorWindowView` (not local `@State`) since the
+    /// transport row's «Удалить» button, a sibling view, also reads/acts on it.
+    @Binding var selectedSegmentID: String?
+    /// Timeline zoom factor (1–4), owned by `EditorWindowView` and driven by the
+    /// transport row's zoom slider — multiplies `TimelineGeometry`'s width so tracks can
+    /// scroll past the visible viewport instead of always fitting it exactly.
+    @Binding var timelineScale: CGFloat
 
     /// Rejection toast state, driven by `viewModel.rejectionSeq` — see `showRejectionToast`.
     @State private var toastMessage: String?
@@ -36,14 +41,16 @@ public struct TimelineView: View {
     /// both lanes' gestures (and the playhead) agree on the same origin.
     static let trackCoordinateSpace = "qreata.timelineTrack"
 
-    public init(viewModel: EditorViewModel, player: PlayerController) {
+    public init(viewModel: EditorViewModel, player: PlayerController,
+                selectedSegmentID: Binding<String?>, timelineScale: Binding<CGFloat>) {
         self.viewModel = viewModel
         self.player = player
+        _selectedSegmentID = selectedSegmentID
+        _timelineScale = timelineScale
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-            toolbar
             tracks
         }
         .padding(.horizontal, Theme.Spacing.md)
@@ -101,52 +108,8 @@ public struct TimelineView: View {
         }
     }
 
-    // MARK: - Toolbar
-
-    private var toolbar: some View {
-        HStack(spacing: Theme.Spacing.sm) {
-            toolbarTextButton("Разделить", action: viewModel.splitAtPlayhead)
-
-            toolbarTextButton("Удалить", action: deleteSelectedSegment)
-                .disabled(!canDeleteSelectedSegment)
-
-            Rectangle().fill(Theme.Light.line).frame(width: 1, height: 14)
-
-            Button {
-                viewModel.undo()
-            } label: {
-                Image(systemName: "arrow.uturn.backward")
-            }
-            .buttonStyle(CircularSecondaryButtonStyle(diameter: 22))
-            .disabled(!viewModel.canUndo)
-            .help("Отменить")
-
-            Button {
-                viewModel.redo()
-            } label: {
-                Image(systemName: "arrow.uturn.forward")
-            }
-            .buttonStyle(CircularSecondaryButtonStyle(diameter: 22))
-            .disabled(!viewModel.canRedo)
-            .help("Повторить")
-
-            Spacer()
-        }
-    }
-
-    /// Compact toolbar action — smaller footprint than `SecondaryButtonStyle`, which is
-    /// sized for full-width menu-bar/record-setup buttons rather than an inline toolbar.
-    private func toolbarTextButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 11, weight: .medium))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-        }
-        .buttonStyle(.plain)
-        .background(.quaternary)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
-    }
+    // MARK: - Selection helpers (used by `hiddenShortcuts`; the visible split/delete
+    // buttons now live in the transport row, `TransportBar`)
 
     private var canDeleteSelectedSegment: Bool {
         guard let id = selectedSegmentID else { return false }
@@ -165,21 +128,44 @@ public struct TimelineView: View {
 
     // MARK: - Tracks (ruler + zoom lane + segment lane + playhead)
 
+    /// Total content height for one row of tracks — fixed regardless of `timelineScale`
+    /// (only width scales).
+    private static var totalTracksHeight: CGFloat {
+        rulerHeight + rowSpacing + ZoomLane.badgeHeight + rowSpacing + SegmentLane.trackHeight
+    }
+
+    /// `outer` (an enclosing `GeometryReader`, unaffected by the `ScrollView` inside it)
+    /// captures the viewport's un-scaled available width; `timelineScale` (1–4, from the
+    /// transport row's zoom slider) multiplies it to produce the actual scrollable
+    /// content width passed into `TimelineGeometry`. At `timelineScale == 1` the content
+    /// exactly fills the viewport and nothing scrolls — identical to the pre-ScrollView
+    /// behavior.
     private var tracks: some View {
-        GeometryReader { proxy in
-            let geometry = TimelineGeometry(editedDuration: viewModel.editedDuration, width: proxy.size.width)
-            ZStack(alignment: .topLeading) {
-                VStack(alignment: .leading, spacing: Self.rowSpacing) {
-                    ruler(geometry: geometry)
-                    ZoomLane(viewModel: viewModel, player: player, geometry: geometry)
-                    SegmentLane(viewModel: viewModel, player: player, geometry: geometry, selectedSegmentID: $selectedSegmentID)
-                }
-                playheadLine(geometry: geometry, totalHeight: proxy.size.height)
+        GeometryReader { outer in
+            ScrollView(.horizontal, showsIndicators: true) {
+                trackContent(width: max(outer.size.width * timelineScale, outer.size.width))
             }
-            .coordinateSpace(name: Self.trackCoordinateSpace)
         }
-        .frame(height: Self.rulerHeight + Self.rowSpacing + ZoomLane.badgeHeight
-               + Self.rowSpacing + SegmentLane.trackHeight)
+        .frame(height: Self.totalTracksHeight)
+    }
+
+    /// The actual ruler/zoom-lane/segment-lane/playhead stack, at a fixed pixel `width`
+    /// (the scrollable content). `Self.trackCoordinateSpace` is established here, inside
+    /// the `ScrollView`'s content — `SegmentLane`/`ZoomLane`'s drag gestures report
+    /// positions relative to this view regardless of the current scroll offset, so
+    /// trim/scrub/tap gestures keep working unchanged after the `ScrollView` wrap.
+    private func trackContent(width: CGFloat) -> some View {
+        let geometry = TimelineGeometry(editedDuration: viewModel.editedDuration, width: width)
+        return ZStack(alignment: .topLeading) {
+            VStack(alignment: .leading, spacing: Self.rowSpacing) {
+                ruler(geometry: geometry)
+                ZoomLane(viewModel: viewModel, player: player, geometry: geometry)
+                SegmentLane(viewModel: viewModel, player: player, geometry: geometry, selectedSegmentID: $selectedSegmentID)
+            }
+            playheadLine(geometry: geometry, totalHeight: Self.totalTracksHeight)
+        }
+        .frame(width: width, height: Self.totalTracksHeight, alignment: .topLeading)
+        .coordinateSpace(name: Self.trackCoordinateSpace)
     }
 
     // MARK: - Ruler

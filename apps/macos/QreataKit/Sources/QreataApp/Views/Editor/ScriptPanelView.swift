@@ -2,33 +2,53 @@ import AppKit
 import Transcription
 import SwiftUI
 
-/// "Транскрипт" tab content: shows background-transcription progress while it runs, a
-/// scrollable timestamped segment list (clicking a segment seeks the preview's
-/// playhead) once done, an error message on failure, or a "no mic track" notice.
-/// `player` is used only to seek on tap — the panel doesn't otherwise drive playback.
-///
-/// Un-carded (no `qreataSectionCard()` wrapper) since this is now the sole content of
-/// its own tab (`EditorPanelTab.transcript`), not one card competing for space among
-/// several — giving the segment list the full tab width and height to breathe, per the
-/// user's report that transcription belonged on its own tab.
-struct TranscriptionSection: View {
+/// Right-hand script panel: readable per-segment transcript text. Clicking a segment
+/// seeks the preview's playhead (`player.seek(toEdited:)`). Strike-to-cut editing lands
+/// in Task 4 — this task only carries over `TranscriptionSection`'s content (progress
+/// states, copy-text, remove-fillers) into the new panel shell, closable via the header's
+/// × button (`onClose`); `EditorWindowView` owns a toggle button that reopens it.
+struct ScriptPanelView: View {
     @ObservedObject var transcription: TranscriptionViewModel
     @ObservedObject var editor: EditorViewModel
     let player: PlayerController
+    let onClose: () -> Void
+
     @State private var cleanupMessage: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.md) {
-            Theme.sectionHeader("Расшифровка", icon: "text.bubble")
-
-            if !transcription.hasMicTrack {
-                Text("Нет дорожки микрофона")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
-                content
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            Rectangle().fill(Theme.Light.line).frame(height: 1)
+            ScrollView {
+                VStack(alignment: .leading, spacing: Theme.Spacing.md) {
+                    if !transcription.hasMicTrack {
+                        Text("Нет дорожки микрофона")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        content
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(Theme.Spacing.md)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.Light.sidebar)
+    }
+
+    private var header: some View {
+        HStack {
+            Theme.sectionHeader("Сценарий", icon: "text.bubble")
+            Spacer()
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+            }
+            .buttonStyle(.qreataCircularSecondary)
+            .help("Закрыть панель сценария")
+        }
+        .padding(.horizontal, Theme.Spacing.md)
+        .padding(.vertical, Theme.Spacing.sm)
     }
 
     @ViewBuilder
@@ -49,10 +69,9 @@ struct TranscriptionSection: View {
             // `WhisperKitEngineLive.transcribe` reports progress(0.05) right away, then
             // doesn't move again until the CoreML pipeline has finished loading (0.4) —
             // model load, not decode, is what a first-run/cold-cache user actually waits
-            // on (see `WhisperKitEngineLive.defaultComputeOptions`). Below that threshold
-            // a determinate bar sitting still at 5% reads as frozen, so this shows an
-            // indeterminate spinner with a caption naming the load step instead; past it,
-            // a determinate bar tracks real decode progress.
+            // on. Below that threshold a determinate bar sitting still at 5% reads as
+            // frozen, so this shows an indeterminate spinner with a caption naming the
+            // load step instead; past it, a determinate bar tracks real decode progress.
             VStack(alignment: .leading, spacing: 6) {
                 if progress < 0.4 {
                     ProgressView()
@@ -70,28 +89,26 @@ struct TranscriptionSection: View {
 
         case .done(let transcript):
             VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(Array(transcript.segments.enumerated()), id: \.offset) { _, segment in
-                            Button {
-                                player.seek(toEdited: segment.start)
-                            } label: {
-                                HStack(alignment: .top, spacing: 8) {
-                                    Text(Self.formatTimestamp(segment.start))
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .foregroundStyle(.tertiary)
-                                    Text(segment.text)
-                                        .font(.caption)
-                                        .foregroundStyle(.primary)
-                                        .multilineTextAlignment(.leading)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array(transcript.segments.enumerated()), id: \.offset) { _, segment in
+                        Button {
+                            player.seek(toEdited: segment.start)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(Self.formatTimestamp(segment.start))
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(.tertiary)
+                                Text(segment.text)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(.primary)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
-                            .buttonStyle(.plain)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
+                        .buttonStyle(.plain)
                     }
                 }
-                .frame(maxHeight: 220)
 
                 HStack {
                     Button("Копировать текст", action: { copyFullText(transcript) })

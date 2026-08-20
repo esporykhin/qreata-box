@@ -33,6 +33,23 @@ import Recorder
 @MainActor
 public final class PlayerController: ObservableObject {
     @Published public private(set) var isPlaying: Bool = false
+    /// Uniform playback rate applied to every player (screen/camera/mic) — never a
+    /// per-track rate. Uniformity is what preserves the session-time canon documented
+    /// above: every track's file-time-per-session-second scales by the same factor, so
+    /// `leadIn`/segment-mapping math (this header, `Timeline.sourceTime(forEdited:)`) is
+    /// completely unaffected by the value — only how fast file time elapses while
+    /// playing changes, not the mapping itself. Applied at `play()` time via
+    /// `playImmediately(atRate:)`; live-updated on every currently-playing player when
+    /// changed mid-playback (`didSet`) so a speed change takes effect immediately
+    /// instead of waiting for the next `play()`. Seeking/pausing logic is untouched.
+    @Published public var playbackRate: Float = 1.0 {
+        didSet {
+            guard isPlaying else { return }
+            screenPlayer.rate = playbackRate
+            cameraPlayer?.rate = playbackRate
+            micPlayer?.rate = playbackRate
+        }
+    }
 
     public let screenPlayer: AVPlayer
     public let cameraPlayer: AVPlayer?
@@ -234,7 +251,7 @@ public final class PlayerController: ObservableObject {
                     duration: cameraDuration, label: "camera", generation: generation)
         seekThenPlay(micPlayer, toSessionSource: sessionSource, leadIn: micLeadIn,
                     duration: micDuration, label: "mic", generation: generation)
-        screenPlayer.play()
+        screenPlayer.playImmediately(atRate: playbackRate)
         startDiagnosticsTimer()
     }
 
@@ -260,7 +277,7 @@ public final class PlayerController: ObservableObject {
                 if clamped.exhausted {
                     FileLog.log("PlayerController.seekThenPlay: \(label) content exhausted at \(clamped.fileTime)s (duration=\(duration.map { String($0) } ?? "unknown")), holding last frame — not calling playImmediately")
                 } else {
-                    player?.playImmediately(atRate: 1.0)
+                    player?.playImmediately(atRate: self.playbackRate)
                     FileLog.log("PlayerController.seekThenPlay: \(label) seek completion finished=\(finished), called playImmediately")
                 }
                 if label == "camera" {
