@@ -1,0 +1,386 @@
+import Foundation
+import CloudUpload
+
+/// Google Drive connection state surfaced to the «Аккаунты» settings tab.
+public enum ConnectionState: Equatable {
+    case disconnected
+    case connecting
+    case connected(email: String)
+    case missingClientID
+}
+
+/// Upload progress surfaced to the export sheet.
+public enum UploadProgress: Equatable {
+    case running(Double)
+    case done(link: String)
+    case failed(String)
+}
+
+/// The persisted OAuth token payload, stored as a single JSON blob in Keychain.
+public struct StoredTokens: Codable, Equatable {
+    public var access: String
+    public var refresh: String
+    public var expiryDate: Date
+    public var email: String
+
+    public init(access: String, refresh: String, expiryDate: Date, email: String) {
+        self.access = access
+        self.refresh = refresh
+        self.expiryDate = expiryDate
+        self.email = email
+    }
+}
+
+/// Abstracts token persistence so `GoogleDriveController` is testable without touching
+/// the real Keychain. `KeychainTokenStore` is the live conformance.
+public protocol TokenStoring {
+    func save(_ tokens: StoredTokens) throws
+    func load() -> StoredTokens?
+    func delete()
+}
+
+/// Russian, user-facing failure reasons raised by the live OAuth/upload helpers below.
+private enum GoogleDriveError: LocalizedError {
+    case authorizationFailed
+    case tokenExchangeFailed
+    case refreshFailed
+    case emailFailed
+    case permissionFailed
+    case linkFailed
+    case fileUnreadable
+    case uploadInitFailed
+    case uploadFailedAfterRetries
+
+    var errorDescription: String? {
+        switch self {
+        case .authorizationFailed: return "Не удалось авторизоваться в Google"
+        case .tokenExchangeFailed: return "Не удалось получить токен доступа"
+        case .refreshFailed: return "Сессия истекла. Подключите аккаунт заново."
+        case .emailFailed: return "Не удалось получить email аккаунта"
+        case .permissionFailed: return "Не удалось выставить доступ к файлу"
+        case .linkFailed: return "Не удалось получить ссылку на файл"
+        case .fileUnreadable: return "Не удалось прочитать файл"
+        case .uploadInitFailed: return "Не удалось начать загрузку"
+        case .uploadFailedAfterRetries: return "Не удалось загрузить файл"
+        }
+    }
+}
+
+/// Drives the whole Google Drive integration: OAuth connect/disconnect and resumable
+/// upload, on top of the pure `CloudUpload` module. The interactive OAuth step (opening
+/// a browser, waiting for the loopback redirect) is injected via `authorizer` so
+/// `connect()` is fully testable with fakes — the live default performs
+/// PKCE → `LoopbackServer.start` → open browser URL via `openURL` → `awaitRedirect` →
+/// `OAuthFlow.parseRedirect`.
+@MainActor
+public final class GoogleDriveController: ObservableObject {
+    @Published public private(set) var connectionState: ConnectionState
+    @Published public private(set) var upload: UploadProgress?
+
+    /// Maximum number of retries for a single chunk on a retriable (5xx) failure.
+    private static let maxChunkRetryAttempts = 3
+
+    private let clientIDProvider: () -> String?
+    private let transport: HTTPTransport
+    private let tokens: TokenStoring
+    private let openURL: (URL) -> Void
+    private let authorizer: (String, String, String, @escaping (URL) -> Void) async throws -> (code: String, redirectURI: String)
+    private let retryDelay: (Int) async -> Void
+
+    /// Production entry point: live loopback OAuth, no test seams exposed.
+    public convenience init(
+        clientIDProvider: @escaping () -> String?,
+        transport: HTTPTransport,
+        tokens: TokenStoring,
+        openURL: @escaping (URL) -> Void
+    ) {
+        self.init(
+            clientIDProvider: clientIDProvider,
+            transport: transport,
+            tokens: tokens,
+            openURL: openURL,
+            authorizer: GoogleDriveController.liveAuthorize,
+            retryDelay: GoogleDriveController.liveRetryDelay
+        )
+    }
+
+    /// Test/DI entry point: `authorizer` replaces the browser+loopback interaction,
+    /// `retryDelay` replaces the real backoff sleep.
+    init(
+        clientIDProvider: @escaping () -> String?,
+        transport: HTTPTransport,
+        tokens: TokenStoring,
+        openURL: @escaping (URL) -> Void,
+        authorizer: @escaping (String, String, String, @escaping (URL) -> Void) async throws -> (code: String, redirectURI: String),
+        retryDelay: @escaping (Int) async -> Void
+    ) {
+        self.clientIDProvider = clientIDProvider
+        self.transport = transport
+        self.tokens = tokens
+        self.openURL = openURL
+        self.authorizer = authorizer
+        self.retryDelay = retryDelay
+        if let stored = tokens.load() {
+            self.connectionState = .connected(email: stored.email)
+        } else {
+            self.connectionState = .disconnected
+        }
+    }
+
+    // MARK: - Connect / disconnect
+
+    /// Runs the full PKCE + loopback-redirect OAuth dance (via `authorizer`), exchanges
+    /// the resulting code for tokens, fetches the account email, and persists tokens.
+    public func connect() async {
+        guard let clientID = clientIDProvider(), !clientID.isEmpty else {
+            connectionState = .missingClientID
+            return
+        }
+        connectionState = .connecting
+
+        let verifier = PKCE.generateVerifier()
+        let challenge = PKCE.challenge(for: verifier)
+        let state = PKCE.generateVerifier()
+
+        do {
+            let (code, redirectURI) = try await authorizer(clientID, challenge, state, openURL)
+            let config = OAuthConfig(clientID: clientID, redirectURI: redirectURI)
+            let request = OAuthFlow.tokenRequest(config: config, code: code, verifier: verifier)
+            let (status, body, _) = try await transport.send(request, body: nil)
+            guard status == 200, let token = TokenResponse.parse(body), let refresh = token.refreshToken else {
+                connectionState = .disconnected
+                return
+            }
+            let email = try await fetchEmail(accessToken: token.accessToken)
+            let stored = StoredTokens(
+                access: token.accessToken,
+                refresh: refresh,
+                expiryDate: Date().addingTimeInterval(TimeInterval(token.expiresIn)),
+                email: email
+            )
+            try? tokens.save(stored)
+            connectionState = .connected(email: email)
+        } catch {
+            connectionState = .disconnected
+        }
+    }
+
+    /// Deletes the stored tokens and returns to `.disconnected`.
+    public func disconnect() {
+        tokens.delete()
+        connectionState = .disconnected
+        upload = nil
+    }
+
+    // MARK: - Upload
+
+    /// Uploads `url` (read in 8 MiB chunks, never fully loaded into memory) as `name`,
+    /// then sets anyone-reader permission and fetches `webViewLink`. Publishes progress
+    /// via `upload`. Cooperatively cancellable: cancel the enclosing `Task` to abort —
+    /// this publishes `.failed("Отменено")`.
+    public func uploadFile(at url: URL, name: String) async {
+        guard let clientID = clientIDProvider(), !clientID.isEmpty else {
+            connectionState = .missingClientID
+            return
+        }
+        guard let stored = tokens.load() else {
+            upload = .failed("Аккаунт не подключён")
+            return
+        }
+
+        upload = .running(0)
+
+        do {
+            var accessToken = try await validAccessToken(from: stored, clientID: clientID)
+
+            guard let fileSize = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int else {
+                throw GoogleDriveError.fileUnreadable
+            }
+
+            let initRequest = ResumableUpload.initRequest(accessToken: accessToken, fileName: name, mimeType: mimeType(for: url))
+            let (initStatus, _, initHeaders) = try await transport.send(initRequest, body: nil)
+            guard initStatus == 200,
+                  let location = headerValue(initHeaders, "Location"),
+                  let sessionURL = URL(string: location) else {
+                throw GoogleDriveError.uploadInitFailed
+            }
+
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+
+            var offset = 0
+            var fileID: String?
+
+            while fileID == nil {
+                if Task.isCancelled {
+                    upload = .failed("Отменено")
+                    return
+                }
+                try handle.seek(toOffset: UInt64(offset))
+                let chunk = handle.readData(ofLength: ResumableUpload.chunkSize)
+                guard !chunk.isEmpty else { break }
+
+                var attempt = 0
+                var refreshedForChunk = false
+
+                chunkLoop: while true {
+                    if Task.isCancelled {
+                        upload = .failed("Отменено")
+                        return
+                    }
+                    let chunkRequest = ResumableUpload.chunkRequest(sessionURL: sessionURL, chunk: chunk, offset: offset, total: fileSize)
+                    let (status, body, headers) = try await transport.send(chunkRequest, body: chunk)
+                    let outcome = ResumableUpload.interpret(status: status, headers: headers, body: body, sentUpTo: offset + chunk.count)
+
+                    switch outcome {
+                    case .continueFrom(let next):
+                        offset = next
+                        upload = .running(Double(offset) / Double(fileSize))
+                        break chunkLoop
+                    case .done(let id):
+                        fileID = id
+                        break chunkLoop
+                    case .needsAuthRefresh:
+                        guard !refreshedForChunk else { throw GoogleDriveError.refreshFailed }
+                        refreshedForChunk = true
+                        accessToken = try await refreshAndPersist(stored: stored, clientID: clientID)
+                    case .retrySameChunk:
+                        attempt += 1
+                        guard attempt <= Self.maxChunkRetryAttempts else {
+                            throw GoogleDriveError.uploadFailedAfterRetries
+                        }
+                        await retryDelay(attempt)
+                    case .failed(let message):
+                        upload = .failed(message)
+                        return
+                    }
+                }
+            }
+
+            guard let finalFileID = fileID else {
+                throw GoogleDriveError.uploadFailedAfterRetries
+            }
+
+            try await setAnyoneReaderPermission(fileID: finalFileID, accessToken: accessToken)
+            let link = try await fetchWebViewLink(fileID: finalFileID, accessToken: accessToken)
+            upload = .done(link: link)
+        } catch is CancellationError {
+            upload = .failed("Отменено")
+        } catch let error as LocalizedError {
+            upload = .failed(error.errorDescription ?? "Ошибка загрузки")
+        } catch {
+            upload = .failed("Ошибка загрузки")
+        }
+    }
+
+    // MARK: - Token refresh
+
+    private func validAccessToken(from stored: StoredTokens, clientID: String) async throws -> String {
+        if stored.expiryDate > Date() {
+            return stored.access
+        }
+        return try await refreshAndPersist(stored: stored, clientID: clientID)
+    }
+
+    private func refreshAndPersist(stored: StoredTokens, clientID: String) async throws -> String {
+        // `redirectURI` is irrelevant to a refresh-token grant (see OAuthFlow.refreshRequest).
+        let config = OAuthConfig(clientID: clientID, redirectURI: "")
+        let request = OAuthFlow.refreshRequest(config: config, refreshToken: stored.refresh)
+        let (status, body, _) = try await transport.send(request, body: nil)
+        guard status == 200, let token = TokenResponse.parse(body) else {
+            throw GoogleDriveError.refreshFailed
+        }
+        let updated = StoredTokens(
+            access: token.accessToken,
+            refresh: token.refreshToken ?? stored.refresh,
+            expiryDate: Date().addingTimeInterval(TimeInterval(token.expiresIn)),
+            email: stored.email
+        )
+        try? tokens.save(updated)
+        return token.accessToken
+    }
+
+    // MARK: - Drive API calls
+
+    private func fetchEmail(accessToken: String) async throws -> String {
+        var request = URLRequest(url: URL(string: "https://www.googleapis.com/drive/v3/about?fields=user")!)
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        let (status, body, _) = try await transport.send(request, body: nil)
+        guard status == 200,
+              let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let user = json["user"] as? [String: Any],
+              let email = user["emailAddress"] as? String else {
+            throw GoogleDriveError.emailFailed
+        }
+        return email
+    }
+
+    private func setAnyoneReaderPermission(fileID: String, accessToken: String) async throws {
+        var request = URLRequest(url: URL(string: "https://www.googleapis.com/drive/v3/files/\(fileID)/permissions")!)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json; charset=UTF-8", forHTTPHeaderField: "Content-Type")
+        let body = try JSONSerialization.data(withJSONObject: ["role": "reader", "type": "anyone"])
+        let (status, _, _) = try await transport.send(request, body: body)
+        guard status == 200 || status == 201 else {
+            throw GoogleDriveError.permissionFailed
+        }
+    }
+
+    private func fetchWebViewLink(fileID: String, accessToken: String) async throws -> String {
+        var request = URLRequest(url: URL(string: "https://www.googleapis.com/drive/v3/files/\(fileID)?fields=webViewLink")!)
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        let (status, body, _) = try await transport.send(request, body: nil)
+        guard status == 200,
+              let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let link = json["webViewLink"] as? String else {
+            throw GoogleDriveError.linkFailed
+        }
+        return link
+    }
+
+    // MARK: - Helpers
+
+    private func mimeType(for url: URL) -> String {
+        switch url.pathExtension.lowercased() {
+        case "mov": return "video/quicktime"
+        default: return "video/mp4"
+        }
+    }
+
+    private func headerValue(_ headers: [String: String], _ name: String) -> String? {
+        if let value = headers[name] { return value }
+        return headers.first { $0.key.caseInsensitiveCompare(name) == .orderedSame }?.value
+    }
+
+    // MARK: - Live OAuth authorizer
+
+    /// Live default `authorizer`: starts a one-shot loopback listener, opens the
+    /// authorization URL in the user's browser, waits for the redirect, and parses out
+    /// the authorization code. Returns the code plus the loopback redirect URI actually
+    /// used (needed to build a matching token-exchange request).
+    private static func liveAuthorize(
+        clientID: String,
+        challenge: String,
+        state: String,
+        openURL: @escaping (URL) -> Void
+    ) async throws -> (code: String, redirectURI: String) {
+        let server = LoopbackServer()
+        let port = try await server.start()
+        let redirectURI = "http://127.0.0.1:\(port)"
+        let config = OAuthConfig(clientID: clientID, redirectURI: redirectURI)
+        let authorizationURL = OAuthFlow.authorizationURL(config: config, challenge: challenge, state: state)
+        openURL(authorizationURL)
+        let requestLine = await server.awaitRedirect()
+        server.stop()
+        guard let code = OAuthFlow.parseRedirect(requestLine: requestLine, expectedState: state) else {
+            throw GoogleDriveError.authorizationFailed
+        }
+        return (code, redirectURI)
+    }
+
+    private static func liveRetryDelay(_ attempt: Int) async {
+        let capped = min(attempt, 5)
+        try? await Task.sleep(nanoseconds: UInt64(capped) * 500_000_000)
+    }
+}

@@ -48,6 +48,6 @@ let package = Package(
         .testTarget(name: "TranscriptionTests", dependencies: ["Transcription", "EditModel"]),
         .testTarget(name: "LicensingTests", dependencies: ["Licensing"]),
         .testTarget(name: "CloudUploadTests", dependencies: ["CloudUpload"]),
-        .testTarget(name: "QreataAppTests", dependencies: ["QreataApp"])
+        .testTarget(name: "QreataAppTests", dependencies: ["QreataApp", "CloudUpload"])
     ]
 )
