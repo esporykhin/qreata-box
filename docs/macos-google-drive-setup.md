@@ -53,43 +53,61 @@ GoogleDriveController это переживает штатно (`.connected` п�
 - **Application type**: `Desktop app`.
 - **Name**: `Qreata macOS` (произвольно).
 - Создать → скопировать **Client ID** (вида
-  `1234567890-abc...xyz.apps.googleusercontent.com`). **Client Secret** не нужен — поток
-  использует PKCE, а не client secret (native/desktop-приложение не может безопасно
-  хранить secret).
+  `1234567890-abc...xyz.apps.googleusercontent.com`) **и Client Secret**.
+
+### Client Secret — нужен, несмотря на PKCE
+
+Поток использует PKCE (native/desktop-приложение не может безопасно хранить secret), но
+Google's token endpoint всё равно **требует** параметр `client_secret` при обмене
+authorization code (и при refresh) для клиентов типа `Desktop app` — даже когда запрос
+уже содержит `code_verifier`. Без него `POST /token` вернёт `invalid_client`. Важно:
+Google не считает это значение секретным для installed-приложений (в отличие от web-
+клиентов) — но обязателен как параметр запроса, поэтому Qreata его отправляет, если он
+задан (см. `OAuthConfig.clientSecret` в `Sources/CloudUpload/OAuthFlow.swift`).
+
+Скопировать Client Secret там же, на экране создания OAuth client ID (или **Credentials
+→ [твой Desktop-клиент] → Client secret** позже).
 
 Redirect URI настраивать не нужно: приложение поднимает одноразовый HTTP-listener на
 `http://127.0.0.1:<случайный порт>` (`LoopbackServer`) и передаёт этот URI в каждом
 запросе на авторизацию — Google Desktop-app клиенты разрешают произвольный `127.0.0.1`
 редирект без явной регистрации.
 
-## 4. Куда вставить Client ID
+## 4. Куда вставить Client ID и Client Secret
 
-Два варианта, оба поддерживаются одним и тем же `clientIDProvider` в `AppDelegate`
-(`Sources/QreataApp/Views/Launcher/AppDelegate.swift`) — настройка пользователя всегда
-имеет приоритет над зашитым в бандл значением:
+Оба значения независимо поддерживаются той же парой провайдеров в `AppDelegate`
+(`Sources/QreataApp/Views/Launcher/AppDelegate.swift`, `clientIDProvider` +
+`clientSecretProvider`) — настройка пользователя всегда имеет приоритет над зашитым в
+бандл значением. Client Secret необязателен: если он не задан ни в одном источнике,
+`OAuthFlow` просто не включает `client_secret` в запрос (и обмен кода/refresh с реальным
+Google Desktop-клиентом упадёт с `invalid_client` — см. выше).
 
 ### Вариант А — Настройки → Аккаунты (рекомендуется для тестирования)
 
-Qreata → **Настройки… (⌘,) → Аккаунты** → вставить Client ID в поле «Client ID» →
-нажать «Подключить Google Диск». Значение хранится в `UserDefaults`
-(`settings.googleClientID`, класс `AppSettings`), только на этом Маке.
+Qreata → **Настройки… (⌘,) → Аккаунты** → вставить значения в поля «Client ID» и
+«Client Secret» → нажать «Подключить Google Диск». Оба хранятся в `UserDefaults`
+(`settings.googleClientID` / `settings.googleClientSecret`, класс `AppSettings`), только
+на этом Маке.
 
 ### Вариант Б — зашить в сборку (для дистрибутива)
 
-`scripts/make-app.sh` кладёт в `Info.plist` ключ `QreataGoogleClientID` с пустой строкой
-по умолчанию. Перед сборкой релиза — заполнить его настоящим Client ID:
+`scripts/make-app.sh` кладёт в `Info.plist` ключи `QreataGoogleClientID` и
+`QreataGoogleClientSecret` с пустой строкой по умолчанию. Перед сборкой релиза —
+заполнить их настоящими значениями:
 
 ```xml
 <key>QreataGoogleClientID</key>
 <string>1234567890-abc...xyz.apps.googleusercontent.com</string>
+<key>QreataGoogleClientSecret</key>
+<string>GOCSPX-...</string>
 ```
 
-(правь `scripts/make-app.sh` или подставляй значение отдельным шагом сборки — секрет
-здесь не хранится, Client ID для Desktop-приложений не является секретным значением).
+(правь `scripts/make-app.sh` или подставляй значения отдельным шагом сборки).
 
-Если оба источника пусты — состояние подключения `.missingClientID`: вкладка
-«Аккаунты» и окно экспорта показывают «Укажите Client ID в настройках» вместо кнопки
-подключения/загрузки.
+Если Client ID пуст в обоих источниках — состояние подключения `.missingClientID`:
+вкладка «Аккаунты» и окно экспорта показывают «Укажите Client ID в настройках» вместо
+кнопки подключения/загрузки. Client Secret такой проверки не имеет — его отсутствие
+проявится позже, конкретной ошибкой `invalid_client` от Google при первом обмене кода.
 
 ## 5. Где хранятся токены
 

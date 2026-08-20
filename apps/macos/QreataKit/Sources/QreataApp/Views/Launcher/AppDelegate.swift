@@ -97,6 +97,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let trimmed = bundled?.trimmingCharacters(in: .whitespacesAndNewlines)
                 return (trimmed?.isEmpty ?? true) ? nil : trimmed
             },
+            // Same override-then-bundled-fallback resolution as the Client ID above.
+            // Google requires `client_secret` in the token/refresh exchange for
+            // Desktop-type OAuth clients even with PKCE — see
+            // docs/macos-google-drive-setup.md §3.
+            clientSecretProvider: {
+                if let override = AppSettings().googleClientSecret {
+                    return override
+                }
+                let bundled = Bundle.main.infoDictionary?["QreataGoogleClientSecret"] as? String
+                let trimmed = bundled?.trimmingCharacters(in: .whitespacesAndNewlines)
+                return (trimmed?.isEmpty ?? true) ? nil : trimmed
+            },
             transport: URLSessionTransport(),
             tokens: KeychainTokenStore(),
             openURL: { NSWorkspace.shared.open($0) }

@@ -5,10 +5,16 @@ public struct OAuthConfig: Equatable {
     public var clientID: String
     /// Loopback redirect URI, e.g. "http://127.0.0.1:PORT".
     public var redirectURI: String
+    /// Google requires `client_secret` in the token/refresh request bodies for
+    /// "Desktop app" OAuth clients even though PKCE is used and the value isn't treated
+    /// as confidential for installed apps — see docs/macos-google-drive-setup.md §3.
+    /// `nil` when the user/bundle hasn't supplied one; omitted from request bodies then.
+    public var clientSecret: String?
 
-    public init(clientID: String, redirectURI: String) {
+    public init(clientID: String, redirectURI: String, clientSecret: String? = nil) {
         self.clientID = clientID
         self.redirectURI = redirectURI
+        self.clientSecret = clientSecret
     }
 }
 
@@ -50,22 +56,26 @@ public enum OAuthFlow {
 
     /// Builds the POST request that exchanges an authorization code for tokens.
     public static func tokenRequest(config: OAuthConfig, code: String, verifier: String) -> URLRequest {
-        formEncodedRequest(params: [
+        var params: [String: String] = [
             "client_id": config.clientID,
             "redirect_uri": config.redirectURI,
             "code": code,
             "code_verifier": verifier,
             "grant_type": "authorization_code"
-        ])
+        ]
+        if let clientSecret = config.clientSecret { params["client_secret"] = clientSecret }
+        return formEncodedRequest(params: params)
     }
 
     /// Builds the POST request that exchanges a refresh token for a new access token.
     public static func refreshRequest(config: OAuthConfig, refreshToken: String) -> URLRequest {
-        formEncodedRequest(params: [
+        var params: [String: String] = [
             "client_id": config.clientID,
             "refresh_token": refreshToken,
             "grant_type": "refresh_token"
-        ])
+        ]
+        if let clientSecret = config.clientSecret { params["client_secret"] = clientSecret }
+        return formEncodedRequest(params: params)
     }
 
     private static func extractRequestTarget(from requestLine: String) -> String? {

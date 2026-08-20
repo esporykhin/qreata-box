@@ -8,17 +8,34 @@ private final class FakeTransport: HTTPTransport, @unchecked Sendable {
         let body: Data?
     }
 
+    /// A queued transport outcome: either a normal (status, body, headers) response, or
+    /// an error thrown from `send` — used to simulate real network drops (`URLError`),
+    /// which never reach `ResumableUpload.interpret` since there's no HTTP response.
+    enum Step {
+        case response(Int, Data, [String: String])
+        case error(Error)
+    }
+
     private(set) var calls: [Call] = []
-    private var responses: [(Int, Data, [String: String])]
+    private var steps: [Step]
 
     init(responses: [(Int, Data, [String: String])]) {
-        self.responses = responses
+        self.steps = responses.map { .response($0.0, $0.1, $0.2) }
+    }
+
+    init(steps: [Step]) {
+        self.steps = steps
     }
 
     func send(_ request: URLRequest, body: Data?) async throws -> (Int, Data, [String: String]) {
         calls.append(Call(request: request, body: body))
-        guard !responses.isEmpty else { return (500, Data(), [:]) }
-        return responses.removeFirst()
+        guard !steps.isEmpty else { return (500, Data(), [:]) }
+        switch steps.removeFirst() {
+        case .response(let status, let responseBody, let headers):
+            return (status, responseBody, headers)
+        case .error(let error):
+            throw error
+        }
     }
 }
 
@@ -229,6 +246,30 @@ final class GoogleDriveControllerTests: XCTestCase {
         XCTAssertEqual(delayCalls, 2)
     }
 
+    func testUploadRetriesOnTransientNetworkErrorThenSucceeds() async throws {
+        let tempURL = try makeTempFile()
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        let stored = StoredTokens(access: "acc", refresh: "ref", expiryDate: Date().addingTimeInterval(3600), email: "me@example.com")
+        let initHeaders = ["Location": "https://www.googleapis.com/upload/drive/v3/files?upload_id=xyz"]
+        let doneJSON = Data("{\"id\":\"file123\"}".utf8)
+        let linkJSON = Data("{\"webViewLink\":\"https://drive.google.com/file123\"}".utf8)
+        let transport = FakeTransport(steps: [
+            .response(200, Data(), initHeaders),
+            .error(URLError(.networkConnectionLost)),
+            .error(URLError(.networkConnectionLost)),
+            .response(200, doneJSON, [:]),
+            .response(200, Data(), [:]),
+            .response(200, linkJSON, [:])
+        ])
+        var delayCalls = 0
+        let controller = makeController(transport: transport, tokens: FakeTokenStore(initial: stored), retryDelay: { _ in delayCalls += 1 })
+
+        await controller.uploadFile(at: tempURL, name: "clip.mp4")
+
+        XCTAssertEqual(controller.upload, .done(link: "https://drive.google.com/file123"))
+        XCTAssertEqual(delayCalls, 2)
+    }
+
     func testUploadFailsAfterExceedingRetryAttempts() async throws {
         let tempURL = try makeTempFile()
         defer { try? FileManager.default.removeItem(at: tempURL) }
@@ -382,6 +423,33 @@ final class GoogleDriveControllerTests: XCTestCase {
         // Keychain persistence failed (best-effort logged, not surfaced as a failure).
         XCTAssertEqual(controller.upload, .done(link: "https://drive.google.com/file123"))
         XCTAssertEqual(tokens.stored?.access, "old-acc")
+    }
+
+    // MARK: - post-upload calls (permission/webViewLink) re-auth on 401
+
+    func testPermissionCallRefreshesOnceOn401ThenRetriesSucceeds() async throws {
+        let tempURL = try makeTempFile()
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        let stored = StoredTokens(access: "acc", refresh: "ref", expiryDate: Date().addingTimeInterval(3600), email: "me@example.com")
+        let tokens = FakeTokenStore(initial: stored)
+        let initHeaders = ["Location": "https://www.googleapis.com/upload/drive/v3/files?upload_id=xyz"]
+        let doneJSON = Data("{\"id\":\"file123\"}".utf8)
+        let refreshJSON = Data("{\"access_token\":\"new-acc\",\"expires_in\":3600}".utf8)
+        let linkJSON = Data("{\"webViewLink\":\"https://drive.google.com/file123\"}".utf8)
+        let transport = FakeTransport(responses: [
+            (200, Data(), initHeaders),
+            (200, doneJSON, [:]),
+            (401, Data(), [:]),      // permission call rejected (token expired mid-upload)
+            (200, refreshJSON, [:]), // single reauth refresh
+            (200, Data(), [:]),      // permission retry succeeds
+            (200, linkJSON, [:])     // webViewLink
+        ])
+        let controller = makeController(transport: transport, tokens: tokens)
+
+        await controller.uploadFile(at: tempURL, name: "clip.mp4")
+
+        XCTAssertEqual(controller.upload, .done(link: "https://drive.google.com/file123"))
+        XCTAssertEqual(tokens.stored?.access, "new-acc")
     }
 
     // MARK: - file read failure

@@ -64,6 +64,30 @@ final class OAuthFlowTests: XCTestCase {
         XCTAssertEqual(params["grant_type"], "refresh_token")
     }
 
+    // MARK: - client_secret (required by Google for Desktop-type OAuth clients)
+
+    func testTokenRequestOmitsClientSecretWhenNotConfigured() {
+        let request = OAuthFlow.tokenRequest(config: config, code: "auth-code", verifier: "verifier-value")
+        XCTAssertNil(formParams(from: request)["client_secret"])
+    }
+
+    func testTokenRequestIncludesClientSecretWhenConfigured() {
+        let withSecret = OAuthConfig(clientID: config.clientID, redirectURI: config.redirectURI, clientSecret: "shh-secret")
+        let request = OAuthFlow.tokenRequest(config: withSecret, code: "auth-code", verifier: "verifier-value")
+        XCTAssertEqual(formParams(from: request)["client_secret"], "shh-secret")
+    }
+
+    func testRefreshRequestOmitsClientSecretWhenNotConfigured() {
+        let request = OAuthFlow.refreshRequest(config: config, refreshToken: "refresh-value")
+        XCTAssertNil(formParams(from: request)["client_secret"])
+    }
+
+    func testRefreshRequestIncludesClientSecretWhenConfigured() {
+        let withSecret = OAuthConfig(clientID: config.clientID, redirectURI: config.redirectURI, clientSecret: "shh-secret")
+        let request = OAuthFlow.refreshRequest(config: withSecret, refreshToken: "refresh-value")
+        XCTAssertEqual(formParams(from: request)["client_secret"], "shh-secret")
+    }
+
     func testTokenResponseParsesSnakeCaseJSON() {
         let json = """
         {"access_token":"token-value","refresh_token":"refresh-value","expires_in":3600}

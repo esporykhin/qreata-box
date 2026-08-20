@@ -87,10 +87,19 @@ public final class GoogleDriveController: ObservableObject {
     /// that timed out) rather than always falling back to `.disconnected`.
     @Published public private(set) var connectError: String?
 
-    /// Maximum number of retries for a single chunk on a retriable (5xx) failure.
+    /// Maximum number of retries for a single chunk on a retriable (5xx or transient
+    /// network) failure.
     private static let maxChunkRetryAttempts = 3
 
+    /// `URLError` codes that represent a transient network drop (dropped connection,
+    /// timeout, host unreachable, offline) rather than a permanent failure — these route
+    /// through the same `retrySameChunk` path as a 5xx response.
+    private static let retriableNetworkErrorCodes: Set<URLError.Code> = [
+        .networkConnectionLost, .timedOut, .cannotConnectToHost, .notConnectedToInternet
+    ]
+
     private let clientIDProvider: () -> String?
+    private let clientSecretProvider: () -> String?
     private let transport: HTTPTransport
     private let tokens: TokenStoring
     private let openURL: (URL) -> Void
@@ -100,12 +109,14 @@ public final class GoogleDriveController: ObservableObject {
     /// Production entry point: live loopback OAuth, no test seams exposed.
     public convenience init(
         clientIDProvider: @escaping () -> String?,
+        clientSecretProvider: @escaping () -> String? = { nil },
         transport: HTTPTransport,
         tokens: TokenStoring,
         openURL: @escaping (URL) -> Void
     ) {
         self.init(
             clientIDProvider: clientIDProvider,
+            clientSecretProvider: clientSecretProvider,
             transport: transport,
             tokens: tokens,
             openURL: openURL,
@@ -118,6 +129,7 @@ public final class GoogleDriveController: ObservableObject {
     /// `retryDelay` replaces the real backoff sleep.
     init(
         clientIDProvider: @escaping () -> String?,
+        clientSecretProvider: @escaping () -> String? = { nil },
         transport: HTTPTransport,
         tokens: TokenStoring,
         openURL: @escaping (URL) -> Void,
@@ -125,6 +137,7 @@ public final class GoogleDriveController: ObservableObject {
         retryDelay: @escaping (Int) async -> Void
     ) {
         self.clientIDProvider = clientIDProvider
+        self.clientSecretProvider = clientSecretProvider
         self.transport = transport
         self.tokens = tokens
         self.openURL = openURL
@@ -156,7 +169,7 @@ public final class GoogleDriveController: ObservableObject {
 
         do {
             let (code, redirectURI) = try await authorizer(clientID, challenge, state, openURL)
-            let config = OAuthConfig(clientID: clientID, redirectURI: redirectURI)
+            let config = OAuthConfig(clientID: clientID, redirectURI: redirectURI, clientSecret: clientSecretProvider())
             let request = OAuthFlow.tokenRequest(config: config, code: code, verifier: verifier)
             let (status, body, _) = try await transport.send(request, body: nil)
             guard status == 200, let token = TokenResponse.parse(body), let refresh = token.refreshToken else {
@@ -222,7 +235,8 @@ public final class GoogleDriveController: ObservableObject {
         upload = .running(0)
 
         do {
-            var accessToken = try await validAccessToken(from: stored, clientID: clientID)
+            var trackedTokens = try await validAccessToken(from: stored, clientID: clientID)
+            var accessToken = trackedTokens.access
 
             guard let fileSize = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int else {
                 throw GoogleDriveError.fileUnreadable
@@ -265,8 +279,16 @@ public final class GoogleDriveController: ObservableObject {
                         return
                     }
                     let chunkRequest = ResumableUpload.chunkRequest(sessionURL: sessionURL, chunk: chunk, offset: offset, total: fileSize)
-                    let (status, body, headers) = try await transport.send(chunkRequest, body: chunk)
-                    let outcome = ResumableUpload.interpret(status: status, headers: headers, body: body, sentUpTo: offset + chunk.count)
+                    let outcome: ChunkOutcome
+                    do {
+                        let (status, body, headers) = try await transport.send(chunkRequest, body: chunk)
+                        outcome = ResumableUpload.interpret(status: status, headers: headers, body: body, sentUpTo: offset + chunk.count)
+                    } catch let urlError as URLError where Self.retriableNetworkErrorCodes.contains(urlError.code) {
+                        // A real dropped connection/timeout never reaches
+                        // `ResumableUpload.interpret` (no HTTP response at all) — route it
+                        // through the same bounded chunk-retry path as a 5xx response.
+                        outcome = .retrySameChunk
+                    }
 
                     switch outcome {
                     case .continueFrom(let next):
@@ -279,7 +301,8 @@ public final class GoogleDriveController: ObservableObject {
                     case .needsAuthRefresh:
                         guard !refreshedForChunk else { throw GoogleDriveError.refreshFailed }
                         refreshedForChunk = true
-                        accessToken = try await refreshAndPersist(stored: stored, clientID: clientID)
+                        trackedTokens = try await refreshAndPersist(stored: trackedTokens, clientID: clientID)
+                        accessToken = trackedTokens.access
                     case .retrySameChunk:
                         attempt += 1
                         guard attempt <= Self.maxChunkRetryAttempts else {
@@ -297,10 +320,21 @@ public final class GoogleDriveController: ObservableObject {
                 throw GoogleDriveError.uploadFailedAfterRetries
             }
 
-            try await setAnyoneReaderPermission(fileID: finalFileID, accessToken: accessToken)
-            let link = try await fetchWebViewLink(fileID: finalFileID, accessToken: accessToken)
+            // A long chunked upload can outlast the access token: re-check expiry (the
+            // same proactive-refresh helper used before the upload started) before each
+            // post-upload call, and additionally retry once on a 401 from the call itself
+            // in case the token expired mid-flight despite the proactive check.
+            trackedTokens = try await validAccessToken(from: trackedTokens, clientID: clientID)
+            accessToken = trackedTokens.access
+            try await setAnyoneReaderPermissionWithReauth(fileID: finalFileID, accessToken: &accessToken, trackedTokens: &trackedTokens, clientID: clientID)
+
+            trackedTokens = try await validAccessToken(from: trackedTokens, clientID: clientID)
+            accessToken = trackedTokens.access
+            let link = try await fetchWebViewLinkWithReauth(fileID: finalFileID, accessToken: &accessToken, trackedTokens: &trackedTokens, clientID: clientID)
             upload = .done(link: link)
         } catch is CancellationError {
+            upload = .failed("Отменено")
+        } catch let urlError as URLError where urlError.code == .cancelled {
             upload = .failed("Отменено")
         } catch let error as LocalizedError {
             upload = .failed(error.errorDescription ?? "Ошибка загрузки")
@@ -311,16 +345,19 @@ public final class GoogleDriveController: ObservableObject {
 
     // MARK: - Token refresh
 
-    private func validAccessToken(from stored: StoredTokens, clientID: String) async throws -> String {
+    /// Returns `stored` unchanged if its access token is still valid, otherwise refreshes
+    /// and persists it — the single proactive-refresh helper reused both before the
+    /// upload starts and again before each post-upload API call (permission/webViewLink).
+    private func validAccessToken(from stored: StoredTokens, clientID: String) async throws -> StoredTokens {
         if stored.expiryDate > Date() {
-            return stored.access
+            return stored
         }
         return try await refreshAndPersist(stored: stored, clientID: clientID)
     }
 
-    private func refreshAndPersist(stored: StoredTokens, clientID: String) async throws -> String {
+    private func refreshAndPersist(stored: StoredTokens, clientID: String) async throws -> StoredTokens {
         // `redirectURI` is irrelevant to a refresh-token grant (see OAuthFlow.refreshRequest).
-        let config = OAuthConfig(clientID: clientID, redirectURI: "")
+        let config = OAuthConfig(clientID: clientID, redirectURI: "", clientSecret: clientSecretProvider())
         let request = OAuthFlow.refreshRequest(config: config, refreshToken: stored.refresh)
         let (status, body, _) = try await transport.send(request, body: nil)
         guard status == 200, let token = TokenResponse.parse(body) else {
@@ -343,7 +380,7 @@ public final class GoogleDriveController: ObservableObject {
             // honest behavior short of failing a working upload over a Keychain write.
             FileLog.log("GoogleDriveController: failed to persist refreshed tokens to Keychain: \(error)")
         }
-        return token.accessToken
+        return updated
     }
 
     // MARK: - Drive API calls
@@ -361,25 +398,53 @@ public final class GoogleDriveController: ObservableObject {
         return email
     }
 
-    private func setAnyoneReaderPermission(fileID: String, accessToken: String) async throws {
+    private func setAnyoneReaderPermission(fileID: String, accessToken: String) async throws -> Int {
         var request = URLRequest(url: URL(string: "https://www.googleapis.com/drive/v3/files/\(fileID)/permissions")!)
         request.httpMethod = "POST"
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json; charset=UTF-8", forHTTPHeaderField: "Content-Type")
         let body = try JSONSerialization.data(withJSONObject: ["role": "reader", "type": "anyone"])
         let (status, _, _) = try await transport.send(request, body: body)
+        return status
+    }
+
+    /// Wraps `setAnyoneReaderPermission` with a single reauth-and-retry: a 401 (token
+    /// expired mid-upload despite the proactive `validAccessToken` check just before this
+    /// call) refreshes once and retries the request before giving up.
+    private func setAnyoneReaderPermissionWithReauth(
+        fileID: String, accessToken: inout String, trackedTokens: inout StoredTokens, clientID: String
+    ) async throws {
+        var status = try await setAnyoneReaderPermission(fileID: fileID, accessToken: accessToken)
+        if status == 401 {
+            trackedTokens = try await refreshAndPersist(stored: trackedTokens, clientID: clientID)
+            accessToken = trackedTokens.access
+            status = try await setAnyoneReaderPermission(fileID: fileID, accessToken: accessToken)
+        }
         guard status == 200 || status == 201 else {
             throw GoogleDriveError.permissionFailed
         }
     }
 
-    private func fetchWebViewLink(fileID: String, accessToken: String) async throws -> String {
+    private func fetchWebViewLink(fileID: String, accessToken: String) async throws -> (Int, String?) {
         var request = URLRequest(url: URL(string: "https://www.googleapis.com/drive/v3/files/\(fileID)?fields=webViewLink")!)
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         let (status, body, _) = try await transport.send(request, body: nil)
-        guard status == 200,
-              let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
-              let link = json["webViewLink"] as? String else {
+        let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+        return (status, json?["webViewLink"] as? String)
+    }
+
+    /// Wraps `fetchWebViewLink` with the same single reauth-and-retry as
+    /// `setAnyoneReaderPermissionWithReauth`.
+    private func fetchWebViewLinkWithReauth(
+        fileID: String, accessToken: inout String, trackedTokens: inout StoredTokens, clientID: String
+    ) async throws -> String {
+        var (status, link) = try await fetchWebViewLink(fileID: fileID, accessToken: accessToken)
+        if status == 401 {
+            trackedTokens = try await refreshAndPersist(stored: trackedTokens, clientID: clientID)
+            accessToken = trackedTokens.access
+            (status, link) = try await fetchWebViewLink(fileID: fileID, accessToken: accessToken)
+        }
+        guard status == 200, let link else {
             throw GoogleDriveError.linkFailed
         }
         return link

@@ -43,7 +43,10 @@ public struct ResumableUpload {
             if let range = headerValue(headers, "Range"), let upperBound = parseRangeUpperBound(range) {
                 return .continueFrom(upperBound + 1)
             }
-            return .continueFrom(sentUpTo)
+            // No Range header on a 308 means Google received zero bytes of this chunk
+            // (see resumable-upload docs) — resume from the start, not from whatever was
+            // last attempted.
+            return .continueFrom(0)
         case 200, 201:
             if let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
                let fileID = json["id"] as? String {

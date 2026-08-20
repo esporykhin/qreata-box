@@ -27,13 +27,23 @@ final class ResumableUploadTests: XCTestCase {
     }
 
     func testInterpret308WithRangeContinuesFromNextOffset() {
-        let outcome = ResumableUpload.interpret(status: 308, headers: ["Range": "bytes=0-8388607"], body: Data(), sentUpTo: 8_388_608)
+        // `sentUpTo` deliberately differs from the Range-derived offset (8_388_608) so a
+        // regression that silently falls back to `sentUpTo` instead of parsing `Range`
+        // would be caught by this assertion.
+        let outcome = ResumableUpload.interpret(status: 308, headers: ["Range": "bytes=0-8388607"], body: Data(), sentUpTo: 1_234_567)
         XCTAssertEqual(outcome, .continueFrom(8_388_608))
     }
 
-    func testInterpret308WithoutRangeContinuesFromSentUpTo() {
+    func testInterpret308WithoutRangeContinuesFromZero() {
+        // No Range header on a 308 means Google has zero bytes of this chunk — resume
+        // from the start, not from `sentUpTo`.
         let outcome = ResumableUpload.interpret(status: 308, headers: [:], body: Data(), sentUpTo: 4_000_000)
-        XCTAssertEqual(outcome, .continueFrom(4_000_000))
+        XCTAssertEqual(outcome, .continueFrom(0))
+    }
+
+    func testInterpret308WithoutRangeContinuesFromZeroEvenWhenSentUpToIsZero() {
+        let outcome = ResumableUpload.interpret(status: 308, headers: [:], body: Data(), sentUpTo: 0)
+        XCTAssertEqual(outcome, .continueFrom(0))
     }
 
     func testInterpret200WithBodyIsDone() {

@@ -51,6 +51,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <string>Qreata записывает содержимое экрана для создания видео.</string>
     <key>QreataGoogleClientID</key>
     <string></string>
+    <key>QreataGoogleClientSecret</key>
+    <string></string>
 </dict>
 </plist>
 PLIST

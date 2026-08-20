@@ -19,6 +19,7 @@ struct SettingsView: View {
     @State private var countdownSeconds: Int
     @State private var showDeactivateConfirm = false
     @State private var clientIDText: String
+    @State private var clientSecretText: String
     @State private var showDisconnectConfirm = false
 
     init(settings: AppSettings, licenseController: LicenseController, driveController: GoogleDriveController,
@@ -33,6 +34,7 @@ struct SettingsView: View {
         _recordingsDirectory = State(initialValue: settings.recordingsDirectory)
         _countdownSeconds = State(initialValue: settings.countdownSeconds)
         _clientIDText = State(initialValue: settings.googleClientID ?? "")
+        _clientSecretText = State(initialValue: settings.googleClientSecret ?? "")
     }
 
     var body: some View {
@@ -177,6 +179,16 @@ struct SettingsView: View {
                         .textFieldStyle(.roundedBorder)
                         .onChange(of: clientIDText) { _, newValue in
                             settings.googleClientID = newValue
+                        }
+                }
+                VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                    Text("Client Secret")
+                        .font(.system(size: 12, weight: .medium))
+                    SecureField("Client Secret (для Desktop-клиента Google)", text: $clientSecretText)
+                        .font(.system(size: 12, design: .monospaced))
+                        .textFieldStyle(.roundedBorder)
+                        .onChange(of: clientSecretText) { _, newValue in
+                            settings.googleClientSecret = newValue
                         }
                 }
             }

@@ -8,6 +8,7 @@ public final class AppSettings {
         static let recordingsDirectory = "settings.recordingsDirectory"
         static let countdownSeconds = "settings.countdownSeconds"
         static let googleClientID = "settings.googleClientID"
+        static let googleClientSecret = "settings.googleClientSecret"
     }
 
     /// Countdown values the "Отсчёт перед записью" picker offers. Anything else stored
@@ -69,6 +70,26 @@ public final class AppSettings {
                 defaults.set(trimmed, forKey: Key.googleClientID)
             } else {
                 defaults.removeObject(forKey: Key.googleClientID)
+            }
+        }
+    }
+
+    /// User-supplied Google OAuth Client Secret (Аккаунты settings tab), overriding the
+    /// bundled `QreataGoogleClientSecret` Info.plist value. Google requires this in the
+    /// token/refresh request bodies for "Desktop app" OAuth clients even though PKCE is
+    /// used — see docs/macos-google-drive-setup.md §3. Same trim/empty-as-nil semantics
+    /// as `googleClientID`.
+    public var googleClientSecret: String? {
+        get {
+            let stored = defaults.string(forKey: Key.googleClientSecret)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (stored?.isEmpty ?? true) ? nil : stored
+        }
+        set {
+            let trimmed = newValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let trimmed, !trimmed.isEmpty {
+                defaults.set(trimmed, forKey: Key.googleClientSecret)
+            } else {
+                defaults.removeObject(forKey: Key.googleClientSecret)
             }
         }
     }
