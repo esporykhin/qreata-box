@@ -90,7 +90,18 @@ public struct FillerWordDetector {
         let text: String
         let kind: MatchKind
         let tokenCount: Int
+        /// Index into the segment's `tokenize(segment.text)` output where this match
+        /// starts — used to look up the corresponding `TranscriptWord`s for a
+        /// word-accurate range (see `wordAccurateRange`). Meaningless once matches are
+        /// merged/reordered, so kept private to this file.
+        let startTokenIndex: Int
     }
+
+    /// Padding added on each side of a word-accurate candidate range (word timestamps
+    /// tend to be tight around the phoneme, not the natural pause either side of it) —
+    /// deliberately smaller than `Configuration.padding`, which additionally pads the
+    /// *automatic deletion* range built from a `.high`-confidence candidate.
+    private static let wordPadding: Double = 0.04
 
     private let configuration: Configuration
 
@@ -124,8 +135,14 @@ public struct FillerWordDetector {
         guard !matches.isEmpty else { return [] }
 
         let automatic = isAutomaticSegment(matches: matches, tokenCount: tokens.count, range: range)
+        // Word timings only line up with `tokens` when the engine produced exactly one
+        // word per whitespace-split token in `segment.text` (the normal case) — a count
+        // mismatch (older transcripts, or a re-tokenization quirk) falls back to the
+        // whole-segment `range` for every match in this segment instead of guessing.
+        let words = segment.words?.count == tokens.count ? segment.words : nil
         return matches.map {
-            candidate(for: $0, segmentIndex: index, range: range, automatic: automatic)
+            candidate(for: $0, segmentIndex: index, segmentRange: range, words: words,
+                     recordingDuration: recordingDuration, automatic: automatic)
         }
     }
 
@@ -135,9 +152,12 @@ public struct FillerWordDetector {
             && range.duration <= configuration.maximumAutomaticSegmentDuration
     }
 
-    private func candidate(for match: Match, segmentIndex: Int, range: TimeRange,
+    private func candidate(for match: Match, segmentIndex: Int, segmentRange: TimeRange,
+                           words: [TranscriptWord]?, recordingDuration: Double,
                            automatic: Bool) -> FillerWordCandidate {
         let confidence: FillerWordConfidence = match.kind.isHesitation && automatic ? .high : .review
+        let range = wordAccurateRange(match: match, words: words, recordingDuration: recordingDuration)
+            ?? segmentRange
         return FillerWordCandidate(
             segmentIndex: segmentIndex,
             range: range,
@@ -145,6 +165,23 @@ public struct FillerWordDetector {
             confidence: confidence,
             reason: reason(for: match, confidence: confidence)
         )
+    }
+
+    /// The matched word(s)' own `[start, end]` (unioned, for a multi-token phrase match)
+    /// padded by `wordPadding` on each side and clamped into `0...recordingDuration` —
+    /// `nil` when `words` is `nil` (no word timings for this segment) or the match's
+    /// token span runs past `words`' bounds (shouldn't happen once the caller has
+    /// already checked `words.count == tokens.count`, but guarded regardless).
+    private func wordAccurateRange(match: Match, words: [TranscriptWord]?,
+                                   recordingDuration: Double) -> TimeRange? {
+        guard let words, match.startTokenIndex >= 0,
+              match.startTokenIndex + match.tokenCount <= words.count else { return nil }
+        let matchedWords = words[match.startTokenIndex..<(match.startTokenIndex + match.tokenCount)]
+        guard let first = matchedWords.first, let last = matchedWords.last else { return nil }
+        let start = max(0, first.start - Self.wordPadding)
+        let end = min(recordingDuration, last.end + Self.wordPadding)
+        guard start < end else { return nil }
+        return TimeRange(start: start, end: end)
     }
 
     /// Splitting on every non-letter (rather than substring matching) prevents matches
@@ -164,7 +201,7 @@ public struct FillerWordDetector {
             if let phrase = contextualPhrase(at: index, in: tokens) {
                 result.append(phrase)
                 index += phrase.tokenCount
-            } else if let match = singleTokenMatch(tokens[index]) {
+            } else if let match = singleTokenMatch(tokens[index], at: index) {
                 result.append(match)
                 index += 1
             } else {
@@ -180,17 +217,17 @@ public struct FillerWordDetector {
         guard ["как бы", "в общем", "это самое", "так сказать", "по сути"].contains(phrase) else {
             return nil
         }
-        return Match(text: phrase, kind: .contextualPhrase, tokenCount: 2)
+        return Match(text: phrase, kind: .contextualPhrase, tokenCount: 2, startTokenIndex: index)
     }
 
-    private func singleTokenMatch(_ token: String) -> Match? {
+    private func singleTokenMatch(_ token: String, at index: Int) -> Match? {
         if isHesitation(token) {
-            return Match(text: token, kind: .hesitation, tokenCount: 1)
+            return Match(text: token, kind: .hesitation, tokenCount: 1, startTokenIndex: index)
         }
         guard ["ну", "типа", "вот", "короче", "собственно", "значит"].contains(token) else {
             return nil
         }
-        return Match(text: token, kind: .contextualWord, tokenCount: 1)
+        return Match(text: token, kind: .contextualWord, tokenCount: 1, startTokenIndex: index)
     }
 
     private func isHesitation(_ token: String) -> Bool {

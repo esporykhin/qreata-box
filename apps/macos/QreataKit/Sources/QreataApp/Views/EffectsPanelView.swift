@@ -1,17 +1,25 @@
 import EditModel
 import SwiftUI
+import Transcription
 
 /// Contextual-panel content for the editor shell's left rail: which cards render
 /// depends on the selected `EditorTool` — `.layout` shows `VideoSection` +
 /// `BackgroundSection`, `.zoom` shows `ZoomSection`, `.style` shows `CameraSection`,
-/// `.cursor` shows `CursorSection`, `.cut` shows a placeholder card (silences/fillers
-/// cleanup lands in Task 5) plus Разделить/Удалить hint text, `.audio` shows a mic
-/// info card (volume isn't editable yet). Replaces the old flat "Эффекты"/"Транскрипт"
-/// two-tab layout — transcription now lives in its own `ScriptPanelView` on the right,
-/// not a tab here. Thin content switch only; the "Экспорт" action lives in the top bar.
+/// `.cursor` shows `CursorSection`, `.cut` shows `CutSection` (one-click silence/filler-
+/// word cleanup) plus Разделить/Удалить hint text, `.audio` shows a mic info card
+/// (volume isn't editable yet). Replaces the old flat "Эффекты"/"Транскрипт" two-tab
+/// layout — transcription now lives in its own `ScriptPanelView` on the right, not a tab
+/// here. Thin content switch only; the "Экспорт" action lives in the top bar.
 struct EffectsPanelView: View {
     @ObservedObject var viewModel: EditorViewModel
     let tool: EditorTool
+    /// Only actually read by `.cut` (`CutSection` needs `player.micLeadIn`,
+    /// `transcription`'s transcript, and the shared `micSampleReader`) — threaded through
+    /// unconditionally since `EditorWindowView` already owns all three regardless of
+    /// which tool is selected.
+    @ObservedObject var player: PlayerController
+    @ObservedObject var transcription: TranscriptionViewModel
+    @ObservedObject var micSampleReader: MicSampleReaderLive
 
     var body: some View {
         ScrollView {
@@ -29,7 +37,9 @@ struct EffectsPanelView: View {
     private var content: some View {
         switch tool {
         case .cut:
-            cutPlaceholder
+            CutSection(viewModel: viewModel, player: player, transcription: transcription,
+                      sampleReader: micSampleReader)
+            manualCutHint
         case .layout:
             VideoSection(viewModel: viewModel)
             BackgroundSection(viewModel: viewModel)
@@ -44,20 +54,13 @@ struct EffectsPanelView: View {
         }
     }
 
-    /// `.cut` placeholder: silences/fillers auto-cleanup (Task 5) isn't wired up yet —
-    /// this names what's coming and points at the transport row's Разделить/Удалить for
-    /// manual cutting in the meantime.
-    private var cutPlaceholder: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-            Theme.sectionHeader("Обрезка", icon: "scissors")
-            Text("Скоро: уборка молчаний и слов-паразитов")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Theme.Light.textPrimary)
-            Text("Пока режьте вручную: «Разделить» на плейхеде создаёт границу, «Удалить» убирает выделенный сегмент — обе кнопки на панели воспроизведения под превью.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        .qreataSectionCard()
+    /// Points at the transport row's Разделить/Удалить for manual cutting, alongside
+    /// `CutSection`'s one-click automatic cleanup.
+    private var manualCutHint: some View {
+        Text("Для точечной обрезки: «Разделить» на плейхеде создаёт границу, «Удалить» убирает выделенный сегмент — обе кнопки на панели воспроизведения под превью.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, Theme.Spacing.xs)
     }
 
     /// `.audio` v1 placeholder: reports whether the project has a mic track — volume

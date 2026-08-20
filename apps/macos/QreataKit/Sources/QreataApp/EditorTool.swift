@@ -7,7 +7,8 @@ import Foundation
 /// list down to what actually applies. Pure value type, no SwiftUI dependency, so the
 /// list/labels/availability matrix are unit-testable without touching a view.
 public enum EditorTool: String, CaseIterable, Identifiable {
-    /// «Обрезка» — silences/fillers cleanup (Task 5) plus Разделить/Удалить help text.
+    /// «Обрезка» — `CutSection` (one-click silence/filler-word cleanup) plus
+    /// Разделить/Удалить help text.
     case cut
     /// «Макет» — `VideoSection` (padding/corner radius) + `BackgroundSection`.
     case layout

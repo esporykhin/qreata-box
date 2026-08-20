@@ -30,6 +30,10 @@ public struct EditorWindowView: View {
     /// transcription must not block the editor from opening (see the
     /// `TranscriptionViewModel` doc comment).
     @StateObject private var transcriptionViewModel: TranscriptionViewModel
+    /// Owned here (not `TimelineView`) so the cut panel's silence detection and the
+    /// waveform lane share the same decoded-`mic.m4a`-samples cache instead of each
+    /// reading the file separately — see `MicSampleReaderLive`'s own doc comment.
+    @StateObject private var micSampleReader = MicSampleReaderLive()
     /// Drives the export sheet's «Загрузить на Google Диск» step — passed through
     /// unmodified to `ExportSheetView`.
     @ObservedObject var driveController: GoogleDriveController
@@ -162,6 +166,7 @@ public struct EditorWindowView: View {
                         selectedSegmentID: $selectedSegmentID, timelineScale: $timelineScale)
 
             TimelineView(viewModel: viewModel, player: player, transcription: transcriptionViewModel,
+                        micSampleReader: micSampleReader,
                         selectedSegmentID: $selectedSegmentID, timelineScale: $timelineScale)
         }
         .background(Theme.Light.background)
@@ -204,7 +209,8 @@ public struct EditorWindowView: View {
 
             Rectangle().fill(Theme.Light.line).frame(height: 1)
 
-            EffectsPanelView(viewModel: viewModel, tool: tool)
+            EffectsPanelView(viewModel: viewModel, tool: tool, player: player,
+                            transcription: transcriptionViewModel, micSampleReader: micSampleReader)
         }
         .background(Theme.Light.surface)
         .overlay(alignment: .trailing) {

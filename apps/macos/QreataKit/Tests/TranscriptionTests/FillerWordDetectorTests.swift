@@ -105,12 +105,59 @@ final class FillerWordDetectorTests: XCTestCase {
         XCTAssertTrue(result.deletionRanges.isEmpty)
     }
 
+    // MARK: - Word-accurate ranges
+
+    func testHesitationWithWordsUsesWordBoundsNotWholeSegment() {
+        // Segment spans [1, 3), but the hesitation word itself only spans [1.5, 1.7) —
+        // with word timings the candidate's range should hug the word, not the segment.
+        let words = [word(1.0, 1.5, "это"), word(1.5, 1.7, "эээ"), word(1.8, 3.0, "работает")]
+        let result = analyze([segment(1, 3, "это эээ работает", words: words)])
+
+        XCTAssertEqual(result.candidates.count, 1)
+        assertRanges(result.candidates.map(\.range), equalTo: [range(1.46, 1.74)])
+    }
+
+    func testContextualPhraseWithWordsSpansBothMatchedWords() {
+        let words = [word(0, 0.4, "это"), word(0.4, 0.6, "как"), word(0.6, 1.0, "бы"), word(1.0, 1.5, "работает")]
+        let result = analyze([segment(0, 1.5, "это как бы работает", words: words)])
+
+        XCTAssertEqual(result.candidates.map(\.matchedText), ["как бы"])
+        assertRanges(result.candidates.map(\.range), equalTo: [range(0.36, 1.04)])
+    }
+
+    func testWordAccurateRangeIsClampedToRecordingDuration() {
+        let words = [word(0, 0.1, "ну"), word(0.1, 0.9, "работает")]
+        let result = analyze([segment(0, 0.9, "ну работает", words: words)], duration: 0.12)
+
+        XCTAssertEqual(result.candidates.count, 1)
+        assertRanges(result.candidates.map(\.range), equalTo: [range(0, 0.12)])
+    }
+
+    func testWordCountMismatchFallsBackToWholeSegmentRange() {
+        // Text tokenizes to 2 words but only 1 timed word is present — an inconsistent
+        // transcript this detector must not misalign against.
+        let words = [word(1, 1.4, "ну")]
+        let result = analyze([segment(1, 2, "ну работает", words: words)])
+
+        XCTAssertEqual(result.candidates.map(\.range), [range(1, 2)])
+    }
+
+    func testNilWordsFallsBackToWholeSegmentRangeExactlyAsBefore() {
+        let result = analyze([segment(1, 2, "ну")])
+        XCTAssertEqual(result.candidates.map(\.range), [range(1, 2)])
+    }
+
     private func analyze(_ segments: [TranscriptSegment], duration: Double = 5) -> FillerWordAnalysis {
         FillerWordDetector().analyze(segments, duration: duration)
     }
 
-    private func segment(_ start: Double, _ end: Double, _ text: String) -> TranscriptSegment {
-        TranscriptSegment(start: start, end: end, text: text)
+    private func segment(_ start: Double, _ end: Double, _ text: String,
+                         words: [TranscriptWord]? = nil) -> TranscriptSegment {
+        TranscriptSegment(start: start, end: end, text: text, words: words)
+    }
+
+    private func word(_ start: Double, _ end: Double, _ text: String) -> TranscriptWord {
+        TranscriptWord(start: start, end: end, text: text)
     }
 
     private func range(_ start: Double, _ end: Double) -> TimeRange {

@@ -18,10 +18,12 @@ public struct TimelineView: View {
     /// show up while transcription is still running.
     @ObservedObject var transcription: TranscriptionViewModel
 
-    /// Owned here (not passed in) so it persists across `TimelineView`'s own re-renders —
-    /// shared by `WaveformLane` regardless of how many times this view rebuilds, mirroring
-    /// `SegmentLane`'s own `filmstripCache` pattern.
-    @StateObject private var micSampleReader = MicSampleReaderLive()
+    /// Owned by `EditorWindowView` (not here) so the same decoded-samples cache is shared
+    /// with the «Обрезка» cut panel's silence detection — both read the identical
+    /// `MicSampleReaderLive` instance instead of decoding `mic.m4a` twice. Passed in as
+    /// `@ObservedObject` (not `@StateObject`) accordingly; this mirrors `SegmentLane`'s
+    /// own `filmstripCache` pattern except for the ownership move.
+    @ObservedObject var micSampleReader: MicSampleReaderLive
 
     /// Selected segment — owned by `EditorWindowView` (not local `@State`) since the
     /// transport row's «Удалить» button, a sibling view, also reads/acts on it.
@@ -52,10 +54,12 @@ public struct TimelineView: View {
     static let trackCoordinateSpace = "qreata.timelineTrack"
 
     public init(viewModel: EditorViewModel, player: PlayerController, transcription: TranscriptionViewModel,
+                micSampleReader: MicSampleReaderLive,
                 selectedSegmentID: Binding<String?>, timelineScale: Binding<CGFloat>) {
         self.viewModel = viewModel
         self.player = player
         self.transcription = transcription
+        self.micSampleReader = micSampleReader
         _selectedSegmentID = selectedSegmentID
         _timelineScale = timelineScale
     }
