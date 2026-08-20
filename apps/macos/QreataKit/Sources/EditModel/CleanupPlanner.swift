@@ -23,4 +23,14 @@ public enum CleanupPlanner {
         }
         return clipped.sorted { $0.start < $1.start }
     }
+
+    /// How many of `ranges` still have *any* surviving span inside `segments` — one count
+    /// per input range, unlike `remaining`, which merges/splits into a flat list of
+    /// pieces. Use this to count original candidates (e.g. one per detected filler word)
+    /// rather than post-merge/post-clip fragments, which can over- or under-count once
+    /// adjacent candidates have merged into a single range or a range has been split by
+    /// an intervening cut.
+    public static func survivingCount(ranges: [TimeRange], segments: [EditSegment]) -> Int {
+        ranges.filter { !remaining(ranges: [$0], segments: segments).isEmpty }.count
+    }
 }

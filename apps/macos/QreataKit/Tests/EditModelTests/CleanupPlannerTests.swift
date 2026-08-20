@@ -45,6 +45,36 @@ final class CleanupPlannerTests: XCTestCase {
         XCTAssertEqual(result, [range(1, 2), range(8, 9)])
     }
 
+    // MARK: - survivingCount
+
+    func testSurvivingCountCountsOnePerRangeNotPerMergedFragment() {
+        // Two adjacent candidate ranges that would merge/touch if flattened via
+        // `remaining` still count as 2 surviving candidates each, not 1.
+        let count = CleanupPlanner.survivingCount(
+            ranges: [range(1, 2), range(2, 3)],
+            segments: [seg(0, 10)]
+        )
+        XCTAssertEqual(count, 2)
+    }
+
+    func testSurvivingCountExcludesRangesFullyInAnAlreadyRemovedGap() {
+        let count = CleanupPlanner.survivingCount(
+            ranges: [range(3, 4), range(0, 1)],
+            segments: [seg(0, 2), seg(6, 10)]
+        )
+        XCTAssertEqual(count, 1)
+    }
+
+    func testSurvivingCountCountsAPartiallyClippedRangeOnce() {
+        // A range straddling a cut boundary still has *some* surviving span, so it
+        // counts as 1 candidate even though `remaining` would split it into 2 pieces.
+        let count = CleanupPlanner.survivingCount(
+            ranges: [range(1, 7)],
+            segments: [seg(0, 2), seg(6, 10)]
+        )
+        XCTAssertEqual(count, 1)
+    }
+
     private func seg(_ start: Double, _ end: Double) -> EditSegment {
         EditSegment(id: "\(start)-\(end)", start: start, end: end)
     }

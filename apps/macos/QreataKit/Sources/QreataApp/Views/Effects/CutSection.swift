@@ -107,6 +107,16 @@ struct CutSection: View {
         return CleanupPlanner.remaining(ranges: fillerAnalysis.deletionRanges, segments: viewModel.state.segments)
     }
 
+    /// Count of surviving `.high`-confidence *candidates* (one per detected filler word),
+    /// not `highConfidenceRanges.count` — that list is post-merge/post-clip, so two
+    /// adjacent words merging into one padded range (or a range getting split by an
+    /// intervening cut) would under/over-count against what was actually detected.
+    private var highConfidenceCount: Int {
+        guard let fillerAnalysis else { return 0 }
+        let candidateRanges = fillerAnalysis.candidates.filter { $0.confidence == .high }.map(\.range)
+        return CleanupPlanner.survivingCount(ranges: candidateRanges, segments: viewModel.state.segments)
+    }
+
     /// `.review`-confidence candidates still relevant against the current segments
     /// (already-cut ones drop out), each carrying only the portion of its range that's
     /// still actually present to remove.
@@ -136,7 +146,7 @@ struct CutSection: View {
     }
 
     private var fillerCount: Int {
-        highConfidenceRanges.count + selectedReviewItems.count
+        highConfidenceCount + selectedReviewItems.count
     }
 
     @ViewBuilder
