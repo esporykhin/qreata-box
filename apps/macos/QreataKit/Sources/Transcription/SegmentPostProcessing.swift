@@ -18,15 +18,14 @@ public enum SegmentPostProcessing {
         let trimmed: [TranscriptSegment] = raw.compactMap { segment in
             let text = stripSpecialTokens(segment.text).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return nil }
-            return TranscriptSegment(start: segment.start, end: segment.end, text: text)
+            return TranscriptSegment(start: segment.start, end: segment.end, text: text, words: segment.words)
         }
         guard !trimmed.isEmpty else { return [] }
 
         var result: [TranscriptSegment] = []
         for segment in trimmed {
             if let last = result.last, (last.end - last.start) < minSegmentDuration {
-                result[result.count - 1] = TranscriptSegment(start: last.start, end: segment.end,
-                                                              text: "\(last.text) \(segment.text)")
+                result[result.count - 1] = merge(last, segment)
             } else {
                 result.append(segment)
             }
@@ -34,12 +33,25 @@ public enum SegmentPostProcessing {
 
         if result.count > 1, let last = result.last, (last.end - last.start) < minSegmentDuration {
             let previous = result[result.count - 2]
-            let merged = TranscriptSegment(start: previous.start, end: last.end,
-                                           text: "\(previous.text) \(last.text)")
+            let merged = merge(previous, last)
             result.removeLast(2)
             result.append(merged)
         }
         return result
+    }
+
+    /// Combines two adjacent segments into one, concatenating text and `words` (when
+    /// either side carries word timings — the other side's missing words are simply
+    /// treated as none, rather than forcing the merged segment back to `words == nil`).
+    private static func merge(_ first: TranscriptSegment, _ second: TranscriptSegment) -> TranscriptSegment {
+        let words: [TranscriptWord]?
+        if first.words == nil, second.words == nil {
+            words = nil
+        } else {
+            words = (first.words ?? []) + (second.words ?? [])
+        }
+        return TranscriptSegment(start: first.start, end: second.end,
+                                 text: "\(first.text) \(second.text)", words: words)
     }
 
     /// Removes Whisper control markers (`<|ru|>`, `<|0.00|>`, `<|endoftext|>`, …) from a

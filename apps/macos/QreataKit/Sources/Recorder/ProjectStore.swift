@@ -97,4 +97,13 @@ public struct ProjectStore {
     public func hasTranscript(at url: URL) -> Bool {
         FileManager.default.fileExists(atPath: url.appendingPathComponent("transcript.json").path)
     }
+
+    /// Removes `transcript.json` so a fresh engine run can replace it — used by the
+    /// Script panel's «Обновить транскрипт» action for projects transcribed before
+    /// word-level timing shipped. A no-op (not an error) when the file doesn't exist.
+    public func deleteTranscript(at url: URL) throws {
+        let fileURL = url.appendingPathComponent("transcript.json")
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
+        try FileManager.default.removeItem(at: fileURL)
+    }
 }

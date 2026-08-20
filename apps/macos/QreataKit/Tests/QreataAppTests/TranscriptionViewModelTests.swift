@@ -141,4 +141,35 @@ final class TranscriptionViewModelTests: XCTestCase {
 
         XCTAssertNotEqual(vm.phase, .idle)
     }
+
+    func testRestartWithFreshTranscriptDeletesSavedFileAndReRuns() async throws {
+        let manifest = makeManifest()
+        try store.create(at: dir, manifest: manifest)
+        let oldTranscript = Transcript(locale: "ru-RU",
+                                       segments: [TranscriptSegment(start: 0, end: 1, text: "старое")],
+                                       createdAt: "2026-08-10T09:00:00.000Z")
+        try store.saveTranscript(oldTranscript, to: dir)
+
+        let engine = FakeTranscriptionEngine()
+        let freshTranscript = Transcript(locale: "ru-RU",
+                                         segments: [TranscriptSegment(
+                                             start: 0, end: 1, text: "новое",
+                                             words: [TranscriptWord(start: 0, end: 1, text: "новое")]
+                                         )],
+                                         createdAt: "2026-08-10T10:00:00.000Z")
+        engine.result = .success(freshTranscript)
+
+        let vm = TranscriptionViewModel(projectURL: dir, manifest: manifest, store: store, engine: engine)
+        vm.start()
+        XCTAssertEqual(vm.phase, .done(oldTranscript))
+        XCTAssertNil(engine.capturedURL, "loading a saved transcript must not touch the engine")
+
+        vm.restartWithFreshTranscript()
+        XCTAssertEqual(vm.phase, .running(progress: 0))
+        await vm.waitForRunningTask()
+
+        XCTAssertEqual(vm.phase, .done(freshTranscript))
+        XCTAssertEqual(engine.capturedURL, store.mediaURL(in: dir, file: "mic.m4a"))
+        XCTAssertEqual(try store.loadTranscript(from: dir), freshTranscript)
+    }
 }

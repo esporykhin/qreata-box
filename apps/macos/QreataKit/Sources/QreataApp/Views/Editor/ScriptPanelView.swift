@@ -1,12 +1,21 @@
 import AppKit
+import EditModel
 import Transcription
 import SwiftUI
 
-/// Right-hand script panel: readable per-segment transcript text. Clicking a segment
-/// seeks the preview's playhead (`player.seek(toEdited:)`). Strike-to-cut editing lands
-/// in Task 4 — this task only carries over `TranscriptionSection`'s content (progress
-/// states, copy-text, remove-fillers) into the new panel shell, closable via the header's
-/// × button (`onClose`); `EditorWindowView` owns a toggle button that reopens it.
+/// Right-hand script panel: readable transcript text with strike-word-to-cut editing.
+/// When a segment carries word-level timestamps (`TranscriptSegment.words`, added once
+/// the engine requests `wordTimestamps`), its words render as flowing, individually
+/// tappable chips; a segment with no words (older transcripts) falls back to the
+/// whole-segment paragraph button used before word timing existed. Clicking a word seeks
+/// the preview's playhead; shift-clicking extends the selection from the last-clicked
+/// word to the one just clicked (across segment boundaries, in transcript order) — the
+/// simplest solid range-selection mechanism available without a text-editing host.
+/// Selected words cut via the «Вырезать» button or the Delete key, one atomic
+/// `EditorViewModel.removeSourceRanges` call (single undo step); cut words render
+/// strikethrough+muted, derived live from `WordCut.isVisible` against the current edit
+/// segments — undoing the cut un-strikes them automatically, nothing about "struck" is
+/// stored on the word itself.
 struct ScriptPanelView: View {
     @ObservedObject var transcription: TranscriptionViewModel
     @ObservedObject var editor: EditorViewModel
@@ -14,6 +23,13 @@ struct ScriptPanelView: View {
     let onClose: () -> Void
 
     @State private var cleanupMessage: String?
+    @State private var selectedWordIDs: Set<String> = []
+    @State private var selectionAnchor: String?
+
+    /// Padding added on both sides of a cut word's `[start, end]` before merging into
+    /// removal ranges — same value across every strike-to-cut call, kept as one constant
+    /// so `WordCut.removalRanges` call sites can't drift out of sync with each other.
+    private static let cutPadding: Double = 0.04
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -88,44 +104,7 @@ struct ScriptPanelView: View {
             }
 
         case .done(let transcript):
-            VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(Array(transcript.segments.enumerated()), id: \.offset) { _, segment in
-                        Button {
-                            player.seek(toEdited: segment.start)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(Self.formatTimestamp(segment.start))
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundStyle(.tertiary)
-                                Text(segment.text)
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(.primary)
-                                    .multilineTextAlignment(.leading)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                HStack {
-                    Button("Копировать текст", action: { copyFullText(transcript) })
-                        .buttonStyle(.qreataSecondary)
-                    Button(action: { removeFillers(from: transcript) }) {
-                        Label("Убрать слова-паразиты", systemImage: "scissors")
-                    }
-                    .buttonStyle(.qreataSecondary)
-                }
-                .disabled(transcript.segments.isEmpty)
-
-                if let cleanupMessage {
-                    Text(cleanupMessage)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
+            doneContent(transcript)
 
         case .failed(let message):
             Text(message)
@@ -133,6 +112,159 @@ struct ScriptPanelView: View {
                 .foregroundStyle(Theme.danger)
         }
     }
+
+    private func doneContent(_ transcript: Transcript) -> some View {
+        let entries = wordEntries(transcript)
+        let hasWords = !entries.isEmpty
+
+        return VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            if !hasWords, !transcript.segments.isEmpty {
+                Button {
+                    selectedWordIDs = []
+                    selectionAnchor = nil
+                    transcription.restartWithFreshTranscript()
+                } label: {
+                    Label("Обновить транскрипт", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(.qreataSecondary)
+                .help("Расшифровка сделана без таймингов по словам — обновите, чтобы вырезать отдельные слова")
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(transcript.segments.enumerated()), id: \.offset) { segIndex, segment in
+                    segmentView(segment, segmentIndex: segIndex, entries: entries)
+                }
+            }
+
+            if !selectedWordIDs.isEmpty {
+                Button {
+                    cutSelection(entries: entries)
+                } label: {
+                    Label("Вырезать", systemImage: "scissors")
+                }
+                .buttonStyle(.qreataSecondary)
+            }
+
+            HStack {
+                Button("Копировать текст", action: { copyFullText(transcript) })
+                    .buttonStyle(.qreataSecondary)
+                Button(action: { removeFillers(from: transcript) }) {
+                    Label("Убрать слова-паразиты", systemImage: "scissors")
+                }
+                .buttonStyle(.qreataSecondary)
+            }
+            .disabled(transcript.segments.isEmpty)
+
+            if let cleanupMessage {
+                Text(cleanupMessage)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .onDeleteCommand {
+            cutSelection(entries: entries)
+        }
+    }
+
+    // MARK: - Word entries / selection
+
+    /// One tappable word, flattened across every segment that carries word timings, in
+    /// transcript order — the flat order is what shift-click range selection walks.
+    private struct WordEntry: Identifiable {
+        let id: String
+        let segmentIndex: Int
+        let word: TranscriptWord
+    }
+
+    private func wordEntries(_ transcript: Transcript) -> [WordEntry] {
+        transcript.segments.enumerated().flatMap { segIndex, segment -> [WordEntry] in
+            guard let words = segment.words else { return [] }
+            return words.enumerated().map { wordIndex, word in
+                WordEntry(id: "\(segIndex)-\(wordIndex)", segmentIndex: segIndex, word: word)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func segmentView(_ segment: TranscriptSegment, segmentIndex: Int, entries: [WordEntry]) -> some View {
+        if let words = segment.words, !words.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Self.formatTimestamp(segment.start))
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+                FlowLayout(spacing: 4) {
+                    ForEach(entries.filter { $0.segmentIndex == segmentIndex }) { entry in
+                        wordChip(entry, entries: entries)
+                    }
+                }
+            }
+        } else {
+            // Older transcript without word timings — whole-segment click-to-seek, same
+            // as before word-level editing existed.
+            Button {
+                player.seek(toEdited: Timeline.editedTime(forSource: segment.start, in: editor.state.segments))
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Self.formatTimestamp(segment.start))
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                    Text(segment.text)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func wordChip(_ entry: WordEntry, entries: [WordEntry]) -> some View {
+        let visible = WordCut.isVisible(word: entry.word, segments: editor.state.segments)
+        let selected = selectedWordIDs.contains(entry.id)
+        return Text(entry.word.text)
+            .font(.system(size: 13))
+            .foregroundStyle(visible ? Theme.Light.textPrimary : Theme.Light.textMuted)
+            .strikethrough(!visible, color: Theme.Light.textMuted)
+            .padding(.horizontal, 3)
+            .padding(.vertical, 1)
+            .background(selected ? Theme.Light.accentSoft : Color.clear)
+            .cornerRadius(3)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                handleWordTap(entry, entries: entries)
+            }
+    }
+
+    private func handleWordTap(_ entry: WordEntry, entries: [WordEntry]) {
+        if NSEvent.modifierFlags.contains(.shift), let anchor = selectionAnchor {
+            selectedWordIDs = selectRange(from: anchor, to: entry.id, entries: entries)
+        } else {
+            selectedWordIDs = [entry.id]
+            selectionAnchor = entry.id
+        }
+        player.seek(toEdited: Timeline.editedTime(forSource: entry.word.start, in: editor.state.segments))
+    }
+
+    private func selectRange(from anchorID: String, to targetID: String, entries: [WordEntry]) -> Set<String> {
+        guard let anchorIndex = entries.firstIndex(where: { $0.id == anchorID }),
+              let targetIndex = entries.firstIndex(where: { $0.id == targetID })
+        else { return [targetID] }
+        let lower = min(anchorIndex, targetIndex)
+        let upper = max(anchorIndex, targetIndex)
+        return Set(entries[lower...upper].map(\.id))
+    }
+
+    private func cutSelection(entries: [WordEntry]) {
+        let words = entries.filter { selectedWordIDs.contains($0.id) }.map(\.word)
+        guard !words.isEmpty else { return }
+        _ = editor.removeSourceRanges(WordCut.removalRanges(words: words, padding: Self.cutPadding))
+        selectedWordIDs = []
+        selectionAnchor = nil
+    }
+
+    // MARK: - Cleanup actions
 
     private func copyFullText(_ transcript: Transcript) {
         let text = transcript.segments.map(\.text).joined(separator: " ")
@@ -165,5 +297,51 @@ struct ScriptPanelView: View {
     private static func formatTimestamp(_ seconds: Double) -> String {
         let total = max(0, Int(seconds.rounded()))
         return String(format: "%02d:%02d", total / 60, total % 60)
+    }
+}
+
+/// Minimal left-to-right, top-to-bottom wrapping layout for word chips — SwiftUI has no
+/// built-in flow container, and word chips need to wrap like running text rather than
+/// stack in a fixed grid. Only handles horizontal wrapping within the proposed width;
+/// doesn't attempt trailing-edge justification or RTL.
+private struct FlowLayout: Layout {
+    var spacing: CGFloat = 4
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        y += rowHeight
+        return CGSize(width: maxWidth.isFinite ? maxWidth : x, height: y)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x: CGFloat = bounds.minX
+        var y: CGFloat = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX, x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
     }
 }

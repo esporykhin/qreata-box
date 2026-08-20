@@ -1,10 +1,11 @@
 import Foundation
 
-/// One recognized chunk of speech, in **session time** seconds (see the timebase canon
-/// in `QreataApp/PlayerController.swift`) — the mic track's own file time, shifted by
-/// `micLeadIn` so it lines up with `EditState`'s segments/playhead. `start`/`end` are
-/// seconds from session t=0, not the mic file's own t=0.
-public struct TranscriptSegment: Codable, Equatable {
+/// One recognized word, in the same **session time** seconds as its owning
+/// `TranscriptSegment`. Optional on `TranscriptSegment` — engines/projects that predate
+/// word-level timing simply have `words == nil`, and old `transcript.json` files without
+/// a `"words"` key decode fine (missing key → `nil` is `Codable`'s default behavior for
+/// an `Optional` property, no custom decoder needed).
+public struct TranscriptWord: Codable, Equatable {
     public let start: Double
     public let end: Double
     public let text: String
@@ -13,6 +14,27 @@ public struct TranscriptSegment: Codable, Equatable {
         self.start = start
         self.end = end
         self.text = text
+    }
+}
+
+/// One recognized chunk of speech, in **session time** seconds (see the timebase canon
+/// in `QreataApp/PlayerController.swift`) — the mic track's own file time, shifted by
+/// `micLeadIn` so it lines up with `EditState`'s segments/playhead. `start`/`end` are
+/// seconds from session t=0, not the mic file's own t=0.
+public struct TranscriptSegment: Codable, Equatable {
+    public let start: Double
+    public let end: Double
+    public let text: String
+    /// Per-word timings within this segment, session time, in reading order — `nil` when
+    /// the engine run that produced this segment didn't request word timestamps (older
+    /// transcripts). See `TranscriptWord`.
+    public let words: [TranscriptWord]?
+
+    public init(start: Double, end: Double, text: String, words: [TranscriptWord]? = nil) {
+        self.start = start
+        self.end = end
+        self.text = text
+        self.words = words
     }
 }
 

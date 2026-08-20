@@ -81,6 +81,17 @@ public final class TranscriptionViewModel: ObservableObject {
         phase = .running(progress: fraction)
     }
 
+    /// «Обновить транскрипт» — deletes the saved `transcript.json` (an old transcript
+    /// with no word timings) and re-runs the engine from scratch. Any in-flight run is
+    /// cancelled first so its eventual `.done`/`.failed` write can't race the fresh one.
+    public func restartWithFreshTranscript() {
+        runningTask?.cancel()
+        runningTask = nil
+        try? store.deleteTranscript(at: projectURL)
+        phase = .idle
+        start()
+    }
+
     /// Test seam: awaits the in-flight transcription task, if any, so a test can observe
     /// `phase` once it's settled. Production code never awaits this — `start()` fires the
     /// task and returns immediately so opening the editor never blocks on transcription.

@@ -134,17 +134,28 @@ public final class WhisperKitEngineLive: TranscriptionEngine {
         // `skipSpecialTokens` — without it every segment's text carries Whisper's control
         // markers verbatim ("<|startoftranscript|><|ru|><|transcribe|><|0.00|>…<|endoftext|>"),
         // which would render straight into the transcript panel.
+        // `wordTimestamps` — feeds `TranscriptSegment.words` (see `Transcript.swift`) for
+        // the strike-word-to-cut editor; `segment.words` timings arrive in the same
+        // audio-relative seconds as `segment.start`/`segment.end` below, so they need the
+        // same (currently: no-op) mapping to session time as the segment bounds do.
         let decodeOptions = DecodingOptions(task: .transcribe,
                                             language: Self.whisperLanguageCode(fromLocale: locale),
-                                            skipSpecialTokens: true)
+                                            skipSpecialTokens: true,
+                                            wordTimestamps: true)
         let results = try await pipe.transcribe(audioPath: audioURL.path, decodeOptions: decodeOptions)
         progress(0.9)
 
         guard !results.isEmpty else { throw WhisperKitTranscriptionError.emptyResult }
 
         let rawSegments = results.flatMap { result in
-            result.segments.map { segment in
-                TranscriptSegment(start: Double(segment.start), end: Double(segment.end), text: segment.text)
+            result.segments.map { segment -> TranscriptSegment in
+                let words = segment.words?.compactMap { word -> TranscriptWord? in
+                    let text = word.word.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !text.isEmpty else { return nil }
+                    return TranscriptWord(start: Double(word.start), end: Double(word.end), text: text)
+                }
+                return TranscriptSegment(start: Double(segment.start), end: Double(segment.end),
+                                         text: segment.text, words: words)
             }
         }
         let segments = SegmentPostProcessing.process(rawSegments)
