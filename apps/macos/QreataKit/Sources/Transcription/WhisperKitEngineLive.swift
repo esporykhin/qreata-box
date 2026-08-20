@@ -128,9 +128,16 @@ public final class WhisperKitEngineLive: TranscriptionEngine {
                            progress: @escaping (Double) -> Void) async throws -> Transcript {
         progress(0.05)
 
+        // Checkpoints before/after each slow step (model load, decode) so a cancelled
+        // `Task` (e.g. `TranscriptionViewModel.restartWithFreshTranscript` superseding an
+        // in-flight run) actually stops here instead of running to completion regardless
+        // — WhisperKit's own `transcribe`/pipeline load don't check cancellation
+        // internally, so this is the only place that can.
+        try Task.checkCancellation()
         let pipe = try await loadPipeline()
         progress(0.4)
 
+        try Task.checkCancellation()
         // `skipSpecialTokens` — without it every segment's text carries Whisper's control
         // markers verbatim ("<|startoftranscript|><|ru|><|transcribe|><|0.00|>…<|endoftext|>"),
         // which would render straight into the transcript panel.
@@ -145,6 +152,7 @@ public final class WhisperKitEngineLive: TranscriptionEngine {
         let results = try await pipe.transcribe(audioPath: audioURL.path, decodeOptions: decodeOptions)
         progress(0.9)
 
+        try Task.checkCancellation()
         guard !results.isEmpty else { throw WhisperKitTranscriptionError.emptyResult }
 
         let rawSegments = results.flatMap { result in

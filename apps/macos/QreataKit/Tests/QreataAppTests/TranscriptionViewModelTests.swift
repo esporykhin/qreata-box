@@ -172,4 +172,25 @@ final class TranscriptionViewModelTests: XCTestCase {
         XCTAssertEqual(engine.capturedURL, store.mediaURL(in: dir, file: "mic.m4a"))
         XCTAssertEqual(try store.loadTranscript(from: dir), freshTranscript)
     }
+
+    func testCancellationErrorFromEngineDoesNotSurfaceAsFailed() async throws {
+        // `WhisperKitEngineLive.transcribe` now throws `CancellationError` via
+        // `Task.checkCancellation()` when its `Task` was cancelled (e.g. by
+        // `restartWithFreshTranscript` superseding an in-flight run). That must be a
+        // silent no-op, not `.failed` — a cancelled run isn't a transcription failure,
+        // and surfacing it as one would clobber whatever a newer run already put in
+        // `phase`.
+        let manifest = makeManifest()
+        try store.create(at: dir, manifest: manifest)
+        let engine = FakeTranscriptionEngine()
+        engine.result = .failure(CancellationError())
+
+        let vm = TranscriptionViewModel(projectURL: dir, manifest: manifest, store: store, engine: engine)
+        vm.start()
+        await vm.waitForRunningTask()
+
+        if case .failed(let message) = vm.phase {
+            XCTFail("CancellationError must not surface as .failed, got .failed(\(message))")
+        }
+    }
 }

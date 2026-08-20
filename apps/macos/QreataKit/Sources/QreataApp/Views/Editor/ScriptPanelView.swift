@@ -25,6 +25,12 @@ struct ScriptPanelView: View {
     @State private var cleanupMessage: String?
     @State private var selectedWordIDs: Set<String> = []
     @State private var selectionAnchor: String?
+    /// Backs `.focusable()` on the word list below, so the Delete key
+    /// (`.onDeleteCommand`) has something to fire against — SwiftUI only forwards Delete
+    /// to a focused view, and a plain `VStack` is never part of the focus/responder chain
+    /// on its own. Set on every word tap so selecting a word (which is also how you build
+    /// a selection to delete) hands this view keyboard focus at the same time.
+    @FocusState private var wordListFocused: Bool
 
     /// Padding added on both sides of a cut word's `[start, end]` before merging into
     /// removal ranges — same value across every strike-to-cut call, kept as one constant
@@ -135,6 +141,11 @@ struct ScriptPanelView: View {
                     segmentView(segment, segmentIndex: segIndex, entries: entries)
                 }
             }
+            .focusable()
+            .focused($wordListFocused)
+            .onDeleteCommand {
+                cutSelection(entries: entries)
+            }
 
             if !selectedWordIDs.isEmpty {
                 Button {
@@ -160,9 +171,6 @@ struct ScriptPanelView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-        }
-        .onDeleteCommand {
-            cutSelection(entries: entries)
         }
     }
 
@@ -244,6 +252,7 @@ struct ScriptPanelView: View {
             selectedWordIDs = [entry.id]
             selectionAnchor = entry.id
         }
+        wordListFocused = true
         player.seek(toEdited: Timeline.editedTime(forSource: entry.word.start, in: editor.state.segments))
     }
 

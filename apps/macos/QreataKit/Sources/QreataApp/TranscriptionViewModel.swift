@@ -68,6 +68,11 @@ public final class TranscriptionViewModel: ObservableObject {
                 }
                 try? store.saveTranscript(transcript, to: projectURL)
                 await MainActor.run { self?.phase = .done(transcript) }
+            } catch is CancellationError {
+                // A cancelled run (superseded by `restartWithFreshTranscript`, which has
+                // already moved `phase` on to `.idle`/a fresh `.running`) is not a
+                // failure — surfacing `.failed` here would clobber whatever the newer run
+                // already put in `phase`, so this is a silent no-op.
             } catch {
                 await MainActor.run {
                     self?.phase = .failed("Не удалось расшифровать речь: \(error.localizedDescription)")
