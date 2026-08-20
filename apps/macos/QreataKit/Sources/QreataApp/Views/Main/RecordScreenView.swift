@@ -24,9 +24,9 @@ struct RecordScreenView: View {
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Theme.hairline, lineWidth: 1)
+                    .strokeBorder(Theme.Light.line, lineWidth: 1)
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Theme.editorBackground)
+            .background(Theme.Light.background)
     }
 }

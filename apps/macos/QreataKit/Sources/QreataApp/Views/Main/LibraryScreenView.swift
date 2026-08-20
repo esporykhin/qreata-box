@@ -35,11 +35,11 @@ struct LibraryScreenView: View {
         VStack(spacing: 0) {
             header
             searchField
-            Divider().overlay(Theme.hairline)
+            Divider().overlay(Theme.Light.line)
             gridOrEmptyState
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.editorBackground)
+        .background(Theme.Light.background)
         .onAppear(perform: reload)
         .onChange(of: refreshToken) { _, _ in reload() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -63,7 +63,7 @@ struct LibraryScreenView: View {
     private var header: some View {
         Text("Мои записи")
             .font(.system(size: 20, weight: .semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(Theme.Light.textPrimary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, Theme.Spacing.lg)
             .padding(.top, Theme.Spacing.lg)
@@ -80,11 +80,11 @@ struct LibraryScreenView: View {
         }
         .padding(.horizontal, Theme.Spacing.md)
         .padding(.vertical, Theme.Spacing.sm)
-        .background(Theme.elevatedSurface)
+        .background(Theme.Light.surface)
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.field, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.Radius.field, style: .continuous)
-                .strokeBorder(Theme.accent.opacity(searchFieldFocused ? 0.6 : 0), lineWidth: 1.5)
+                .strokeBorder(searchFieldFocused ? Theme.accent.opacity(0.6) : Theme.Light.line, lineWidth: 1.5)
         )
         .animation(.easeOut(duration: 0.15), value: searchFieldFocused)
         .padding(.horizontal, Theme.Spacing.lg)

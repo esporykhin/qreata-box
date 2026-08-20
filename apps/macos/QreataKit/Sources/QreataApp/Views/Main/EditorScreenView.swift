@@ -41,7 +41,6 @@ struct EditorScreenView: View {
                 loadingState
             }
         }
-        .preferredColorScheme(.dark)
         .task(id: projectURL) {
             await load()
         }
@@ -55,16 +54,16 @@ struct EditorScreenView: View {
             ProgressView()
             Text("Открываю запись…")
                 .font(.system(size: 13))
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(Theme.Light.textMuted)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.editorBackground)
+        .background(Theme.Light.background)
     }
 
     private func errorState(_ message: String) -> some View {
         VStack(spacing: Theme.Spacing.md) {
             Text(message)
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.Light.textPrimary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, Theme.Spacing.lg)
 
@@ -73,12 +72,12 @@ struct EditorScreenView: View {
             } label: {
                 Text("← Библиотека")
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(Theme.Light.textPrimary.opacity(0.85))
             }
             .buttonStyle(.plain)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.editorBackground)
+        .background(Theme.Light.background)
     }
 
     private func load() async {

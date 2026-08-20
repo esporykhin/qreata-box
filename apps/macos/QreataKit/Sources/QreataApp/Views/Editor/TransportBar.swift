@@ -41,8 +41,9 @@ struct TransportBar: View {
         .padding(.vertical, 8)
         .background(
             Capsule(style: .continuous)
-                .fill(Theme.elevatedSurface)
-                .overlay(Capsule(style: .continuous).stroke(Theme.hairline, lineWidth: 1))
+                .fill(Theme.Light.surface)
+                .overlay(Capsule(style: .continuous).stroke(Theme.Light.line, lineWidth: 1))
+                .shadow(color: Theme.Light.shadowColor, radius: 16, y: 4)
         )
     }
 

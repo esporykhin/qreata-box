@@ -21,7 +21,7 @@ struct FilmstripThumbnailView: View {
 
     var body: some View {
         ZStack {
-            Theme.hairline.opacity(0.4)
+            Theme.Light.line
             if let image {
                 Image(nsImage: image)
                     .resizable()

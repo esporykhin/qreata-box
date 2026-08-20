@@ -86,7 +86,7 @@ public struct PreviewPlayerView: View {
             // and positioning it at its center converts that once, here, instead of every
             // layer separately. Nothing paints outside this frame — the canvas area around
             // it (the letterbox bars) shows whatever's behind `PreviewPlayerView` itself
-            // (the editor window's own canvas color, `Theme.canvasBackground` in
+            // (the editor window's own canvas color, `Theme.Light.canvas` in
             // `EditorWindowView`), per spec: the project background belongs INSIDE the
             // output frame, not the window chrome around it.
             .frame(width: outputFrame.width, height: outputFrame.height)

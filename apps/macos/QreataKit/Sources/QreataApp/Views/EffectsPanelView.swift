@@ -40,7 +40,7 @@ public struct EffectsPanelView: View {
             }
         }
         .frame(minWidth: 240, maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.editorBackground)
+        .background(Theme.Light.sidebar)
     }
 
     private var effectsTab: some View {
@@ -99,9 +99,9 @@ private struct EditorPanelTabBar: View {
                 }
             }
         }
-        .background(Theme.editorBackground)
+        .background(Theme.Light.sidebar)
         .overlay(alignment: .bottom) {
-            Rectangle().fill(Theme.hairline).frame(height: 1)
+            Rectangle().fill(Theme.Light.line).frame(height: 1)
         }
     }
 }

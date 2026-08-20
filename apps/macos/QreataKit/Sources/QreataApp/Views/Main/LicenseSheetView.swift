@@ -39,7 +39,7 @@ struct LicenseSheetView: View {
                 .scrollContentBackground(.hidden)
                 .frame(height: 90)
                 .padding(6)
-                .background(Theme.elevatedSurface)
+                .background(Theme.Light.background)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
 
             if let errorMessage {
@@ -77,7 +77,7 @@ struct LicenseSheetView: View {
                 .foregroundStyle(.secondary)
                 .padding(Theme.Spacing.md)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.elevatedSurface)
+                .background(Theme.Light.background)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
 
             Button("Готово") {

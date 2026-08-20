@@ -50,9 +50,9 @@ public struct TimelineView: View {
         .padding(.vertical, 12)
         .frame(minHeight: 110)
         .background(hiddenShortcuts)
-        .background(Theme.sidebarBackground)
+        .background(Theme.Light.sidebar)
         .overlay(alignment: .top) {
-            Rectangle().fill(Theme.hairline).frame(height: 1)
+            Rectangle().fill(Theme.Light.line).frame(height: 1)
         }
         .overlay(alignment: .top) {
             rejectionToast
@@ -80,7 +80,7 @@ public struct TimelineView: View {
                     .background(
                         Capsule(style: .continuous)
                             .fill(Theme.danger)
-                            .overlay(Capsule(style: .continuous).stroke(Theme.hairline, lineWidth: 1))
+                            .shadow(color: Theme.Light.shadowColor, radius: 8, y: 2)
                     )
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .padding(.top, 4)
@@ -110,7 +110,7 @@ public struct TimelineView: View {
             toolbarTextButton("Удалить", action: deleteSelectedSegment)
                 .disabled(!canDeleteSelectedSegment)
 
-            Rectangle().fill(Theme.hairline).frame(width: 1, height: 14)
+            Rectangle().fill(Theme.Light.line).frame(width: 1, height: 14)
 
             Button {
                 viewModel.undo()
@@ -203,7 +203,7 @@ public struct TimelineView: View {
                 let x = geometry.x(forEdited: Double(second))
                 let isMajor = second % 5 == 0
                 Rectangle()
-                    .fill(Theme.hairline)
+                    .fill(Theme.Light.textMuted.opacity(0.45))
                     .frame(width: 1, height: isMajor ? 8 : 4)
                     .position(x: x, y: (isMajor ? 8 : 4) / 2)
                     .allowsHitTesting(false)
@@ -262,10 +262,10 @@ public struct TimelineView: View {
         let x = geometry.x(forEdited: viewModel.playheadEdited)
         return VStack(spacing: 0) {
             PlayheadTriangle()
-                .fill(Color.white)
+                .fill(Theme.accent)
                 .frame(width: 10, height: 6)
             Rectangle()
-                .fill(Color.white)
+                .fill(Theme.Light.textPrimary)
                 .frame(width: 2, height: max(totalHeight - 6, 0))
         }
         .frame(width: 10, height: totalHeight, alignment: .top)

@@ -19,7 +19,7 @@ struct MainTopBar: View {
         }
         .padding(.horizontal, Theme.Spacing.lg)
         .frame(height: 52)
-        .background(Theme.editorBackground)
+        .background(Theme.Light.background)
     }
 
     @ViewBuilder
@@ -30,17 +30,17 @@ struct MainTopBar: View {
             } label: {
                 Text("← Библиотека")
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(Theme.Light.textPrimary.opacity(0.85))
             }
             .buttonStyle(.plain)
 
             Text(RecordingsLibrary.displayTitle(for: url))
                 .font(.system(size: 13, weight: .regular))
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(Theme.Light.textMuted)
         } else {
             Text("Qreata")
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.Light.textPrimary)
         }
     }
 
@@ -54,11 +54,11 @@ struct MainTopBar: View {
             } label: {
                 Text(text)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(isTrialWarning ? Theme.amber : .white.opacity(0.7))
+                    .foregroundStyle(isTrialWarning ? Theme.amber : Theme.Light.textMuted)
                     .padding(.horizontal, Theme.Spacing.sm)
                     .padding(.vertical, 4)
                     .background(
-                        Capsule().stroke(isTrialWarning ? Theme.amber.opacity(0.5) : Color.white.opacity(0.2), lineWidth: 1)
+                        Capsule().stroke(isTrialWarning ? Theme.amber.opacity(0.5) : Theme.Light.line, lineWidth: 1)
                     )
             }
             .buttonStyle(.plain)

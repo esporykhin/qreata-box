@@ -23,7 +23,7 @@ struct MainWindowView: View {
     var body: some View {
         VStack(spacing: 0) {
             MainTopBar(model: model, licenseController: licenseController)
-            Theme.separator
+            Theme.Light.separator
             ZStack {
                 screen(for: model.screen)
                     .id(screenIdentity(model.screen))
@@ -32,7 +32,7 @@ struct MainWindowView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(.easeInOut(duration: 0.22), value: screenIdentity(model.screen))
         }
-        .background(Theme.editorBackground)
+        .background(Theme.Light.background)
         .frame(minWidth: 1000, minHeight: 640)
         .sheet(item: $model.sheet) { sheet in
             switch sheet {

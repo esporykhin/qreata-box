@@ -55,9 +55,9 @@ struct EditorToolbar: View {
         }
         .padding(.horizontal, Theme.Spacing.md)
         .padding(.vertical, Theme.Spacing.sm)
-        .background(Theme.editorBackground)
+        .background(Theme.Light.background)
         .overlay(alignment: .bottom) {
-            Rectangle().fill(Theme.hairline).frame(height: 1)
+            Rectangle().fill(Theme.Light.line).frame(height: 1)
         }
     }
 

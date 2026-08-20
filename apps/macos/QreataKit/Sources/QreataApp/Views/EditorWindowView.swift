@@ -65,16 +65,16 @@ public struct EditorWindowView: View {
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     ZStack {
-                        Theme.canvasBackground
+                        Theme.Light.canvas
 
                         PreviewPlayerView(viewModel: viewModel, player: player)
                             .frame(minWidth: 480, minHeight: 270)
                             .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-                                    .stroke(Theme.hairline, lineWidth: 1)
+                                    .stroke(Theme.Light.line, lineWidth: 1)
                             )
-                            .shadow(color: .black.opacity(0.35), radius: 20)
+                            .shadow(color: Theme.Light.shadowColor, radius: 32, y: 12)
                             .padding(28)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -85,15 +85,14 @@ public struct EditorWindowView: View {
 
                     TimelineView(viewModel: viewModel, player: player)
                 }
-                .background(Theme.editorBackground)
+                .background(Theme.Light.background)
 
                 EffectsPanelView(viewModel: viewModel, transcription: transcriptionViewModel, player: player)
                     .frame(width: 340)
             }
         }
         .frame(minWidth: 900, minHeight: 600)
-        .background(Theme.editorBackground)
-        .preferredColorScheme(.dark)
+        .background(Theme.Light.background)
         .task {
             transcriptionViewModel.start()
         }

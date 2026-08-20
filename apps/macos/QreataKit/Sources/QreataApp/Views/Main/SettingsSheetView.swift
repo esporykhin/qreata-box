@@ -25,7 +25,7 @@ struct SettingsSheetView: View {
             }
             .padding(Theme.Spacing.md)
 
-            Theme.separator
+            Theme.Light.separator
 
             SettingsView(settings: settings,
                          licenseController: licenseController,

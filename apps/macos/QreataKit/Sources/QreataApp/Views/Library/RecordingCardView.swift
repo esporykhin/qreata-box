@@ -48,7 +48,11 @@ struct RecordingCardView: View {
     private var thumbnailView: some View {
         ZStack {
             RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-                .fill(Theme.elevatedSurface)
+                .fill(Theme.Light.surface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                        .strokeBorder(Theme.Light.line, lineWidth: 1)
+                )
 
             if let thumbnail {
                 Image(decorative: thumbnail, scale: 1)

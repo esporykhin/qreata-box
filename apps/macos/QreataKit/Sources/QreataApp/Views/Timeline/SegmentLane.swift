@@ -56,7 +56,7 @@ struct SegmentLane: View {
                     if let asset, let strip = stripsByID[item.id] {
                         filmstrip(strip: strip, asset: asset, height: item.rect.height)
                     } else {
-                        Theme.hairline.opacity(0.4)
+                        Theme.Light.line
                     }
                     segmentGradient(selected: isSelected)
                 }
@@ -64,7 +64,7 @@ struct SegmentLane: View {
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.segment, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: Theme.Radius.segment, style: .continuous)
-                        .stroke(Color.white.opacity(isSelected ? 0.9 : 0), lineWidth: 1.5)
+                        .stroke(Theme.accent.opacity(isSelected ? 0.9 : 0), lineWidth: 1.5)
                 )
                 .position(x: item.rect.midX, y: item.rect.midY)
                 .onTapGesture { selectedSegmentID = item.id }
@@ -97,7 +97,7 @@ struct SegmentLane: View {
                                       size: CGSize(width: thumb.width, height: height),
                                       cache: filmstripCache)
                     .overlay(alignment: .trailing) {
-                        Rectangle().fill(Theme.hairline.opacity(0.5)).frame(width: 1)
+                        Rectangle().fill(Theme.Light.line).frame(width: 1)
                     }
             }
         }
@@ -109,7 +109,7 @@ struct SegmentLane: View {
     /// underneath — dimmed further when the segment isn't selected, and much lighter than
     /// before (Task: filmstrip) so the thumbnail frames underneath stay legible.
     private func segmentGradient(selected: Bool) -> some View {
-        let opacity: Double = selected ? 0.55 : 0.28
+        let opacity: Double = selected ? 0.38 : 0.18
         let colors = [Theme.accent.opacity(opacity), Theme.accentSecondary.opacity(opacity)]
         return LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
             .allowsHitTesting(false)
@@ -134,8 +134,8 @@ struct SegmentLane: View {
             Color.clear
             if showGrip {
                 HStack(spacing: 2) {
-                    Rectangle().fill(Color.white.opacity(0.9)).frame(width: 1.5)
-                    Rectangle().fill(Color.white.opacity(0.9)).frame(width: 1.5)
+                    Rectangle().fill(Theme.accent).frame(width: 1.5)
+                    Rectangle().fill(Theme.accent).frame(width: 1.5)
                 }
                 .frame(height: min(height, 20))
             }

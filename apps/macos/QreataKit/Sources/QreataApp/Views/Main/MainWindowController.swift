@@ -24,8 +24,8 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isReleasedWhenClosed = false
-        window.backgroundColor = NSColor(Theme.editorBackground)
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = NSColor(Theme.Light.background)
+        window.appearance = NSAppearance(named: .aqua)
         window.setFrameAutosaveName(Self.frameAutosaveName)
         window.contentView = NSHostingView(rootView: content())
         self.window = window
