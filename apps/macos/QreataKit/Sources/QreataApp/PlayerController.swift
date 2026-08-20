@@ -67,7 +67,11 @@ public final class PlayerController: ObservableObject {
     /// time into `screenPlayer`'s own file time without re-deriving the anchor math.
     public let screenLeadIn: Double
     private let cameraLeadIn: Double
-    private var micLeadIn: Double
+    /// Mic track's own session-time offset — see the type doc comment. `@Published` (not
+    /// merely `public private(set)`) so `WaveformLane` (an `@ObservedObject` observer of
+    /// this controller) redraws once the async duration probe below corrects an initially
+    /// wrong value, instead of staying stuck with the pre-probe estimate.
+    @Published public private(set) var micLeadIn: Double
     private var timeObserverToken: Any?
     /// Fires once a second while `isPlaying`, logging screen/camera rate + camera
     /// position — diagnostics for the camera-bubble-stays-static bug (see `play()`'s doc

@@ -161,7 +161,7 @@ public struct EditorWindowView: View {
             TransportBar(viewModel: viewModel, player: player,
                         selectedSegmentID: $selectedSegmentID, timelineScale: $timelineScale)
 
-            TimelineView(viewModel: viewModel, player: player,
+            TimelineView(viewModel: viewModel, player: player, transcription: transcriptionViewModel,
                         selectedSegmentID: $selectedSegmentID, timelineScale: $timelineScale)
         }
         .background(Theme.Light.background)

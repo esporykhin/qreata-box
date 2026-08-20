@@ -77,8 +77,31 @@ struct SegmentLane: View {
                 trimHandle(edge: .trailing, x: last.rect.maxX, height: last.rect.height,
                           geometry: geometry, isSegmentSelected: selectedSegmentID == last.id)
             }
+            cutMarkers(geometry: geometry)
         }
         .frame(height: Self.trackHeight)
+    }
+
+    /// Small "−N,Nс" pills at every cut point (gaps between segments, plus leading/
+    /// trailing trims) — purely informational, no gesture of its own, drawn above the
+    /// segment blocks so they stay legible over the filmstrip. `CutMarkerPlan` is pure/
+    /// tested; this just positions its output using the same `geometry` the segment rects
+    /// use, so a marker always sits exactly on the boundary it describes.
+    private func cutMarkers(geometry: TimelineGeometry) -> some View {
+        let markers = CutMarkerPlan.markers(segments: viewModel.state.segments,
+                                            sourceDuration: viewModel.manifest.durationSeconds)
+        return ForEach(Array(markers.enumerated()), id: \.offset) { _, marker in
+            let x = geometry.x(forEdited: marker.editedTime)
+            Text(CutMarkerPlan.label(removedSeconds: marker.removedSeconds))
+                .font(.system(size: 8, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 2)
+                .background(Theme.Light.textPrimary.opacity(0.75))
+                .clipShape(Capsule())
+                .position(x: x, y: 6)
+                .allowsHitTesting(false)
+        }
     }
 
     /// Thumbnail width derived from the track height so frames render at their native-ish

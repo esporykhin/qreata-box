@@ -1,5 +1,6 @@
 import EditModel
 import SwiftUI
+import Transcription
 
 /// Segment/zoom-region timeline: a time ruler, a zoom-badge row (`ZoomLane`) above a
 /// segment track (`SegmentLane`), and a draggable playhead spanning both, all wrapped in
@@ -12,6 +13,15 @@ import SwiftUI
 public struct TimelineView: View {
     @ObservedObject var viewModel: EditorViewModel
     @ObservedObject var player: PlayerController
+    /// Drives the transcript panel; also the source for `WordTokenLane` — that lane only
+    /// mounts once `transcription.phase` is `.done`, so v1's per-segment word chips never
+    /// show up while transcription is still running.
+    @ObservedObject var transcription: TranscriptionViewModel
+
+    /// Owned here (not passed in) so it persists across `TimelineView`'s own re-renders —
+    /// shared by `WaveformLane` regardless of how many times this view rebuilds, mirroring
+    /// `SegmentLane`'s own `filmstripCache` pattern.
+    @StateObject private var micSampleReader = MicSampleReaderLive()
 
     /// Selected segment — owned by `EditorWindowView` (not local `@State`) since the
     /// transport row's «Удалить» button, a sibling view, also reads/acts on it.
@@ -41,10 +51,11 @@ public struct TimelineView: View {
     /// both lanes' gestures (and the playhead) agree on the same origin.
     static let trackCoordinateSpace = "qreata.timelineTrack"
 
-    public init(viewModel: EditorViewModel, player: PlayerController,
+    public init(viewModel: EditorViewModel, player: PlayerController, transcription: TranscriptionViewModel,
                 selectedSegmentID: Binding<String?>, timelineScale: Binding<CGFloat>) {
         self.viewModel = viewModel
         self.player = player
+        self.transcription = transcription
         _selectedSegmentID = selectedSegmentID
         _timelineScale = timelineScale
     }
@@ -126,12 +137,37 @@ public struct TimelineView: View {
         selectedSegmentID = nil
     }
 
-    // MARK: - Tracks (ruler + zoom lane + segment lane + playhead)
+    // MARK: - Tracks (ruler + waveform lane + segment lane + word-token lane + zoom lane + playhead)
+
+    /// Whether `WaveformLane` should be mounted at all — only when the project actually
+    /// has a mic track (no track, nothing to show a waveform for).
+    private var hasMicTrack: Bool {
+        viewModel.manifest.micFile != nil
+    }
+
+    /// Whether `WordTokenLane` should be mounted — only once transcription has actually
+    /// produced a `Transcript` to lay chips out from.
+    private var doneTranscript: Transcript? {
+        if case .done(let transcript) = transcription.phase { return transcript }
+        return nil
+    }
+
+    private var micURL: URL? {
+        guard let micFile = viewModel.manifest.micFile else { return nil }
+        return viewModel.projectURL.appendingPathComponent(micFile)
+    }
 
     /// Total content height for one row of tracks — fixed regardless of `timelineScale`
-    /// (only width scales).
-    private static var totalTracksHeight: CGFloat {
-        rulerHeight + rowSpacing + ZoomLane.badgeHeight + rowSpacing + SegmentLane.trackHeight
+    /// (only width scales), but varies with whether the optional waveform/word-token lanes
+    /// are mounted (mic track present / transcript done) so the ScrollView's frame always
+    /// matches what `trackContent` actually lays out.
+    private var totalTracksHeight: CGFloat {
+        var height = Self.rulerHeight
+        if hasMicTrack { height += Self.rowSpacing + WaveformLane.height }
+        height += Self.rowSpacing + SegmentLane.trackHeight
+        if doneTranscript != nil { height += Self.rowSpacing + WordTokenLane.height }
+        height += Self.rowSpacing + ZoomLane.badgeHeight
+        return height
     }
 
     /// `outer` (an enclosing `GeometryReader`, unaffected by the `ScrollView` inside it)
@@ -146,25 +182,37 @@ public struct TimelineView: View {
                 trackContent(width: max(outer.size.width * timelineScale, outer.size.width))
             }
         }
-        .frame(height: Self.totalTracksHeight)
+        .frame(height: totalTracksHeight)
     }
 
-    /// The actual ruler/zoom-lane/segment-lane/playhead stack, at a fixed pixel `width`
-    /// (the scrollable content). `Self.trackCoordinateSpace` is established here, inside
-    /// the `ScrollView`'s content — `SegmentLane`/`ZoomLane`'s drag gestures report
-    /// positions relative to this view regardless of the current scroll offset, so
-    /// trim/scrub/tap gestures keep working unchanged after the `ScrollView` wrap.
+    /// The actual ruler/waveform-lane/segment-lane/word-token-lane/zoom-lane/playhead
+    /// stack, at a fixed pixel `width` (the scrollable content). `Self.trackCoordinateSpace`
+    /// is established here, inside the `ScrollView`'s content — every lane's drag/tap
+    /// gestures report positions relative to this view regardless of the current scroll
+    /// offset, so trim/scrub/tap gestures keep working unchanged after the `ScrollView`
+    /// wrap. Lane order (ruler → waveform → segments → word tokens → zoom) is the visual
+    /// spec's stack order; `ZoomLane` moving to the bottom (it used to sit right under the
+    /// ruler) doesn't affect any gesture since every lane shares the same coordinate space
+    /// regardless of its vertical position.
     private func trackContent(width: CGFloat) -> some View {
         let geometry = TimelineGeometry(editedDuration: viewModel.editedDuration, width: width)
+        let totalHeight = totalTracksHeight
         return ZStack(alignment: .topLeading) {
             VStack(alignment: .leading, spacing: Self.rowSpacing) {
                 ruler(geometry: geometry)
-                ZoomLane(viewModel: viewModel, player: player, geometry: geometry)
+                if hasMicTrack, let micURL {
+                    WaveformLane(viewModel: viewModel, player: player, geometry: geometry,
+                                micURL: micURL, sampleReader: micSampleReader)
+                }
                 SegmentLane(viewModel: viewModel, player: player, geometry: geometry, selectedSegmentID: $selectedSegmentID)
+                if let transcript = doneTranscript {
+                    WordTokenLane(viewModel: viewModel, player: player, geometry: geometry, transcript: transcript)
+                }
+                ZoomLane(viewModel: viewModel, player: player, geometry: geometry)
             }
-            playheadLine(geometry: geometry, totalHeight: Self.totalTracksHeight)
+            playheadLine(geometry: geometry, totalHeight: totalHeight)
         }
-        .frame(width: width, height: Self.totalTracksHeight, alignment: .topLeading)
+        .frame(width: width, height: totalHeight, alignment: .topLeading)
         .coordinateSpace(name: Self.trackCoordinateSpace)
     }
 
