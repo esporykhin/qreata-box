@@ -23,15 +23,21 @@ private final class FakeTransport: HTTPTransport, @unchecked Sendable {
 }
 
 private final class FakeTokenStore: TokenStoring, @unchecked Sendable {
+    struct SaveError: Error {}
+
     private(set) var saved: [StoredTokens] = []
     private(set) var deleteCalled = false
     var stored: StoredTokens?
+    /// When `true`, `save(_:)` throws instead of persisting — simulates a Keychain
+    /// write failure without touching `stored`.
+    var failSave = false
 
     init(initial: StoredTokens? = nil) {
         self.stored = initial
     }
 
     func save(_ tokens: StoredTokens) throws {
+        guard !failSave else { throw SaveError() }
         stored = tokens
         saved.append(tokens)
     }
@@ -282,5 +288,111 @@ final class GoogleDriveControllerTests: XCTestCase {
 
         XCTAssertEqual(controller.upload, .done(link: "https://drive.google.com/file123"))
         XCTAssertEqual(tokens.stored?.access, "fresh-acc")
+    }
+
+    // MARK: - connect() timeout / cancellation
+
+    func testConnectCancellationDuringAuthorizationRestoresPriorConnectedState() async {
+        let stored = StoredTokens(access: "a", refresh: "r", expiryDate: Date().addingTimeInterval(3600), email: "old@example.com")
+        let tokens = FakeTokenStore(initial: stored)
+        let controller = makeController(
+            transport: FakeTransport(responses: []),
+            tokens: tokens,
+            authorizer: { _, _, _, _ in throw CancellationError() }
+        )
+        XCTAssertEqual(controller.connectionState, .connected(email: "old@example.com"))
+
+        await controller.connect()
+
+        XCTAssertEqual(controller.connectionState, .connected(email: "old@example.com"))
+        XCTAssertEqual(controller.connectError, "Не дождались ответа от Google. Попробуйте ещё раз.")
+    }
+
+    func testConnectCancellationWithNoPriorSessionFallsBackToDisconnected() async {
+        let controller = makeController(
+            transport: FakeTransport(responses: []),
+            tokens: FakeTokenStore(),
+            authorizer: { _, _, _, _ in throw CancellationError() }
+        )
+
+        await controller.connect()
+
+        XCTAssertEqual(controller.connectionState, .disconnected)
+        XCTAssertEqual(controller.connectError, "Не дождались ответа от Google. Попробуйте ещё раз.")
+    }
+
+    // MARK: - Russian-wrapped Drive errors
+
+    func testUploadDriveRejectionIsWrappedInRussianMessage() async throws {
+        let tempURL = try makeTempFile()
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        let stored = StoredTokens(access: "acc", refresh: "ref", expiryDate: Date().addingTimeInterval(3600), email: "me@example.com")
+        let initHeaders = ["Location": "https://www.googleapis.com/upload/drive/v3/files?upload_id=xyz"]
+        let errorJSON = Data("{\"error\":{\"message\":\"forbidden\"}}".utf8)
+        let transport = FakeTransport(responses: [
+            (200, Data(), initHeaders),
+            (403, errorJSON, [:])
+        ])
+        let controller = makeController(transport: transport, tokens: FakeTokenStore(initial: stored))
+
+        await controller.uploadFile(at: tempURL, name: "clip.mp4")
+
+        XCTAssertEqual(controller.upload, .failed("Google Диск отклонил загрузку (forbidden)"))
+    }
+
+    // MARK: - Keychain save handling
+
+    func testConnectFailsWhenKeychainSaveFails() async {
+        let tokenJSON = Data("{\"access_token\":\"acc\",\"refresh_token\":\"ref\",\"expires_in\":3600}".utf8)
+        let aboutJSON = Data("{\"user\":{\"emailAddress\":\"me@example.com\"}}".utf8)
+        let transport = FakeTransport(responses: [(200, tokenJSON, [:]), (200, aboutJSON, [:])])
+        let tokens = FakeTokenStore()
+        tokens.failSave = true
+        let controller = makeController(transport: transport, tokens: tokens)
+
+        await controller.connect()
+
+        XCTAssertEqual(controller.connectionState, .disconnected)
+        XCTAssertEqual(controller.connectError, "Не удалось сохранить доступ в Связке ключей.")
+        XCTAssertNil(tokens.stored)
+    }
+
+    func testUploadSucceedsEvenWhenRefreshedTokenPersistFails() async throws {
+        let tempURL = try makeTempFile()
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        let stored = StoredTokens(access: "old-acc", refresh: "ref", expiryDate: Date().addingTimeInterval(-10), email: "me@example.com")
+        let tokens = FakeTokenStore(initial: stored)
+        tokens.failSave = true
+        let refreshJSON = Data("{\"access_token\":\"fresh-acc\",\"expires_in\":3600}".utf8)
+        let initHeaders = ["Location": "https://www.googleapis.com/upload/drive/v3/files?upload_id=xyz"]
+        let doneJSON = Data("{\"id\":\"file123\"}".utf8)
+        let linkJSON = Data("{\"webViewLink\":\"https://drive.google.com/file123\"}".utf8)
+        let transport = FakeTransport(responses: [
+            (200, refreshJSON, [:]),
+            (200, Data(), initHeaders),
+            (200, doneJSON, [:]),
+            (200, Data(), [:]),
+            (200, linkJSON, [:])
+        ])
+        let controller = makeController(transport: transport, tokens: tokens)
+
+        await controller.uploadFile(at: tempURL, name: "clip.mp4")
+
+        // Upload still succeeds — the refreshed token is used in-memory even though
+        // Keychain persistence failed (best-effort logged, not surfaced as a failure).
+        XCTAssertEqual(controller.upload, .done(link: "https://drive.google.com/file123"))
+        XCTAssertEqual(tokens.stored?.access, "old-acc")
+    }
+
+    // MARK: - file read failure
+
+    func testUploadFailsWithFileUnreadableWhenSourceFileMissing() async {
+        let missingURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
+        let stored = StoredTokens(access: "acc", refresh: "ref", expiryDate: Date().addingTimeInterval(3600), email: "me@example.com")
+        let controller = makeController(transport: FakeTransport(responses: []), tokens: FakeTokenStore(initial: stored))
+
+        await controller.uploadFile(at: missingURL, name: "clip.mp4")
+
+        XCTAssertEqual(controller.upload, .failed("Не удалось прочитать файл"))
     }
 }

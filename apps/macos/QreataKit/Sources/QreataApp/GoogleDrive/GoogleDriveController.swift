@@ -1,5 +1,6 @@
 import Foundation
 import CloudUpload
+import Recorder
 
 /// Google Drive connection state surfaced to the «Аккаунты» settings tab.
 public enum ConnectionState: Equatable {
@@ -42,6 +43,7 @@ public protocol TokenStoring {
 /// Russian, user-facing failure reasons raised by the live OAuth/upload helpers below.
 private enum GoogleDriveError: LocalizedError {
     case authorizationFailed
+    case authorizationTimedOut
     case tokenExchangeFailed
     case refreshFailed
     case emailFailed
@@ -50,10 +52,12 @@ private enum GoogleDriveError: LocalizedError {
     case fileUnreadable
     case uploadInitFailed
     case uploadFailedAfterRetries
+    case keychainSaveFailed
 
     var errorDescription: String? {
         switch self {
         case .authorizationFailed: return "Не удалось авторизоваться в Google"
+        case .authorizationTimedOut: return "Не дождались ответа от Google. Попробуйте ещё раз."
         case .tokenExchangeFailed: return "Не удалось получить токен доступа"
         case .refreshFailed: return "Сессия истекла. Подключите аккаунт заново."
         case .emailFailed: return "Не удалось получить email аккаунта"
@@ -62,6 +66,7 @@ private enum GoogleDriveError: LocalizedError {
         case .fileUnreadable: return "Не удалось прочитать файл"
         case .uploadInitFailed: return "Не удалось начать загрузку"
         case .uploadFailedAfterRetries: return "Не удалось загрузить файл"
+        case .keychainSaveFailed: return "Не удалось сохранить доступ в Связке ключей."
         }
     }
 }
@@ -76,6 +81,11 @@ private enum GoogleDriveError: LocalizedError {
 public final class GoogleDriveController: ObservableObject {
     @Published public private(set) var connectionState: ConnectionState
     @Published public private(set) var upload: UploadProgress?
+    /// Russian message for the most recent `connect()` failure, `nil` once it succeeds
+    /// (or hasn't been attempted). Separate from `connectionState` because a failed
+    /// attempt restores the *previous* state (e.g. still `.connected` on a reconnect
+    /// that timed out) rather than always falling back to `.disconnected`.
+    @Published public private(set) var connectError: String?
 
     /// Maximum number of retries for a single chunk on a retriable (5xx) failure.
     private static let maxChunkRetryAttempts = 3
@@ -136,7 +146,9 @@ public final class GoogleDriveController: ObservableObject {
             connectionState = .missingClientID
             return
         }
+        let previousState = connectionState
         connectionState = .connecting
+        connectError = nil
 
         let verifier = PKCE.generateVerifier()
         let challenge = PKCE.challenge(for: verifier)
@@ -148,8 +160,7 @@ public final class GoogleDriveController: ObservableObject {
             let request = OAuthFlow.tokenRequest(config: config, code: code, verifier: verifier)
             let (status, body, _) = try await transport.send(request, body: nil)
             guard status == 200, let token = TokenResponse.parse(body), let refresh = token.refreshToken else {
-                connectionState = .disconnected
-                return
+                throw GoogleDriveError.tokenExchangeFailed
             }
             let email = try await fetchEmail(accessToken: token.accessToken)
             let stored = StoredTokens(
@@ -158,10 +169,22 @@ public final class GoogleDriveController: ObservableObject {
                 expiryDate: Date().addingTimeInterval(TimeInterval(token.expiresIn)),
                 email: email
             )
-            try? tokens.save(stored)
+            do {
+                try tokens.save(stored)
+            } catch {
+                throw GoogleDriveError.keychainSaveFailed
+            }
             connectionState = .connected(email: email)
+            connectError = nil
+        } catch is CancellationError {
+            connectionState = previousState
+            connectError = GoogleDriveError.authorizationTimedOut.errorDescription
+        } catch let error as LocalizedError {
+            connectionState = previousState
+            connectError = error.errorDescription ?? "Не удалось подключить Google Диск"
         } catch {
-            connectionState = .disconnected
+            connectionState = previousState
+            connectError = "Не удалось подключить Google Диск"
         }
     }
 
@@ -205,7 +228,12 @@ public final class GoogleDriveController: ObservableObject {
                 throw GoogleDriveError.uploadInitFailed
             }
 
-            let handle = try FileHandle(forReadingFrom: url)
+            let handle: FileHandle
+            do {
+                handle = try FileHandle(forReadingFrom: url)
+            } catch {
+                throw GoogleDriveError.fileUnreadable
+            }
             defer { try? handle.close() }
 
             var offset = 0
@@ -251,7 +279,7 @@ public final class GoogleDriveController: ObservableObject {
                         }
                         await retryDelay(attempt)
                     case .failed(let message):
-                        upload = .failed(message)
+                        upload = .failed("Google Диск отклонил загрузку (\(message))")
                         return
                     }
                 }
@@ -296,7 +324,17 @@ public final class GoogleDriveController: ObservableObject {
             expiryDate: Date().addingTimeInterval(TimeInterval(token.expiresIn)),
             email: stored.email
         )
-        try? tokens.save(updated)
+        do {
+            try tokens.save(updated)
+        } catch {
+            // The refreshed access token is still valid and usable for the rest of
+            // this operation (upload chunk/permission/link calls), so a persistence
+            // failure here shouldn't abort an otherwise-successful upload — but it
+            // does mean the *next* app launch will fall back to the stale refresh
+            // token in Keychain, or force a reconnect. Best-effort log only; smallest
+            // honest behavior short of failing a working upload over a Keychain write.
+            FileLog.log("GoogleDriveController: failed to persist refreshed tokens to Keychain: \(error)")
+        }
         return token.accessToken
     }
 
@@ -371,7 +409,11 @@ public final class GoogleDriveController: ObservableObject {
         let config = OAuthConfig(clientID: clientID, redirectURI: redirectURI)
         let authorizationURL = OAuthFlow.authorizationURL(config: config, challenge: challenge, state: state)
         openURL(authorizationURL)
-        let requestLine = await server.awaitRedirect()
+        guard let requestLine = await server.awaitRedirect() else {
+            // nil covers both a 3-minute timeout and the enclosing Task being
+            // cancelled — either way the listener is already stopped.
+            throw GoogleDriveError.authorizationTimedOut
+        }
         server.stop()
         guard let code = OAuthFlow.parseRedirect(requestLine: requestLine, expectedState: state) else {
             throw GoogleDriveError.authorizationFailed

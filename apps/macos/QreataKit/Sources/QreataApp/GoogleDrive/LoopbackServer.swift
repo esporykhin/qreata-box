@@ -12,7 +12,8 @@ import Network
 final class LoopbackServer: @unchecked Sendable {
     private var listener: NWListener?
     private let lock = NSLock()
-    private var redirectContinuation: CheckedContinuation<String, Never>?
+    private var redirectContinuation: CheckedContinuation<String?, Never>?
+    private var timeoutTask: Task<Void, Never>?
 
     init() {}
 
@@ -47,20 +48,51 @@ final class LoopbackServer: @unchecked Sendable {
         }
     }
 
-    /// Suspends until the redirect request arrives; returns its raw request line
-    /// (e.g. `"GET /?code=...&state=... HTTP/1.1"`).
-    func awaitRedirect() async -> String {
-        await withCheckedContinuation { continuation in
-            lock.lock()
-            redirectContinuation = continuation
-            lock.unlock()
+    /// Suspends until the redirect request arrives, `timeout` elapses, or the enclosing
+    /// `Task` is cancelled — whichever comes first. Returns the raw request line (e.g.
+    /// `"GET /?code=...&state=... HTTP/1.1"`), or `nil` on timeout/cancellation (in
+    /// which case the listener has already been stopped). Guards against a user who
+    /// abandons the browser tab: without this, the continuation — and the caller
+    /// awaiting it — would hang forever.
+    func awaitRedirect(timeout: Duration = .seconds(180)) async -> String? {
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
+                self.lock.lock()
+                self.redirectContinuation = continuation
+                self.lock.unlock()
+
+                self.timeoutTask = Task { [weak self] in
+                    try? await Task.sleep(for: timeout)
+                    guard !Task.isCancelled else { return }
+                    self?.resumeRedirect(with: nil)
+                    self?.stop()
+                }
+            }
+        } onCancel: {
+            resumeRedirect(with: nil)
+            stop()
         }
     }
 
     /// Tears down the listener. Safe to call more than once.
     func stop() {
-        listener?.cancel()
+        lock.lock()
+        let currentListener = listener
         listener = nil
+        lock.unlock()
+        currentListener?.cancel()
+    }
+
+    /// Resumes the pending `awaitRedirect()` continuation exactly once (a second call —
+    /// from whichever of the redirect/timeout/cancel paths loses the race — is a no-op),
+    /// and cancels the timeout task since it's no longer needed.
+    private func resumeRedirect(with line: String?) {
+        timeoutTask?.cancel()
+        lock.lock()
+        let continuation = redirectContinuation
+        redirectContinuation = nil
+        lock.unlock()
+        continuation?.resume(returning: line)
     }
 
     private func accept(_ connection: NWConnection) {
@@ -69,12 +101,7 @@ final class LoopbackServer: @unchecked Sendable {
             guard let self, let data, let text = String(data: data, encoding: .utf8) else { return }
             let requestLine = text.components(separatedBy: "\r\n").first ?? text
             self.respond(on: connection)
-
-            self.lock.lock()
-            let continuation = self.redirectContinuation
-            self.redirectContinuation = nil
-            self.lock.unlock()
-            continuation?.resume(returning: requestLine)
+            self.resumeRedirect(with: requestLine)
         }
     }
 
