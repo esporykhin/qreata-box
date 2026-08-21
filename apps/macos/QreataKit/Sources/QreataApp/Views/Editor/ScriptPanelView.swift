@@ -186,6 +186,13 @@ struct ScriptPanelView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+
+            if let hint = wordlessHint(transcript) {
+                Text(hint)
+                    .font(.caption)
+                    .foregroundStyle(Theme.Light.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -297,6 +304,8 @@ struct ScriptPanelView: View {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
+        // Silent success reads as "the button does nothing" — always confirm visibly.
+        cleanupMessage = "Скопировано ✓"
     }
 
     /// Runs `analysis.deletionRanges` through `CleanupPlanner.remaining` against the
@@ -327,6 +336,14 @@ struct ScriptPanelView: View {
         return reviewCount == 0
             ? "Удалено фрагментов: \(removedCount)"
             : "Удалено: \(removedCount), на проверку: \(reviewCount)"
+    }
+
+    /// Legacy transcripts (recorded before word timestamps existed) can only be cleaned
+    /// at whole-segment granularity — surface why, and what unlocks precise cleanup.
+    private func wordlessHint(_ transcript: Transcript) -> String? {
+        transcript.segments.contains(where: { $0.words?.isEmpty == false })
+            ? nil
+            : "Нажмите «Обновить транскрипт» выше — появятся пословные метки для точной уборки."
     }
 
     private static func formatTimestamp(_ seconds: Double) -> String {
