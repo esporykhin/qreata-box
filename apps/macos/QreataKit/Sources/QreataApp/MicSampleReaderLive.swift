@@ -15,7 +15,9 @@ public final class MicSampleReaderLive: ObservableObject {
     /// Target downsample rate: ~2000 samples per minute ≈ 33.33 Hz. Coarse enough that a
     /// multi-minute recording's whole waveform stays a small in-memory array, fine enough
     /// that `WaveformPlan.buckets` still has real peak variation to draw per on-screen bar.
-    public static let samplesPerSecond: Double = 2000.0 / 60.0
+    /// `nonisolated` (a plain constant, not actor state) so `readSamples` — itself
+    /// `nonisolated` to run its decode loop off-main — can read it directly.
+    public nonisolated static let samplesPerSecond: Double = 2000.0 / 60.0
 
     private var cache: [URL: [Float]] = [:]
     private var inFlight: [URL: Task<[Float], Never>] = [:]
@@ -43,8 +45,13 @@ public final class MicSampleReaderLive: ObservableObject {
     /// Decodes `url`'s audio track to mono `Float32` PCM via `AVAssetReader` and
     /// downsamples while streaming — each incoming PCM frame is folded into a running
     /// per-bucket `max(abs(x))` immediately, so the full-rate PCM never sits materialized
-    /// in memory at once.
-    private static func readSamples(url: URL) async throws -> [Float] {
+    /// in memory at once. `nonisolated` — this is a `static` function touching no actor
+    /// state (only its own local `buckets`/`reader`/etc.), so without this annotation it
+    /// would still inherit the enclosing `@MainActor` class's isolation and run this
+    /// tight `AVAssetReader` decode loop on the main thread, beachballing the UI for the
+    /// length of a long recording. `nonisolated` lets it actually run off-main; the
+    /// `@Published`-touching caller (`samples(forMicURL:)`) stays on the main actor.
+    private static nonisolated func readSamples(url: URL) async throws -> [Float] {
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else { return [] }
         let duration = try await asset.load(.duration).seconds

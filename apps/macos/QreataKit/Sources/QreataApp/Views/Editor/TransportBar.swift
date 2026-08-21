@@ -101,8 +101,17 @@ struct TransportBar: View {
         .help("Скорость воспроизведения")
     }
 
+    /// Explicit strings, not `String(format:)` — `"%.2g"` on `1.25` renders `"1.2x"`
+    /// (2 significant digits truncates the trailing `5`), silently mislabeling the speed.
+    /// `Self.speeds` is a small fixed set, so an explicit table is simpler and exact.
     private static func speedLabel(_ speed: Float) -> String {
-        speed == speed.rounded() ? "\(Int(speed))x" : String(format: "%.2gx", speed)
+        switch speed {
+        case 1.0: return "1x"
+        case 1.25: return "1.25x"
+        case 1.5: return "1.5x"
+        case 2.0: return "2x"
+        default: return speed == speed.rounded() ? "\(Int(speed))x" : String(format: "%.3gx", speed)
+        }
     }
 
     private var timeReadout: some View {

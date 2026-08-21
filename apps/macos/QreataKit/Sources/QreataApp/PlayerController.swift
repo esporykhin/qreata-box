@@ -45,9 +45,21 @@ public final class PlayerController: ObservableObject {
     @Published public var playbackRate: Float = 1.0 {
         didSet {
             guard isPlaying else { return }
-            screenPlayer.rate = playbackRate
-            cameraPlayer?.rate = playbackRate
-            micPlayer?.rate = playbackRate
+            // Only touch a player that is *currently playing* (`rate > 0`) — not every
+            // player unconditionally. `screenPlayer` is authoritative for `isPlaying`
+            // (its rate is what `play()`/`pause()` actually drive), but `cameraPlayer`/
+            // `micPlayer` can independently be mid-precise-seek (`seekThenPlay`, still
+            // rate 0 while awaiting its completion handler) or deliberately held on their
+            // last frame at rate 0 (`TrackPlaybackClamp` exhausted-content case). Setting
+            // `.rate` directly on either of those here would wake it — starting playback
+            // early and bypassing `seekThenPlay`'s `playbackGeneration` guard, or waking
+            // an aux player `play()` deliberately parked at its last frame. A player
+            // already playing at rate 0 doesn't exist (that's what `isPlaying` tracks at
+            // the controller level, but a genuinely playing aux player always has
+            // `rate > 0`), so this check is exactly "was this player actually moving".
+            if screenPlayer.rate > 0 { screenPlayer.rate = playbackRate }
+            if let cameraPlayer, cameraPlayer.rate > 0 { cameraPlayer.rate = playbackRate }
+            if let micPlayer, micPlayer.rate > 0 { micPlayer.rate = playbackRate }
         }
     }
 

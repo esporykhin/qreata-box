@@ -282,15 +282,24 @@ struct ScriptPanelView: View {
         pasteboard.setString(text, forType: .string)
     }
 
+    /// Runs `analysis.deletionRanges` through `CleanupPlanner.remaining` against the
+    /// *current* kept segments before applying — same as `CutSection`'s filler card.
+    /// Without this, re-clicking after an earlier cut re-applies ranges that no longer
+    /// exist in `editor.state.segments` (a no-op remove, but still counted), so «Удалено:
+    /// N» would report stale numbers instead of what actually changed this click.
     private func removeFillers(from transcript: Transcript) {
         let analysis = FillerWordDetector().analyze(
             transcript.segments,
             duration: editor.manifest.durationSeconds
         )
-        let applied = editor.removeSourceRanges(analysis.deletionRanges)
+        let segments = editor.state.segments
+        let ranges = CleanupPlanner.remaining(ranges: analysis.deletionRanges, segments: segments)
+        let applied = editor.removeSourceRanges(ranges)
+        let highConfidenceRanges = analysis.candidates.filter { $0.confidence == .high }.map(\.range)
+        let removedCount = CleanupPlanner.survivingCount(ranges: highConfidenceRanges, segments: segments)
         let reviewCount = analysis.candidates.filter { $0.confidence == .review }.count
         cleanupMessage = cleanupResult(applied: applied,
-                                       removedCount: analysis.deletionRanges.count,
+                                       removedCount: removedCount,
                                        reviewCount: reviewCount)
     }
 

@@ -49,7 +49,7 @@ public final class TranscriptionViewModel: ObservableObject {
         guard hasMicTrack, let micFile = manifest.micFile else { return }
 
         if store.hasTranscript(at: projectURL), let saved = try? store.loadTranscript(from: projectURL) {
-            phase = .done(saved)
+            phase = .done(loadedOrMigrated(saved))
             return
         }
 
@@ -60,14 +60,19 @@ public final class TranscriptionViewModel: ObservableObject {
         let store = self.store
         let projectURL = self.projectURL
         let locale = self.locale
+        let manifest = self.manifest
 
         runningTask = Task { [weak self] in
             do {
                 let transcript = try await engine.transcribe(audioURL: micURL, locale: locale) { fraction in
                     Task { @MainActor in self?.updateProgress(fraction) }
                 }
-                try? store.saveTranscript(transcript, to: projectURL)
-                await MainActor.run { self?.phase = .done(transcript) }
+                // Whisper reports times in mic-FILE seconds; shift once, here, to session
+                // time before ever saving/showing this transcript — see `MicTimebase`'s
+                // doc comment and `Transcript.timebase`.
+                let shifted = MicTimebase.shiftedToSessionTime(transcript, leadIn: MicLeadInRecovery.leadIn(manifest: manifest))
+                try? store.saveTranscript(shifted, to: projectURL)
+                await MainActor.run { self?.phase = .done(shifted) }
             } catch is CancellationError {
                 // A cancelled run (superseded by `restartWithFreshTranscript`, which has
                 // already moved `phase` on to `.idle`/a fresh `.running`) is not a
@@ -79,6 +84,18 @@ public final class TranscriptionViewModel: ObservableObject {
                 }
             }
         }
+    }
+
+    /// A saved transcript predating `Transcript.timebase` still has its segments/words in
+    /// raw mic-file time. Migrates it to session time once (stamping the marker) and
+    /// re-saves it so this only happens the first time the project is opened after the
+    /// fix — an already-marked transcript (new saves, or an already-migrated one) is
+    /// returned unchanged.
+    private func loadedOrMigrated(_ saved: Transcript) -> Transcript {
+        guard !MicTimebase.alreadyShifted(saved) else { return saved }
+        let migrated = MicTimebase.shiftedToSessionTime(saved, leadIn: MicLeadInRecovery.leadIn(manifest: manifest))
+        try? store.saveTranscript(migrated, to: projectURL)
+        return migrated
     }
 
     private func updateProgress(_ fraction: Double) {

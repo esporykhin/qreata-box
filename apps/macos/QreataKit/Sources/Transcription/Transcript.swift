@@ -45,11 +45,17 @@ public struct Transcript: Codable, Equatable {
     public let locale: String
     public let segments: [TranscriptSegment]
     public let createdAt: String
+    /// `"session"` (see `MicTimebase.sessionMarker`) once `segments`/`words` have been
+    /// shifted from mic-file time to session time; `nil` for a legacy transcript written
+    /// before this marker existed, whose times are still raw mic-file time and need one
+    /// shift-and-resave before use (`TranscriptionViewModel.start()` does this on load).
+    public let timebase: String?
 
-    public init(locale: String, segments: [TranscriptSegment], createdAt: String) {
+    public init(locale: String, segments: [TranscriptSegment], createdAt: String, timebase: String? = nil) {
         self.locale = locale
         self.segments = segments
         self.createdAt = createdAt
+        self.timebase = timebase
     }
 }
 
