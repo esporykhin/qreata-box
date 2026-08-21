@@ -14,19 +14,25 @@ struct TransportBar: View {
     @Binding var timelineScale: CGFloat
 
     private static let speeds: [Float] = [1.0, 1.25, 1.5, 2.0]
+    /// Total row height, fixed regardless of parent layout — the row sits between two
+    /// flexible siblings (the `ZStack` preview above, `maxHeight: .infinity`, and
+    /// `TimelineView` below), so without an explicit height here a misbehaving ancestor
+    /// could stretch it and blow up every icon inside along with it.
+    private static let rowHeight: CGFloat = 44
 
     var body: some View {
-        HStack(spacing: Theme.Spacing.md) {
+        HStack(spacing: Theme.Spacing.sm) {
             transportControls
             speedMenu
             timeReadout
-            Spacer(minLength: Theme.Spacing.md)
+            Spacer(minLength: Theme.Spacing.sm)
             splitDeleteControls
-            Spacer(minLength: Theme.Spacing.md)
+            Spacer(minLength: Theme.Spacing.sm)
             zoomSlider
         }
         .padding(.horizontal, Theme.Spacing.md)
-        .padding(.vertical, Theme.Spacing.sm)
+        .frame(height: Self.rowHeight)
+        .fixedSize(horizontal: false, vertical: true)
         .background(Theme.Light.surface)
         .overlay(alignment: .top) {
             Rectangle().fill(Theme.Light.line).frame(height: 1)
@@ -41,6 +47,8 @@ struct TransportBar: View {
                 player.seek(toEdited: 0)
             } label: {
                 Image(systemName: "backward.end.fill")
+                    .font(.system(size: 12))
+                    .frame(width: 14, height: 14)
             }
             .buttonStyle(.qreataCircularSecondary)
             .help("В начало")
@@ -53,6 +61,8 @@ struct TransportBar: View {
                 }
             } label: {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 14))
+                    .frame(width: 16, height: 16)
             }
             .buttonStyle(.qreataCircularAccent)
             .keyboardShortcut(.space, modifiers: [])
@@ -62,6 +72,8 @@ struct TransportBar: View {
                 player.seek(toEdited: viewModel.editedDuration)
             } label: {
                 Image(systemName: "forward.end.fill")
+                    .font(.system(size: 12))
+                    .frame(width: 14, height: 14)
             }
             .buttonStyle(.qreataCircularSecondary)
             .help("В конец")
@@ -168,7 +180,7 @@ struct TransportBar: View {
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
             Slider(value: $timelineScale, in: 1...4, step: 0.5)
-                .frame(width: 100)
+                .frame(width: 84)
             Image(systemName: "plus.magnifyingglass")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)

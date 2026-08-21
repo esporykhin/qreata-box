@@ -35,8 +35,8 @@ struct SegmentLane: View {
     private static let filmstripAspect: CGFloat = 16.0 / 9.0
 
     /// Segments as rounded blocks: a filmstrip of screen-recording thumbnails fills each
-    /// block (clipped to its rounded rect), with a subtle vertical accent-gradient tint on
-    /// top so selection state (brighter tint + white border) still reads clearly over the
+    /// block (clipped to its rounded rect), with a subtle flat accent tint on top so
+    /// selection state (brighter tint + white border) still reads clearly over the
     /// frames. A 1pt inset on each rect (drawn, not geometric) reads as a ~2pt gap between
     /// adjoining blocks.
     var body: some View {
@@ -58,7 +58,7 @@ struct SegmentLane: View {
                     } else {
                         Theme.Light.line
                     }
-                    segmentGradient(selected: isSelected)
+                    segmentTint(selected: isSelected)
                 }
                 .frame(width: clippedWidth, height: item.rect.height)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.segment, style: .continuous))
@@ -127,14 +127,12 @@ struct SegmentLane: View {
         .frame(height: height, alignment: .leading)
     }
 
-    /// Subtle rose→orange brand gradient (mirrors the web app's
-    /// `linear-gradient(135deg, #f43f5e 0%, #fb923c 100%)`) tinting the filmstrip
-    /// underneath — dimmed further when the segment isn't selected, and much lighter than
-    /// before (Task: filmstrip) so the thumbnail frames underneath stay legible.
-    private func segmentGradient(selected: Bool) -> some View {
+    /// Flat `Theme.accent` tint over the filmstrip underneath (no gradients anywhere in
+    /// the UI — matches the web app's flat style) — dimmed further when the segment isn't
+    /// selected, and light enough that the thumbnail frames underneath stay legible.
+    private func segmentTint(selected: Bool) -> some View {
         let opacity: Double = selected ? 0.38 : 0.18
-        let colors = [Theme.accent.opacity(opacity), Theme.accentSecondary.opacity(opacity)]
-        return LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+        return Theme.accent.opacity(opacity)
             .allowsHitTesting(false)
     }
 

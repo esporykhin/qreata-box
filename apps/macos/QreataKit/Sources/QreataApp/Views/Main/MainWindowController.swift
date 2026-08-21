@@ -16,11 +16,16 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     var isWindowVisible: Bool { window.isVisible }
 
     init<Content: View>(model: MainWindowModel, @ViewBuilder content: () -> Content) {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 720),
                                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                backing: .buffered,
                                defer: false)
-        window.minSize = NSSize(width: 1000, height: 640)
+        // 1320×720: the editor screen's widest configuration — rail (56) + contextual
+        // panel (300) + preview (flexible, ≥380 min, plus the transport row's own
+        // ~600pt content minimum) + script panel (280) — needs at least this much width
+        // to fit both side panels open without clipping or wrapping any control (see
+        // `EditorWindowView`'s `.frame(minWidth:minHeight:)`).
+        window.minSize = NSSize(width: 1320, height: 720)
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isReleasedWhenClosed = false

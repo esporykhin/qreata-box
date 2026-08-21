@@ -27,7 +27,7 @@ struct RecordingCardView: View {
                 .lineLimit(1)
         }
         .scaleEffect(isHovering ? 1.02 : 1)
-        .shadow(color: isHovering ? .black.opacity(0.35) : .clear, radius: 14, y: 6)
+        .shadow(color: isHovering ? .black.opacity(0.15) : .clear, radius: 8, y: 3)
         .onHover { hovering in
             withAnimation(.easeOut(duration: 0.15)) {
                 isHovering = hovering

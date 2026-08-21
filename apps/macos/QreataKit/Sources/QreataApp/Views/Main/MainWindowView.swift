@@ -33,7 +33,7 @@ struct MainWindowView: View {
             .animation(.easeInOut(duration: 0.22), value: screenIdentity(model.screen))
         }
         .background(Theme.Light.background)
-        .frame(minWidth: 1000, minHeight: 640)
+        .frame(minWidth: 1320, minHeight: 720)
         .sheet(item: $model.sheet) { sheet in
             switch sheet {
             case .settings:

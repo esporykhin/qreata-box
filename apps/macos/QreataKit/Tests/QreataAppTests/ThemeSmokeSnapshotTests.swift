@@ -105,6 +105,42 @@ final class ThemeSmokeSnapshotTests: XCTestCase {
         try render(view, to: "editor-shell.png")
     }
 
+    /// Bug-fix verification for the editor-overflow report: renders the editor with the
+    /// «Макет» contextual panel AND the script panel both open, at the main window's
+    /// exact min size (1320×720, see `MainWindowController`) and at 1400×800 — the two
+    /// sizes the fix must not clip (or wrap any transport-row control) at. Manual/
+    /// eyeball check only, same as the other smoke tests in this file.
+    func testRenderEditorShellBothPanelsOpenAtMinAndWideSizes() async throws {
+        let width = 640
+        let height = 360
+        let projectDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qreata-panels-smoke-editor-\(UUID().uuidString)/Rec.qreataproj")
+        defer { try? FileManager.default.removeItem(at: projectDir.deletingLastPathComponent()) }
+
+        let manifest = ProjectManifest.standard(duration: 4, width: width, height: height, fps: 30,
+                                                 hasCamera: true, hasMic: true, hasCursor: true,
+                                                 now: "2026-08-21T10:00:00.000Z")
+        let store = ProjectStore()
+        try store.create(at: projectDir, manifest: manifest)
+        let screenURL = try Self.writeSolidColorVideo(width: width, height: height,
+                                                        color: CIColor(red: 0.2, green: 0.4, blue: 0.9, alpha: 1),
+                                                        to: projectDir.appendingPathComponent("screen.mp4"))
+
+        for (label, size) in [("min", CGSize(width: 1320, height: 720)), ("wide", CGSize(width: 1400, height: 800))] {
+            let vm = try EditorViewModel(projectURL: projectDir, store: store)
+            let player = PlayerController(viewModel: vm, screenURL: screenURL, cameraURL: nil,
+                                           screenStartHostTime: nil, cameraStartHostTime: nil)
+            vm.playheadEdited = 1.0
+            let driveController = GoogleDriveController(clientIDProvider: { nil }, transport: URLSessionTransport(),
+                                                         tokens: KeychainTokenStore(), openURL: { _ in })
+            let model = MainWindowModel()
+            let view = EditorWindowView(model: model, viewModel: vm, player: player, driveController: driveController,
+                                        initialTool: .layout)
+                .frame(width: size.width, height: size.height)
+            try render(view, to: "editor-both-panels-\(label).png")
+        }
+    }
+
     // MARK: - Helpers
 
     private func render(_ view: some View, to filename: String) throws {

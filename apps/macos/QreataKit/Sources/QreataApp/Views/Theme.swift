@@ -8,8 +8,8 @@ enum Theme {
 
     /// Qreata brand rose — matches `--accent` in the web app's `globals.css`.
     static let accent = Color(hex: "#F43F5E")
-    /// Supporting orange, used with `accent` for the segment-block gradient (mirrors the
-    /// web app's `linear-gradient(135deg, #f43f5e 0%, #fb923c 100%)`).
+    /// Supporting orange. Currently unused for UI chrome — the app has no gradients — but
+    /// kept as a brand color in case a future flat-fill use needs it.
     static let accentSecondary = Color(hex: "#FB923C")
     /// "Стоп" / destructive-action red — matches `--danger` in the web app's
     /// `globals.css`, tuned to read clearly on the app's flat light surfaces.
@@ -361,14 +361,12 @@ extension ButtonStyle where Self == LauncherSecondaryButtonStyle {
 
 // MARK: - Record button (main-window top bar + library empty-state CTA)
 
-/// Capsule, accent → accentSecondary gradient fill, white 13pt semibold label — the
-/// single main window's primary "start recording" action. The ONLY surface in the app
-/// that keeps a gradient (explicit direction: no gradients elsewhere on the flat light
-/// theme). Glows on hover, compresses slightly while pressed; both states are pure
-/// presentation, no behavior change.
+/// Capsule, flat `Theme.accent` fill (darkens to `accentPressed` while pressed), white
+/// 13pt semibold label — the single main window's primary "start recording" action. Flat
+/// fill matches the web app's style (no gradients anywhere in the UI); a subtle resting
+/// shadow (not a hover glow) gives it just enough lift.
 struct RecordButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
-    @State private var isHovering = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -376,17 +374,12 @@ struct RecordButtonStyle: ButtonStyle {
             .foregroundStyle(.white)
             .padding(.horizontal, Theme.Spacing.md)
             .padding(.vertical, Theme.Spacing.sm)
-            .background(
-                LinearGradient(colors: [Theme.accent, Theme.accentSecondary],
-                               startPoint: .leading, endPoint: .trailing)
-            )
+            .background(configuration.isPressed ? Theme.Light.accentDark : Theme.accent)
             .clipShape(Capsule())
-            .shadow(color: isHovering ? Theme.accent.opacity(0.5) : .clear, radius: 10)
+            .shadow(color: Color.black.opacity(0.12), radius: 4, y: 2)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .opacity(isEnabled ? 1 : 0.4)
-            .onHover { isHovering = $0 }
             .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
-            .animation(.easeOut(duration: 0.15), value: isHovering)
     }
 }
 

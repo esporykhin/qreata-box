@@ -58,6 +58,9 @@ public struct EditorWindowView: View {
     @State private var exportBlocked = false
 
     /// Which rail tool's contextual panel is open — `nil` closes the panel entirely.
+    /// Seeded from `initialTool` (normally `nil`, so the panel starts closed like
+    /// before) — that hook only exists so `ThemeSmokeSnapshotTests` can render the
+    /// contextual panel + script panel open together without driving a real tap.
     @State private var selectedTool: EditorTool?
     /// Selected segment — shared between `TimelineView` (tap-to-select, delete-key
     /// shortcut) and the transport row's «Удалить» button.
@@ -74,7 +77,8 @@ public struct EditorWindowView: View {
     public init(model: MainWindowModel, viewModel: EditorViewModel, player: PlayerController,
                 driveController: GoogleDriveController,
                 isExportAllowed: Bool = true, checkExportAllowed: @escaping () -> Bool = { true },
-                onLicenseRequired: @escaping () -> Void = {}, onOpenDriveSettings: @escaping () -> Void = {}) {
+                onLicenseRequired: @escaping () -> Void = {}, onOpenDriveSettings: @escaping () -> Void = {},
+                initialTool: EditorTool? = nil) {
         self.model = model
         self.viewModel = viewModel
         self.player = player
@@ -83,6 +87,7 @@ public struct EditorWindowView: View {
         self.checkExportAllowed = checkExportAllowed
         self.onLicenseRequired = onLicenseRequired
         self.onOpenDriveSettings = onOpenDriveSettings
+        _selectedTool = State(initialValue: initialTool)
         _exportViewModel = StateObject(wrappedValue: ExportViewModel(editor: viewModel, exporter: Exporter()))
         _transcriptionViewModel = StateObject(wrappedValue: TranscriptionViewModel(
             projectURL: viewModel.projectURL, manifest: viewModel.manifest))
@@ -105,7 +110,7 @@ public struct EditorWindowView: View {
                     .frame(width: Self.scriptPanelWidth)
             }
         }
-        .frame(minWidth: 900, minHeight: 600)
+        .frame(minWidth: 1320, minHeight: 720)
         .background(Theme.Light.background)
         .task {
             transcriptionViewModel.start()
@@ -145,7 +150,7 @@ public struct EditorWindowView: View {
                 Theme.Light.canvas
 
                 PreviewPlayerView(viewModel: viewModel, player: player)
-                    .frame(minWidth: 480, minHeight: 270)
+                    .frame(minWidth: 380, minHeight: 214)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
