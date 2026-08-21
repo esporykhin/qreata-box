@@ -38,6 +38,7 @@ struct MainTopBar: View {
                     .foregroundStyle(Theme.Light.textPrimary.opacity(0.85))
             }
             .buttonStyle(.plain)
+            .pointingCursor()
 
             Text(RecordingsLibrary.displayTitle(for: url))
                 .font(.system(size: 13, weight: .regular))
@@ -121,6 +122,7 @@ struct MainTopBar: View {
                     )
             }
             .buttonStyle(.plain)
+            .pointingCursor()
         }
     }
 

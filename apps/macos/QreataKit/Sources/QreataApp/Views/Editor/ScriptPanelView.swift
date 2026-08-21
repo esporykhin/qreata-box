@@ -1,5 +1,6 @@
 import AppKit
 import EditModel
+import Recorder
 import Transcription
 import SwiftUI
 
@@ -156,13 +157,27 @@ struct ScriptPanelView: View {
                 .buttonStyle(.qreataSecondary)
             }
 
-            HStack {
-                Button("Копировать текст", action: { copyFullText(transcript) })
-                    .buttonStyle(.qreataSecondary)
-                Button(action: { removeFillers(from: transcript) }) {
+            // Full-width, stacked (not side-by-side `HStack`) — the panel is only 280pt
+            // wide, and side-by-side these two Russian labels ("Копировать текст",
+            // "Убрать слова-паразиты") don't both fit without wrapping mid-word (the
+            // live-window bug this replaces). `ScriptPanelActionButtonStyle` also keeps
+            // each label single-line via `.lineLimit(1)`/`.fixedSize`.
+            VStack(spacing: Theme.Spacing.sm) {
+                Button(action: {
+                    FileLog.log("ScriptPanelView: «Копировать текст» tapped")
+                    copyFullText(transcript)
+                }) {
+                    Text("Копировать текст")
+                }
+                .buttonStyle(.qreataScriptPanelAction)
+
+                Button(action: {
+                    FileLog.log("ScriptPanelView: «Убрать слова-паразиты» tapped")
+                    removeFillers(from: transcript)
+                }) {
                     Label("Убрать слова-паразиты", systemImage: "scissors")
                 }
-                .buttonStyle(.qreataSecondary)
+                .buttonStyle(.qreataScriptPanelAction)
             }
             .disabled(transcript.segments.isEmpty)
 
@@ -225,6 +240,7 @@ struct ScriptPanelView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .buttonStyle(.plain)
+            .pointingCursor()
         }
     }
 
@@ -243,6 +259,7 @@ struct ScriptPanelView: View {
             .onTapGesture {
                 handleWordTap(entry, entries: entries)
             }
+            .pointingCursor()
     }
 
     private func handleWordTap(_ entry: WordEntry, entries: [WordEntry]) {

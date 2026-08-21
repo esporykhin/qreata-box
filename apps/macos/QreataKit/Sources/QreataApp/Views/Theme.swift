@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Shared visual language for the editor and menu-bar UI: colors, spacing, radii, and
@@ -194,6 +195,26 @@ enum Theme {
     }
 }
 
+// MARK: - Pointing-hand cursor affordance
+
+extension View {
+    /// Pushes `NSCursor.pointingHand` while the pointer is over this view, pops it on
+    /// exit — the one reusable hook for "this looks clickable" across the app (rail
+    /// items, top-bar/panel/transport buttons, script-panel words, library cards). Push/
+    /// pop (not `.set()`) so nested/overlapping hoverable views stack correctly instead
+    /// of one clobbering another's cursor on exit. macOS 14 has no SwiftUI-native
+    /// `.pointerStyle` equivalent, so this goes straight to AppKit via `.onHover`.
+    func pointingCursor() -> some View {
+        onHover { isHovering in
+            if isHovering {
+                NSCursor.pointingHand.push()
+            } else {
+                NSCursor.pop()
+            }
+        }
+    }
+}
+
 // MARK: - Section card container
 
 extension View {
@@ -232,6 +253,7 @@ struct PrimaryButtonStyle: ButtonStyle {
             .background(tint)
             .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
             .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.4)
+            .pointingCursor()
     }
 }
 
@@ -255,6 +277,7 @@ struct SecondaryButtonStyle: ButtonStyle {
                     .strokeBorder(Theme.Light.line, lineWidth: 1)
             )
             .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.4)
+            .pointingCursor()
     }
 }
 
@@ -273,6 +296,7 @@ struct CircularAccentButtonStyle: ButtonStyle {
             .background(Theme.accent)
             .clipShape(Circle())
             .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.4)
+            .pointingCursor()
     }
 }
 
@@ -291,6 +315,7 @@ struct CircularSecondaryButtonStyle: ButtonStyle {
             .overlay(Circle().strokeBorder(Theme.Light.line, lineWidth: 1))
             .clipShape(Circle())
             .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.4)
+            .pointingCursor()
     }
 }
 
@@ -301,6 +326,42 @@ extension ButtonStyle where Self == PrimaryButtonStyle {
 
 extension ButtonStyle where Self == SecondaryButtonStyle {
     static var qreataSecondary: SecondaryButtonStyle { SecondaryButtonStyle() }
+}
+
+/// Flat, full-width action button for the script panel's bottom row («Копировать
+/// текст», «Убрать слова-паразиты») — same flat-white/line-border language as
+/// `SecondaryButtonStyle` but tighter radius (10pt, matching the web app's smaller
+/// controls) and a single-line, non-wrapping label so a long Russian label ("Убрать
+/// слова-паразиты") never breaks mid-word inside the panel's 280pt width. Adds a subtle
+/// hover background shift (flat web-style affordance) since these sit in a plain list
+/// with no other hover cue, plus the shared `.pointingCursor()` affordance.
+struct ScriptPanelActionButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .medium))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .foregroundStyle(Theme.Light.textPrimary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .background(isHovered ? Theme.Light.background : Theme.Light.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Theme.Light.line, lineWidth: 1)
+            )
+            .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.4)
+            .onHover { isHovered = $0 }
+            .pointingCursor()
+    }
+}
+
+extension ButtonStyle where Self == ScriptPanelActionButtonStyle {
+    static var qreataScriptPanelAction: ScriptPanelActionButtonStyle { ScriptPanelActionButtonStyle() }
 }
 
 extension ButtonStyle where Self == CircularAccentButtonStyle {
@@ -328,6 +389,7 @@ struct LauncherPrimaryButtonStyle: ButtonStyle {
             .background(configuration.isPressed ? Theme.Launcher.accentPressed : Theme.Launcher.accent)
             .clipShape(RoundedRectangle(cornerRadius: Theme.Launcher.Radius.control, style: .continuous))
             .opacity(isEnabled ? 1 : 0.4)
+            .pointingCursor()
     }
 }
 
@@ -348,6 +410,7 @@ struct LauncherSecondaryButtonStyle: ButtonStyle {
                     .strokeBorder(Theme.Launcher.line, lineWidth: 1)
             )
             .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+            .pointingCursor()
     }
 }
 
@@ -380,6 +443,7 @@ struct RecordButtonStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .opacity(isEnabled ? 1 : 0.4)
             .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+            .pointingCursor()
     }
 }
 

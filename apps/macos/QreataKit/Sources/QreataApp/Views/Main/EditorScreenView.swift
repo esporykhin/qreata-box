@@ -34,7 +34,8 @@ struct EditorScreenView: View {
                                  isExportAllowed: licenseController.isActionAllowed,
                                  checkExportAllowed: { licenseController.gateAllowed() },
                                  onLicenseRequired: { model.sheet = .license },
-                                 onOpenDriveSettings: { model.openSettingsAccountsTab() })
+                                 onOpenDriveSettings: { model.openSettingsAccountsTab() },
+                                 initialTool: model.debugForcedInitialTool)
             } else if let loadErrorMessage {
                 errorState(loadErrorMessage)
             } else {

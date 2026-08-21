@@ -85,6 +85,7 @@ struct RecordingCardView: View {
         .aspectRatio(16.0 / 10.0, contentMode: .fit)
         .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
         .onTapGesture(perform: onOpen)
+        .pointingCursor()
     }
 
     @ViewBuilder

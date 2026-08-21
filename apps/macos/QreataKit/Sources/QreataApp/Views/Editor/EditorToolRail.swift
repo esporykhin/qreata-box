@@ -33,6 +33,7 @@ struct EditorToolRail: View {
                         .fill(selection == tool ? Theme.Light.accentSoft : .clear)
                 )
                 .help(tool.title)
+                .pointingCursor()
             }
             Spacer(minLength: 0)
         }

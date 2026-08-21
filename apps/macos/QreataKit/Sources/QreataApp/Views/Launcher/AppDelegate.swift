@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Licensing
+import Recorder
 import SwiftUI
 
 /// Owns the app's whole non-scene lifecycle: the menu-bar status item, the single main
@@ -193,6 +194,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         NSApp.mainMenu = Self.buildMainMenu(mainWindowController: mainController, windowModel: windowModel)
+
+        openLatestRecordingIfRequested(windowModel: windowModel, mainController: mainController)
+    }
+
+    /// DEBUG ONLY — reuses the same open path the library screen's "open" card uses
+    /// (`MainWindowModel.go(to: .editor(url))`) to jump straight into the editor for the
+    /// newest recording, for real-window screenshot verification loops (`--open-latest`)
+    /// that can't drive a real click on a library card headlessly. `--panels-open` also
+    /// forces `.layout` as the initial contextual-panel tool so both side panels (rail's
+    /// contextual panel + script panel, which is open by default already) render in the
+    /// same screenshot. Both flags are no-ops unless explicitly passed on the command
+    /// line, so this is harmless in a normal production launch.
+    private func openLatestRecordingIfRequested(windowModel: MainWindowModel, mainController: MainWindowController) {
+        let arguments = CommandLine.arguments
+        guard arguments.contains("--open-latest") else { return }
+        guard let latest = RecordingsLibrary.allEntries(in: settings.effectiveRecordingsDirectory).first else {
+            FileLog.log("--open-latest: no recordings found in \(settings.effectiveRecordingsDirectory.path)")
+            return
+        }
+        if arguments.contains("--panels-open") {
+            windowModel.debugForcedInitialTool = .layout
+        }
+        mainController.show()
+        windowModel.go(to: .editor(latest.url))
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

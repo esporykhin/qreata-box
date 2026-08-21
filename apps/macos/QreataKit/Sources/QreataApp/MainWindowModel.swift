@@ -63,6 +63,14 @@ public final class MainWindowModel: ObservableObject {
     /// shows the blocked message in `EditorWindowView`'s export sheet.
     public var editorOnExportBlocked: () -> Void = {}
 
+    /// DEBUG ONLY — set by `AppDelegate`'s `--panels-open` launch argument so
+    /// `EditorScreenView` opens the next `.editor` navigation with a contextual panel
+    /// already selected (normally the panel starts closed until the user taps a rail
+    /// icon). Exists purely so real-window screenshot verification can capture both side
+    /// panels open without driving an actual click. Harmless/unused outside that debug
+    /// path — see `AppDelegate.applicationDidFinishLaunching`.
+    public var debugForcedInitialTool: EditorTool?
+
     public init() {}
 
     /// Opens the settings sheet on its default «Общие» tab — the status item / App menu

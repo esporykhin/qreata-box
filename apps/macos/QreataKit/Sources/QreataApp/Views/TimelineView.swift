@@ -231,7 +231,7 @@ public struct TimelineView: View {
     /// the drag-to-create-zoom-region mode switch, which only applies to the zoom row).
     private func ruler(geometry: TimelineGeometry) -> some View {
         let totalSeconds = max(Int(viewModel.editedDuration.rounded(.up)), 0)
-        let labelIntervalSeconds = Self.rulerLabelInterval(geometry: geometry)
+        let labelSeconds = Self.rulerLabelSeconds(totalSeconds: totalSeconds, geometry: geometry)
         return ZStack(alignment: .topLeading) {
             Rectangle()
                 .fill(Color.clear)
@@ -246,13 +246,13 @@ public struct TimelineView: View {
                     .frame(width: 1, height: isMajor ? 8 : 4)
                     .position(x: x, y: (isMajor ? 8 : 4) / 2)
                     .allowsHitTesting(false)
-                // Only draw a label every `labelIntervalSeconds` — a plain tick with no
-                // label at the other major (5s) ticks. `labelIntervalSeconds` is picked
-                // so consecutive labels are at least `rulerMinLabelSpacing` pt apart,
-                // otherwise adjacent "mm:ss" strings overlap/mash together at low zoom.
-                if second % labelIntervalSeconds == 0 {
+                // Only draw a label at the seconds `rulerLabelSeconds` picked — a plain
+                // tick with no label at the other major (5s) ticks.
+                if labelSeconds.contains(second) {
                     Text(rulerLabel(forSecond: second))
                         .font(.system(size: 9, weight: .medium))
+                        .monospacedDigit()
+                        .lineLimit(1)
                         .foregroundStyle(.tertiary)
                         .fixedSize()
                         .position(x: x + 16, y: Self.rulerHeight - 4)
@@ -267,26 +267,33 @@ public struct TimelineView: View {
         String(format: "%02d:%02d", second / 60, second % 60)
     }
 
-    /// Minimum horizontal distance (in points) between the start of one ruler label and
-    /// the next — below this, "mm:ss" strings visually collide/overlap.
-    private static let rulerMinLabelSpacing: CGFloat = 40
-    /// Candidate label intervals (seconds) to thin down to, in order — always a multiple
-    /// of 5 so a label only ever lands on an existing major tick.
-    private static let rulerLabelIntervalCandidates = [5, 10, 15, 30, 60, 120, 300, 600]
+    /// Estimated on-screen width of an "mm:ss" ruler label at the ruler's 9pt medium
+    /// monospaced-digit font — used instead of an actual text-measurement pass (SwiftUI
+    /// has no cheap synchronous string-width API here) so the thinning pass below stays a
+    /// simple arithmetic walk over candidate seconds.
+    private static let rulerEstimatedLabelWidth: CGFloat = 44
+    /// Minimum clear gap (in points) left between one drawn label's estimated right edge
+    /// and the next candidate label's left edge — below this, adjacent "mm:ss" strings
+    /// visually collide/overlap (the live-window bug this replaces).
+    private static let rulerLabelGap: CGFloat = 8
 
-    /// Picks the smallest candidate interval whose on-screen pixel spacing is at least
-    /// `rulerMinLabelSpacing`, given this geometry's current pixels-per-second (which
-    /// already bakes in `timelineScale`, since `geometry.width` is the scaled track
-    /// width — see `trackContent(width:)`).
-    private static func rulerLabelInterval(geometry: TimelineGeometry) -> Int {
-        guard geometry.editedDuration > 0 else { return rulerLabelIntervalCandidates[0] }
-        let pointsPerSecond = geometry.width / CGFloat(geometry.editedDuration)
-        for interval in rulerLabelIntervalCandidates {
-            if CGFloat(interval) * pointsPerSecond >= rulerMinLabelSpacing {
-                return interval
-            }
+    /// Runtime greedy thinning pass over the major (every-5s) tick positions: walks them
+    /// left to right in actual on-screen x order (not a fixed modulo interval, which
+    /// silently drifts out of sync with real pixel spacing whenever zoom or duration
+    /// changes) and keeps a candidate only when it starts at least
+    /// `rulerEstimatedLabelWidth + rulerLabelGap` past the last label actually drawn.
+    /// Always keeps second 0 so the ruler never opens with a bare unlabeled first tick.
+    private static func rulerLabelSeconds(totalSeconds: Int, geometry: TimelineGeometry) -> Set<Int> {
+        guard totalSeconds > 0 else { return [0] }
+        var drawn: Set<Int> = []
+        var previousLabelEnd: CGFloat = -.infinity
+        for second in stride(from: 0, through: totalSeconds, by: 5) {
+            let x = geometry.x(forEdited: Double(second))
+            guard x >= previousLabelEnd + rulerLabelGap else { continue }
+            drawn.insert(second)
+            previousLabelEnd = x + rulerEstimatedLabelWidth
         }
-        return rulerLabelIntervalCandidates.last ?? 600
+        return drawn
     }
 
     /// Drag-to-seek gesture for the ruler row — tolerant (`precise: false`) seeks while

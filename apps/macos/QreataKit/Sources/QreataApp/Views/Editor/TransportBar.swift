@@ -111,6 +111,7 @@ struct TransportBar: View {
         .menuStyle(.borderlessButton)
         .fixedSize()
         .help("Скорость воспроизведения")
+        .pointingCursor()
     }
 
     /// Explicit strings, not `String(format:)` — `"%.2g"` on `1.25` renders `"1.2x"`
@@ -155,6 +156,7 @@ struct TransportBar: View {
         .buttonStyle(.plain)
         .background(.quaternary)
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+        .pointingCursor()
     }
 
     private var canDeleteSelectedSegment: Bool {
