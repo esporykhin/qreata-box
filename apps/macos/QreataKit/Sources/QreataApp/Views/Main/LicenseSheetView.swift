@@ -10,6 +10,7 @@ struct LicenseSheetView: View {
 
     @State private var keyText: String = ""
     @State private var errorMessage: String?
+    @FocusState private var keyFieldFocused: Bool
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -21,7 +22,7 @@ struct LicenseSheetView: View {
             }
         }
         .padding(Theme.Spacing.lg)
-        .frame(width: 360)
+        .frame(width: 460)
         .onAppear { controller.refresh() }
     }
 
@@ -34,13 +35,7 @@ struct LicenseSheetView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
 
-            TextEditor(text: $keyText)
-                .font(.system(size: 12, design: .monospaced))
-                .scrollContentBackground(.hidden)
-                .frame(height: 90)
-                .padding(6)
-                .background(Theme.Light.surface)
-                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+            keyField
 
             if let errorMessage {
                 Text(errorMessage)
@@ -49,13 +44,13 @@ struct LicenseSheetView: View {
             }
 
             HStack {
+                Spacer()
+
                 Button("Купить Qreata") {
                     NSWorkspace.shared.open(URL(string: "https://qreata.ru/buy")!)
                 }
                 .buttonStyle(.qreataSecondary)
                 .fixedSize()
-
-                Spacer()
 
                 Button("Активировать") {
                     activate()
@@ -63,6 +58,36 @@ struct LicenseSheetView: View {
                 .buttonStyle(.qreataPrimary)
                 .fixedSize()
                 .disabled(trimmedKey.isEmpty)
+            }
+        }
+    }
+
+    /// Rounded, bordered key-entry field — a real card with a placeholder, not a bare
+    /// `TextEditor` sitting in whitespace. Border tints to the accent color while
+    /// focused; the placeholder overlay only shows while `keyText` is empty.
+    private var keyField: some View {
+        ZStack(alignment: .topLeading) {
+            TextEditor(text: $keyText)
+                .font(.system(size: 12, design: .monospaced))
+                .scrollContentBackground(.hidden)
+                .focused($keyFieldFocused)
+                .padding(10)
+                .frame(minHeight: 84)
+                .background(Theme.Light.surface)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
+                        .strokeBorder(keyFieldFocused ? Theme.accent : Theme.Light.line,
+                                      lineWidth: keyFieldFocused ? 1.5 : 1)
+                )
+
+            if keyText.isEmpty {
+                Text("Вставьте ключ лицензии…")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(Theme.Light.textMuted)
+                    .padding(.horizontal, 15)
+                    .padding(.vertical, 18)
+                    .allowsHitTesting(false)
             }
         }
     }

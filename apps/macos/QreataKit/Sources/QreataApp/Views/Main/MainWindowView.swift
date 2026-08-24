@@ -21,17 +21,24 @@ struct MainWindowView: View {
     var onDirectoryChange: (URL?) -> Void = { _ in }
 
     var body: some View {
-        VStack(spacing: 0) {
-            MainTopBar(model: model, licenseController: licenseController)
-            Theme.Light.separator
-            ZStack {
-                screen(for: model.screen)
-                    .id(screenIdentity(model.screen))
-                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+        HStack(spacing: 0) {
+            if showSidebar {
+                MainSidebar(model: model, licenseController: licenseController)
+                    .transition(.opacity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(.easeInOut(duration: 0.22), value: screenIdentity(model.screen))
+            VStack(spacing: 0) {
+                MainTopBar(model: model, licenseController: licenseController, showWordmark: !showSidebar)
+                Theme.Light.separator
+                ZStack {
+                    screen(for: model.screen)
+                        .id(screenIdentity(model.screen))
+                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .animation(.easeInOut(duration: 0.22), value: screenIdentity(model.screen))
+            }
         }
+        .animation(.easeInOut(duration: 0.18), value: showSidebar)
         .background(Theme.Light.background)
         .frame(minWidth: 1320, minHeight: 720)
         .sheet(item: $model.sheet) { sheet in
@@ -48,6 +55,13 @@ struct MainWindowView: View {
                 LicenseSheetView(controller: licenseController)
             }
         }
+    }
+
+    /// The sidebar is visible on `.library`/`.record` — hidden entirely on `.editor` so
+    /// the editor stays full-bleed with its own «← Библиотека» back affordance.
+    private var showSidebar: Bool {
+        if case .editor = model.screen { return false }
+        return true
     }
 
     @ViewBuilder

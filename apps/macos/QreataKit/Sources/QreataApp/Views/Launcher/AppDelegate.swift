@@ -196,6 +196,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = Self.buildMainMenu(mainWindowController: mainController, windowModel: windowModel)
 
         openLatestRecordingIfRequested(windowModel: windowModel, mainController: mainController)
+        showLicenseSheetIfRequested(windowModel: windowModel, mainController: mainController)
+    }
+
+    /// DEBUG ONLY — opens the license sheet directly after launch (`model.sheet = .license`)
+    /// for real-window screenshot verification: the sheet is normally only reachable via a
+    /// click on the sidebar's license row, which a headless launch can't drive. No-op unless
+    /// `--show-license-sheet` is explicitly passed on the command line.
+    private func showLicenseSheetIfRequested(windowModel: MainWindowModel, mainController: MainWindowController) {
+        guard CommandLine.arguments.contains("--show-license-sheet") else { return }
+        mainController.show()
+        windowModel.sheet = .license
     }
 
     /// DEBUG ONLY — reuses the same open path the library screen's "open" card uses

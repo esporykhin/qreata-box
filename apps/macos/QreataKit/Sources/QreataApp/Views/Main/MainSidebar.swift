@@ -1,0 +1,200 @@
+import AppKit
+import Licensing
+import SwiftUI
+
+/// A destination in the sidebar's nav section. Only `.recordings` exists today, but this
+/// stays a small enum (not a single hardcoded row) so a future destination — e.g. drafts,
+/// trash — can be added without restructuring the sidebar.
+enum SidebarItem: CaseIterable, Identifiable {
+    case recordings
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .recordings: return "Мои записи"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .recordings: return "square.stack"
+        }
+    }
+}
+
+/// Persistent left sidebar for the main window (Tella-style) — «Qreata» wordmark, the
+/// recordings nav destination, and an account/settings/license footer. Visible on the
+/// `.library`/`.record` screens; hidden entirely while `.editor` is active so the editor
+/// stays full-bleed with its own «← Библиотека» back affordance (see `MainWindowView`).
+struct MainSidebar: View {
+    @ObservedObject var model: MainWindowModel
+    @ObservedObject var licenseController: LicenseController
+
+    static let width: CGFloat = 216
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+                .padding(.horizontal, Theme.Spacing.md)
+                .padding(.top, Theme.Spacing.lg)
+                .padding(.bottom, Theme.Spacing.lg)
+
+            nav
+                .padding(.horizontal, Theme.Spacing.sm)
+
+            Spacer(minLength: Theme.Spacing.md)
+
+            footer
+                .padding(.horizontal, Theme.Spacing.sm)
+                .padding(.bottom, Theme.Spacing.md)
+        }
+        .frame(width: Self.width)
+        .frame(maxHeight: .infinity)
+        .background(Theme.Light.sidebar)
+        .overlay(alignment: .trailing) {
+            Rectangle()
+                .fill(Theme.Light.line)
+                .frame(width: 1)
+        }
+    }
+
+    // MARK: - Header
+
+    private var header: some View {
+        HStack(spacing: Theme.Spacing.sm) {
+            if let icon = NSApp.applicationIconImage {
+                Image(nsImage: icon)
+                    .resizable()
+                    .frame(width: 24, height: 24)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            Text("Qreata")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Theme.Light.textPrimary)
+        }
+    }
+
+    // MARK: - Nav
+
+    private var nav: some View {
+        VStack(spacing: 2) {
+            ForEach(SidebarItem.allCases) { item in
+                navRow(item)
+            }
+        }
+    }
+
+    private func navRow(_ item: SidebarItem) -> some View {
+        let isActive = isActive(item)
+        return Button {
+            select(item)
+        } label: {
+            HStack(spacing: Theme.Spacing.sm) {
+                Image(systemName: item.icon)
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(width: 16)
+                Text(item.title)
+                    .font(.system(size: 13, weight: .medium))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(isActive ? Theme.Light.accent : Theme.Light.textPrimary)
+            .padding(.horizontal, Theme.Spacing.sm)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .background(isActive ? Theme.Light.accentSoft : Color.clear)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .pointingCursor()
+    }
+
+    private func isActive(_ item: SidebarItem) -> Bool {
+        switch item {
+        case .recordings:
+            if case .library = model.screen { return true }
+            return false
+        }
+    }
+
+    private func select(_ item: SidebarItem) {
+        switch item {
+        case .recordings:
+            model.go(to: .library)
+        }
+    }
+
+    // MARK: - Footer
+
+    private var footer: some View {
+        VStack(spacing: 2) {
+            footerRow(title: "Аккаунты") {
+                model.openSettingsAccountsTab()
+            }
+            footerRow(title: "Настройки") {
+                model.openSettings()
+            }
+            footerRow(title: "О программе") {
+                model.sheet = .about
+            }
+            licenseRow
+        }
+    }
+
+    private func footerRow(title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(Theme.Light.textMuted)
+                .padding(.horizontal, Theme.Spacing.sm)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.plain)
+        .pointingCursor()
+    }
+
+    @ViewBuilder
+    private var licenseRow: some View {
+        switch licenseController.state {
+        case .licensed:
+            HStack(spacing: 6) {
+                dot(Theme.Light.ok)
+                Text("Лицензия активна")
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(Theme.Light.textMuted)
+            }
+            .padding(.horizontal, Theme.Spacing.sm)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        case .trial:
+            licenseButtonRow(color: Theme.amber, text: licenseController.trialBadgeText ?? "Триал")
+        case .expired:
+            licenseButtonRow(color: Theme.Light.danger, text: "Триал истёк")
+        }
+    }
+
+    private func licenseButtonRow(color: Color, text: String) -> some View {
+        Button {
+            model.sheet = .license
+        } label: {
+            HStack(spacing: 6) {
+                dot(color)
+                Text(text)
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(Theme.Light.textMuted)
+            }
+            .padding(.horizontal, Theme.Spacing.sm)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.plain)
+        .pointingCursor()
+    }
+
+    private func dot(_ color: Color) -> some View {
+        Circle()
+            .fill(color)
+            .frame(width: 6, height: 6)
+    }
+}

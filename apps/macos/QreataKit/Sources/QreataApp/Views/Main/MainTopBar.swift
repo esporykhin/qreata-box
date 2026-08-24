@@ -15,6 +15,9 @@ import SwiftUI
 struct MainTopBar: View {
     @ObservedObject var model: MainWindowModel
     @ObservedObject var licenseController: LicenseController
+    /// `false` when `MainSidebar` is visible — the wordmark now lives there, and the
+    /// trial pill moved into the sidebar's footer license row.
+    var showWordmark: Bool = true
 
     var body: some View {
         HStack(spacing: Theme.Spacing.md) {
@@ -43,7 +46,7 @@ struct MainTopBar: View {
             Text(RecordingsLibrary.displayTitle(for: url))
                 .font(.system(size: 13, weight: .regular))
                 .foregroundStyle(Theme.Light.textMuted)
-        } else {
+        } else if showWordmark {
             Text("Qreata")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Theme.Light.textPrimary)
@@ -55,7 +58,11 @@ struct MainTopBar: View {
         if case .editor = model.screen {
             editorControls
         } else {
-            trialPill
+            // Trial pill moved into `MainSidebar`'s footer license row once the sidebar
+            // is visible — only shown here when the sidebar is hidden.
+            if showWordmark {
+                trialPill
+            }
             recordButton
         }
     }
