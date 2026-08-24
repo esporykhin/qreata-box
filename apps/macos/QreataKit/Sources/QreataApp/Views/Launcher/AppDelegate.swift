@@ -83,29 +83,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainWindowModel = windowModel
         let license = LicenseController()
         licenseController = license
-        // Client ID resolution: the Settings "Аккаунты" tab override always wins; failing
-        // that, fall back to the `QreataGoogleClientID` Info.plist key `make-app.sh` bundles
-        // (empty string in the placeholder build ships this feature disabled until someone
-        // fills it in — see docs/macos-google-drive-setup.md). `AppSettings()` is
-        // reconstructed here rather than reusing `self.settings` so this stays a plain
-        // read-only closure with no captured reference cycle.
+        // Google Drive is Qreata's own integration, not something the user configures:
+        // Client ID/Secret come solely from the `QreataGoogleClientID`/
+        // `QreataGoogleClientSecret` Info.plist keys `make-app.sh` bakes in at build time
+        // (empty string in a build with no credentials configured ships this feature
+        // disabled — `AccountsScreenView` shows a "coming soon" message instead of any
+        // developer-facing field — see docs/macos-google-drive-setup.md).
         let drive = GoogleDriveController(
             clientIDProvider: {
-                if let override = AppSettings().googleClientID {
-                    return override
-                }
                 let bundled = Bundle.main.infoDictionary?["QreataGoogleClientID"] as? String
                 let trimmed = bundled?.trimmingCharacters(in: .whitespacesAndNewlines)
                 return (trimmed?.isEmpty ?? true) ? nil : trimmed
             },
-            // Same override-then-bundled-fallback resolution as the Client ID above.
             // Google requires `client_secret` in the token/refresh exchange for
             // Desktop-type OAuth clients even with PKCE — see
             // docs/macos-google-drive-setup.md §3.
             clientSecretProvider: {
-                if let override = AppSettings().googleClientSecret {
-                    return override
-                }
                 let bundled = Bundle.main.infoDictionary?["QreataGoogleClientSecret"] as? String
                 let trimmed = bundled?.trimmingCharacters(in: .whitespacesAndNewlines)
                 return (trimmed?.isEmpty ?? true) ? nil : trimmed
@@ -177,7 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                       },
                                                       onShowAbout: { [weak mainController, weak windowModel] in
                                                           mainController?.show()
-                                                          windowModel?.sheet = .about
+                                                          windowModel?.go(to: .about)
                                                       })
 
         // The single main window is the primary app surface. Recording stays one click
@@ -197,6 +190,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         openLatestRecordingIfRequested(windowModel: windowModel, mainController: mainController)
         showLicenseSheetIfRequested(windowModel: windowModel, mainController: mainController)
+        showScreenIfRequested(windowModel: windowModel, mainController: mainController)
+    }
+
+    /// DEBUG ONLY — jumps straight to a sidebar screen (`--screen settings|accounts|about`)
+    /// for real-window screenshot verification: these screens are normally only reachable
+    /// via a click on a sidebar row, which a headless launch can't drive. No-op unless
+    /// `--screen <value>` is explicitly passed on the command line with a recognized value.
+    private func showScreenIfRequested(windowModel: MainWindowModel, mainController: MainWindowController) {
+        let arguments = CommandLine.arguments
+        guard let flagIndex = arguments.firstIndex(of: "--screen"), flagIndex + 1 < arguments.count else { return }
+        let value = arguments[flagIndex + 1]
+        let screen: MainScreen
+        switch value {
+        case "settings": screen = .settings
+        case "accounts": screen = .accounts
+        case "about": screen = .about
+        default:
+            FileLog.log("--screen: unrecognized value \(value)")
+            return
+        }
+        mainController.show()
+        windowModel.go(to: screen)
     }
 
     /// DEBUG ONLY — opens the license sheet directly after launch (`model.sheet = .license`)
@@ -302,7 +317,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // weak and a closure-based `#selector` isn't possible.
         let target = AppMenuTarget(onShowAbout: { [weak mainWindowController, weak windowModel] in
             mainWindowController?.show()
-            windowModel?.sheet = .about
+            windowModel?.go(to: .about)
         }, onShowSettings: { [weak mainWindowController, weak windowModel] in
             mainWindowController?.show()
             windowModel?.openSettings()

@@ -154,6 +154,24 @@ final class GoogleDriveControllerTests: XCTestCase {
         XCTAssertEqual(controller.connectionState, .connected(email: "x@example.com"))
     }
 
+    func testInitialStateIsDisconnectedWhenClientIDIsPresentAndNoStoredTokens() {
+        let controller = makeController(transport: FakeTransport(responses: []), tokens: FakeTokenStore())
+        XCTAssertEqual(controller.connectionState, .disconnected)
+    }
+
+    /// No `QreataGoogleClientID` baked into this build — `AccountsScreenView` should show
+    /// its "coming soon" message immediately, without the user having to tap a connect
+    /// button that would always fail.
+    func testInitialStateIsMissingClientIDWhenClientIDIsAbsent() {
+        let controller = makeController(clientID: nil, transport: FakeTransport(responses: []), tokens: FakeTokenStore())
+        XCTAssertEqual(controller.connectionState, .missingClientID)
+    }
+
+    func testInitialStateIsMissingClientIDWhenClientIDIsEmpty() {
+        let controller = makeController(clientID: "", transport: FakeTransport(responses: []), tokens: FakeTokenStore())
+        XCTAssertEqual(controller.connectionState, .missingClientID)
+    }
+
     func testDisconnectDeletesTokensAndPublishesDisconnected() {
         let stored = StoredTokens(access: "a", refresh: "r", expiryDate: Date().addingTimeInterval(3600), email: "x@example.com")
         let tokens = FakeTokenStore(initial: stored)

@@ -5,15 +5,23 @@ public enum MainScreen: Equatable {
     case library
     case record
     case editor(URL)
+    /// «Настройки» sidebar destination — «Общие»/«Лицензия» sections in the main content
+    /// area (see `SettingsScreenView`), replacing the old `SettingsSheetView` modal.
+    case settings
+    /// «Аккаунты» sidebar destination — the Google Drive connection card (see
+    /// `AccountsScreenView`).
+    case accounts
+    /// «О программе» sidebar destination (see `AboutScreenView`), replacing the old
+    /// `AboutSheetView` modal that had no way to close itself.
+    case about
 }
 
-/// A sheet presented over the single main window — Settings/About/License replace the
-/// separate `SettingsWindowController`/`AboutWindowController` windows this wave deletes.
-/// `AppDelegate`'s status-menu closures set `MainWindowModel.sheet` directly (after showing
-/// the main window) since they have no other way to reach into the SwiftUI hierarchy.
+/// A sheet presented over the single main window. Settings/Accounts/About moved from
+/// modal sheets to real screens (see `MainScreen`) — License stays a sheet since key entry
+/// is a focused, one-off task that's right for a modal. `AppDelegate`'s status-menu
+/// closures set `MainWindowModel.sheet` directly (after showing the main window) since
+/// they have no other way to reach into the SwiftUI hierarchy.
 public enum MainSheet: Identifiable, Equatable {
-    case settings
-    case about
     case license
 
     public var id: Self { self }
@@ -30,12 +38,6 @@ public final class MainWindowModel: ObservableObject {
     @Published public private(set) var libraryRefreshToken: Int = 0
     /// The sheet currently presented over the main window, if any — `nil` means none.
     @Published public var sheet: MainSheet?
-    /// The tab `SettingsSheetView` opens on, read once when `.settings` is presented.
-    /// Lets the export sheet's «Открыть настройки» button land directly on «Аккаунты»
-    /// instead of always reopening on «Общие». Internal (not `public`, unlike `sheet`)
-    /// since `SettingsTab` itself is internal — both are only ever touched from within
-    /// this module.
-    @Published var settingsInitialTab: SettingsTab = .general
 
     /// Called just before leaving `.editor` — save/stop hooks registered by the editor screen.
     public var editorTeardown: (() -> Void)?
@@ -73,19 +75,15 @@ public final class MainWindowModel: ObservableObject {
 
     public init() {}
 
-    /// Opens the settings sheet on its default «Общие» tab — the status item / App menu
-    /// entry points. Resets `settingsInitialTab` so a previous «Аккаунты» deep-link
-    /// (`openSettingsAccountsTab`) doesn't linger into an unrelated settings visit.
+    /// Navigates to the «Настройки» screen — the status item / App menu entry points.
     public func openSettings() {
-        settingsInitialTab = .general
-        sheet = .settings
+        go(to: .settings)
     }
 
-    /// Opens the settings sheet directly on the «Аккаунты» tab — used by the export
-    /// sheet's «Открыть настройки» button when Google Drive isn't connected yet.
+    /// Navigates to the «Аккаунты» screen directly — used by the export sheet's
+    /// «Открыть настройки» button when Google Drive isn't connected yet.
     public func openSettingsAccountsTab() {
-        settingsInitialTab = .accounts
-        sheet = .settings
+        go(to: .accounts)
     }
 
     /// Signals `LibraryScreenView` to reload its entries, regardless of which screen is
@@ -96,7 +94,8 @@ public final class MainWindowModel: ObservableObject {
 
     /// Navigates to `screen`, running the relevant teardown hook when leaving `.editor` or
     /// `.record` for a different screen. Navigating to the current screen is a no-op and
-    /// never runs teardown.
+    /// never runs teardown. `.settings`/`.accounts`/`.about` carry no teardown of their
+    /// own — navigating between them (or to/from `.library`) is always a plain no-op here.
     public func go(to screen: MainScreen) {
         guard screen != self.screen else { return }
         switch self.screen {
@@ -104,7 +103,7 @@ public final class MainWindowModel: ObservableObject {
             editorTeardown?()
         case .record:
             recordTeardown?()
-        case .library:
+        case .library, .settings, .accounts, .about:
             break
         }
         self.screen = screen

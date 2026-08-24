@@ -24,6 +24,24 @@ struct LicenseSheetView: View {
         .padding(Theme.Spacing.lg)
         .frame(width: 460)
         .onAppear { controller.refresh() }
+        .overlay(alignment: .topTrailing) { closeButton }
+        // Esc doesn't dismiss a SwiftUI sheet on macOS by default — `onExitCommand` is the
+        // hook that actually fires on the Escape key, so this (plus the X below) is what
+        // makes sure this sheet can never leave the user stuck the way the old
+        // `AboutSheetView` modal did (no close affordance at all).
+        .onExitCommand { dismiss() }
+    }
+
+    private var closeButton: some View {
+        Button {
+            dismiss()
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 11, weight: .semibold))
+        }
+        .buttonStyle(.qreataCircularSecondary)
+        .padding(Theme.Spacing.sm)
+        .help("Закрыть")
     }
 
     private var activationContent: some View {

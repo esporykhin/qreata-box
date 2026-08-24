@@ -128,27 +128,33 @@ struct MainSidebar: View {
 
     private var footer: some View {
         VStack(spacing: 2) {
-            footerRow(title: "Аккаунты") {
+            footerRow(title: "Аккаунты", isActive: isScreenActive(.accounts)) {
                 model.openSettingsAccountsTab()
             }
-            footerRow(title: "Настройки") {
+            footerRow(title: "Настройки", isActive: isScreenActive(.settings)) {
                 model.openSettings()
             }
-            footerRow(title: "О программе") {
-                model.sheet = .about
+            footerRow(title: "О программе", isActive: isScreenActive(.about)) {
+                model.go(to: .about)
             }
             licenseRow
         }
     }
 
-    private func footerRow(title: String, action: @escaping () -> Void) -> some View {
+    private func isScreenActive(_ screen: MainScreen) -> Bool {
+        model.screen == screen
+    }
+
+    private func footerRow(title: String, isActive: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 13, weight: .regular))
-                .foregroundStyle(Theme.Light.textMuted)
+                .foregroundStyle(isActive ? Theme.Light.accent : Theme.Light.textMuted)
                 .padding(.horizontal, Theme.Spacing.sm)
                 .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .background(isActive ? Theme.Light.accentSoft : Color.clear)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
         .pointingCursor()

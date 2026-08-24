@@ -145,8 +145,15 @@ public final class GoogleDriveController: ObservableObject {
         self.retryDelay = retryDelay
         if let stored = tokens.load() {
             self.connectionState = .connected(email: stored.email)
-        } else {
+        } else if let clientID = clientIDProvider(), !clientID.isEmpty {
             self.connectionState = .disconnected
+        } else {
+            // No Client ID baked into this build (`QreataGoogleClientID` Info.plist key
+            // empty/missing) — surface `.missingClientID` immediately rather than waiting
+            // for a doomed `connect()` attempt, so `AccountsScreenView` can show its
+            // "coming soon" message right away instead of a connect button that would
+            // always fail.
+            self.connectionState = .missingClientID
         }
     }
 

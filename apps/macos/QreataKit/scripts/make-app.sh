@@ -18,11 +18,18 @@ APP_DIR="dist/Qreata.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 
+# Google Drive is Qreata's own app-level integration, not something the user configures —
+# see docs/macos-google-drive-setup.md. These bake the single OAuth client's Client
+# ID/Secret into Info.plist at build time; empty string (unset env var) ships the feature
+# disabled, same as before this script read from the environment.
+GOOGLE_CLIENT_ID="${QREATA_GOOGLE_CLIENT_ID:-}"
+GOOGLE_CLIENT_SECRET="${QREATA_GOOGLE_CLIENT_SECRET:-}"
+
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR"
 cp "$BIN_PATH/QreataApp" "$MACOS_DIR/Qreata"
 
-cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
+cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -50,9 +57,9 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <key>NSScreenCaptureDescription</key>
     <string>Qreata записывает содержимое экрана для создания видео.</string>
     <key>QreataGoogleClientID</key>
-    <string></string>
+    <string>$GOOGLE_CLIENT_ID</string>
     <key>QreataGoogleClientSecret</key>
-    <string></string>
+    <string>$GOOGLE_CLIENT_SECRET</string>
 </dict>
 </plist>
 PLIST

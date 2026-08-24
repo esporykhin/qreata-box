@@ -68,41 +68,4 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(defaults.string(forKey: "settings.recordingsDirectory"), "/tmp/qreata-custom-recordings")
         XCTAssertEqual(defaults.integer(forKey: "settings.countdownSeconds"), 5)
     }
-
-    func testDefaultGoogleClientIDIsNil() {
-        let settings = AppSettings(defaults: defaults)
-        XCTAssertNil(settings.googleClientID)
-    }
-
-    func testGoogleClientIDRoundTrip() {
-        let settings = AppSettings(defaults: defaults)
-        settings.googleClientID = "abc123.apps.googleusercontent.com"
-        XCTAssertEqual(settings.googleClientID, "abc123.apps.googleusercontent.com")
-        XCTAssertEqual(defaults.string(forKey: "settings.googleClientID"), "abc123.apps.googleusercontent.com")
-    }
-
-    func testGoogleClientIDTrimsWhitespace() {
-        let settings = AppSettings(defaults: defaults)
-        settings.googleClientID = "  abc123.apps.googleusercontent.com  \n"
-        XCTAssertEqual(settings.googleClientID, "abc123.apps.googleusercontent.com")
-    }
-
-    func testGoogleClientIDEmptyOrWhitespaceReadsAsNil() {
-        let settings = AppSettings(defaults: defaults)
-        settings.googleClientID = "some-id"
-        settings.googleClientID = ""
-        XCTAssertNil(settings.googleClientID)
-
-        settings.googleClientID = "some-id"
-        settings.googleClientID = "   "
-        XCTAssertNil(settings.googleClientID)
-    }
-
-    func testGoogleClientIDClearsBackToNil() {
-        let settings = AppSettings(defaults: defaults)
-        settings.googleClientID = "some-id"
-        settings.googleClientID = nil
-        XCTAssertNil(settings.googleClientID)
-        XCTAssertNil(defaults.string(forKey: "settings.googleClientID"))
-    }
 }

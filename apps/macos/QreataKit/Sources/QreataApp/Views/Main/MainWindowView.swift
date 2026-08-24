@@ -43,14 +43,6 @@ struct MainWindowView: View {
         .frame(minWidth: 1320, minHeight: 720)
         .sheet(item: $model.sheet) { sheet in
             switch sheet {
-            case .settings:
-                SettingsSheetView(settings: settings, licenseController: licenseController,
-                                  driveController: driveController,
-                                  initialTab: model.settingsInitialTab,
-                                  onDirectoryChange: onDirectoryChange,
-                                  onOpenLicenseSheet: { model.sheet = .license })
-            case .about:
-                AboutSheetView()
             case .license:
                 LicenseSheetView(controller: licenseController)
             }
@@ -79,6 +71,14 @@ struct MainWindowView: View {
         case .editor(let url):
             EditorScreenView(model: model, projectURL: url, licenseController: licenseController,
                              driveController: driveController)
+        case .settings:
+            SettingsScreenView(settings: settings, licenseController: licenseController,
+                               onDirectoryChange: onDirectoryChange,
+                               onOpenLicenseSheet: { model.sheet = .license })
+        case .accounts:
+            AccountsScreenView(driveController: driveController)
+        case .about:
+            AboutScreenView()
         }
     }
 
@@ -102,6 +102,9 @@ struct MainWindowView: View {
         case .library: return "library"
         case .record: return "record"
         case .editor(let url): return "editor:\(url.path)"
+        case .settings: return "settings"
+        case .accounts: return "accounts"
+        case .about: return "about"
         }
     }
 }
