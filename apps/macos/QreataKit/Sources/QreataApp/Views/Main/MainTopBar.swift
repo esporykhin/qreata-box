@@ -36,7 +36,7 @@ struct MainTopBar: View {
             Button {
                 model.go(to: .library)
             } label: {
-                Text("← Библиотека")
+                Text("← " + QreataL10n.tr("editor.backToLibrary"))
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Theme.Light.textPrimary.opacity(0.85))
             }
@@ -79,7 +79,7 @@ struct MainTopBar: View {
             }
             .buttonStyle(CircularSecondaryButtonStyle(diameter: 26))
             .disabled(!(model.editorViewModel?.canUndo ?? false))
-            .help("Отменить")
+            .help(QreataL10n.tr("editor.undo"))
 
             Button {
                 model.editorViewModel?.redo()
@@ -88,7 +88,7 @@ struct MainTopBar: View {
             }
             .buttonStyle(CircularSecondaryButtonStyle(diameter: 26))
             .disabled(!(model.editorViewModel?.canRedo ?? false))
-            .help("Повторить")
+            .help(QreataL10n.tr("editor.redo"))
 
             Button {
                 guard let exportViewModel = model.editorExportViewModel else { return }
@@ -98,7 +98,7 @@ struct MainTopBar: View {
                     model.editorOnExportBlocked()
                 }
             } label: {
-                Text("Экспорт")
+                Text(QreataL10n.tr("editor.export"))
             }
             .buttonStyle(.qreataPrimary)
             .fixedSize()
@@ -148,7 +148,7 @@ struct MainTopBar: View {
                 model.sheet = .license
             }
         } label: {
-            Text("Записать")
+            Text(QreataL10n.tr("launcher.record"))
         }
         .buttonStyle(.qreataRecord)
     }

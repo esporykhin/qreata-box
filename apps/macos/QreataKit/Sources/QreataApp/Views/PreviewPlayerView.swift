@@ -256,11 +256,8 @@ public struct PreviewPlayerView: View {
             guard let position = viewModel.cursorTimeline.position(at: sourceTime) else { return }
 
             if cursorLayer.clickHighlight {
-                let window = TimeRange(start: sourceTime - CursorClickHighlight.duration, end: sourceTime)
-                for click in viewModel.cursorTimeline.clicks(in: window) {
-                    let elapsed = sourceTime - click.t
-                    guard let ring = CursorClickHighlight.state(elapsedSinceClick: elapsed, size: cursorLayer.size) else { continue }
-                    let center = CGPoint(x: click.x * size.width, y: click.y * size.height)
+                for ring in viewModel.cursorTimeline.clickHighlights(at: sourceTime, size: cursorLayer.size) {
+                    let center = CGPoint(x: ring.x * size.width, y: ring.y * size.height)
                     let rect = CGRect(x: center.x - ring.radius, y: center.y - ring.radius,
                                       width: ring.radius * 2, height: ring.radius * 2)
                     context.fill(Path(ellipseIn: rect), with: .color(Theme.accent.opacity(ring.alpha)))

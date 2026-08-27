@@ -1,492 +1,438 @@
-import Foundation
 import AVFoundation
-import QuartzCore
 import EditModel
+import Foundation
+import QuartzCore
 
-/// Records the default camera to an `.mp4` via `CameraSessionHubLive`'s shared
-/// `AVCaptureSession` + a per-recording `AVCaptureMovieFileOutput`. Thin IO wrapper —
-/// semantics only, exercised by the smoke CLI.
-///
-/// Warm-start (perf fix): this used to own and fully configure its OWN `AVCaptureSession`
-/// from scratch on every `start()` — full device negotiation, paid a second time right
-/// after the launcher's `SelfPreviewController` had just paid it once and been torn down.
-/// A live repro measured ~13s lost to exactly this double negotiation. Session/device
-/// ownership now lives in `CameraSessionHubLive` (shared with `SelfPreviewController`);
-/// this type just asks the hub for the already-running session (a near-instant no-op when
-/// the launcher panel pre-warmed it) and attaches a movie output to it.
-public final class CameraTrackRecorderLive: NSObject, TrackRecorder, AVCaptureFileOutputRecordingDelegate,
-                                             @unchecked Sendable {
-    // `CameraSessionHubLive.shared` is `@MainActor`-isolated; every access below goes
-    // through `await` (or is itself already inside a `MainActor.run`/`@MainActor` context)
-    // rather than being cached in a stored property, which a nonisolated `init` couldn't
-    // legally read.
-    private var movieOutput: AVCaptureMovieFileOutput?
-    /// `nil` keeps the existing behavior of picking AVFoundation's default camera.
-    private let deviceID: String?
+/// Consumes the hub's `AVCaptureVideoDataOutput` instead of `AVCaptureMovieFileOutput`.
+/// Movie-file output can only change files by stopping capture; rolling AVAssetWriters let
+/// the camera device and capture session stay warm while only the durable output changes.
+public final class CameraTrackRecorderLive: NSObject, TrackRecorder, @unchecked Sendable {
+    private static let firstSampleTimeout = 5.0
+    private static let stopFinalizationTimeout = 5.0
 
-    /// All state written from both the calling task (`start`/`stop`) and AVFoundation's
-    /// delegate callbacks (`fileOutput(_:didStartRecordingTo:...)`/`didFinishRecordingTo:`,
-    /// which fire on an AVFoundation-owned thread, not necessarily the caller's) lives here,
-    /// behind `stateLock` — mirrors `ScreenTrackRecorderLive`'s `stateLock`/`_startedAtHostTime`
-    /// pattern. Continuations are always taken-and-niled under the lock, then `.resume()`d
-    /// *outside* it (resuming a continuation can synchronously run arbitrary caller code, which
-    /// must never happen while `stateLock` is held).
-    private struct MutableState {
-        var startContinuation: CheckedContinuation<Void, Error>?
-        var stopContinuation: CheckedContinuation<Void, Error>?
+    private final class WriterChunk: @unchecked Sendable {
+        let outputURL: URL
+        let sequence: Int
+        let writer: AVAssetWriter
+        let input: AVAssetWriterInput
+        var normalizedStartPTS: CMTime?
+        var timelineStartPTS: CMTime?
+        var lastNormalizedPTS: CMTime?
+
+        init(outputURL: URL, sequence: Int, writer: AVAssetWriter, input: AVAssetWriterInput) {
+            self.outputURL = outputURL
+            self.sequence = sequence
+            self.writer = writer
+            self.input = input
+        }
+    }
+
+    private struct State {
         var startedAtHostTime: Double?
-        /// Set right before `output.startRecording(to:recordingDelegate:)` is called —
-        /// lets `fileOutput(_:didStartRecordingTo:...)` log how long AVFoundation itself
-        /// took to actually begin writing, isolating that sub-step from everything before
-        /// it (hub session reuse, movie-output attach, preview-settle sleep).
-        var startRecordingCalledAt: Double?
-        /// Set right before `output.stopRecording()` is called — lets `fileOutput(_:
-        /// didFinishRecordingTo:...)` tell "we asked for this" apart from an unprompted
-        /// early finalize (see `unexpectedFinishError`).
-        var stopWasRequested = false
-        /// Set when `didFinishRecordingTo` fires without either continuation set (i.e. the
-        /// movie output finalized on its own, unprompted) AND that finalize is NOT
-        /// AVFoundation's documented benign case (`isSuccessfulFinish` — an error with
-        /// `AVErrorRecordingSuccessfullyFinishedKey == true`, e.g. a graph reconfiguration
-        /// that still produced a complete file). `stop()` surfaces a non-nil value here as
-        /// `writerFailed`.
-        var unexpectedFinishError: Error?
-        /// The URL `start()` was originally asked to record into — kept around (not just
-        /// consumed once) so an unexpected mid-recording finalize (`didFinishRecordingTo`
-        /// firing with `stopWasRequested == false`) can attempt to restart recording into a
-        /// CONTINUATION file rather than just losing everything after that point.
-        var originalOutputURL: URL?
-        /// How many continuation files have been started so far after an anomaly — feeds
-        /// `RecordingContinuation.continuationURL(for:attempt:)` so repeated anomalies don't
-        /// collide on the same filename.
-        var continuationAttempt = 0
+        var isPaused = false
+        var needsResumeRebase = false
+        var lastRawPTS: CMTime?
+        /// The final written frame's duration.  Pause rebasing preserves this normal
+        /// frame interval instead of making the first resumed frame share the previous
+        /// frame's timestamp (which can make AVAssetWriter drop it).
+        var lastRawSampleDuration: CMTime?
+        var pauseOffset = CMTime.zero
+        var recordingWarning: String?
+        var firstSampleContinuation: CheckedContinuation<Void, Error>?
+        var stopping = false
     }
 
+    private let deviceID: String?
+    private let sampleQueue = DispatchQueue(label: "recorder.camera.rollingWriter")
     private let stateLock = NSLock()
-    private var state = MutableState()
+    private let reporterLock = NSLock()
+    private let healthReporterLock = NSLock()
+    private let finalizationGroup = DispatchGroup()
+    private var state = State()
+    private var chunkReporter: (@Sendable (TrackChunk) -> Void)?
+    private var healthReporter: (@Sendable (CaptureHealthEvent) -> Void)?
+    private var activeChunk: WriterChunk?
+    private var outputURL: URL?
+    private var timelineOriginPTS: CMTime?
+    private var nextSequence = 0
 
-    /// Runs `body` with exclusive access to `state`, returning its result. `body` must not
-    /// call back into any method that itself takes `stateLock` (no re-entrant locking) or
-    /// resume a continuation (see `MutableState`'s doc comment on why continuations are
-    /// resumed outside the lock).
-    private func withLockedState<T>(_ body: (inout MutableState) -> T) -> T {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        return body(&state)
-    }
-
-    public private(set) var startedAtHostTime: Double? {
-        get { withLockedState { $0.startedAtHostTime } }
-        set { withLockedState { $0.startedAtHostTime = newValue } }
-    }
-
-    /// The live capture session, exposed so a caller (the camera preview bubble) can hang
-    /// an `AVCaptureVideoPreviewLayer` off it — now just a passthrough to the shared hub's
-    /// session.
     @MainActor
     public var captureSession: AVCaptureSession? { CameraSessionHubLive.shared.captureSession }
 
-    /// Called with the running session once it's started but BEFORE movie recording
-    /// begins — see `attachPreviewIfNeeded`'s doc comment for why the ordering matters.
-    /// Must be set before `start()` is called (`SessionHandleLive` sets it right after
-    /// constructing this recorder). Invoked on the main actor.
     public var previewAttachment: ((AVCaptureSession) -> Void)?
-
-    /// Fed live BGRA frames from the hub's shared video-data output — NOT the main
-    /// actor/thread. Set by `SessionHandleLive` before `start()` (mirrors
-    /// `previewAttachment`), wired through to `CameraPreviewWindowController`'s frame sink
-    /// for the effect compositor.
     public var previewFrameHandler: ((CVPixelBuffer) -> Void)?
 
-    public init(deviceID: String? = nil) {
-        self.deviceID = deviceID
+    public init(deviceID: String? = nil) { self.deviceID = deviceID }
+
+    public var startedAtHostTime: Double? {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return state.startedAtHostTime
+    }
+
+    public var recordingWarning: String? {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return state.recordingWarning
+    }
+
+    public func setChunkReporter(_ reporter: @escaping @Sendable (TrackChunk) -> Void) {
+        reporterLock.lock(); chunkReporter = reporter; reporterLock.unlock()
+    }
+
+    public func setHealthReporter(_ reporter: @escaping @Sendable (CaptureHealthEvent) -> Void) {
+        healthReporterLock.lock(); healthReporter = reporter; healthReporterLock.unlock()
     }
 
     public func start(outputURL: URL) async throws {
-        // The session owns the target path; a stale file from a prior failed/aborted
-        // attempt must not make startRecording(to:) fail.
         try? FileManager.default.removeItem(at: outputURL)
-
+        self.outputURL = outputURL
+        resetForStart()
         do {
-            let sessionReadyAt = CACurrentMediaTime()
             guard let session = await CameraSessionHubLive.shared.ensureRunning(deviceID: deviceID) else {
                 throw RecordingError.deviceUnavailable("камера: не удалось открыть устройство")
             }
-            FileLog.log(String(format: "CameraTrackRecorderLive.start: hub session ready after %.0fms",
-                                (CACurrentMediaTime() - sessionReadyAt) * 1000))
             await attachPreviewIfNeeded(session: session)
-            try await beginRecording(outputURL: outputURL)
+            await MainActor.run {
+                CameraSessionHubLive.shared.frameHandler = { [weak self] pixelBuffer in
+                    self?.previewFrameHandler?(pixelBuffer)
+                }
+                CameraSessionHubLive.shared.sampleBufferHandler = { [weak self] sampleBuffer in
+                    // Health describes the capture source, not how quickly a rolling
+                    // AVAssetWriter happens to finish its previous chunk. `rotate()` may
+                    // briefly occupy `sampleQueue` while `finishWriting` completes; when
+                    // the heartbeat lived in `consume` that perfectly healthy delay was
+                    // misreported as a dead camera even though the hub and preview kept
+                    // receiving frames. Report at the AVCapture callback boundary and
+                    // keep writer failures as their own `.failed` events.
+                    self?.reportHealth(.sample(
+                        .camera,
+                        bytes: Int64(max(0, CMSampleBufferGetTotalSampleSize(sampleBuffer)))
+                    ))
+                    let boxedSample = UncheckedSendableBox(sampleBuffer)
+                    self?.sampleQueue.async { [weak self] in self?.consume(boxedSample.value) }
+                }
+                // Nothing below this point mutates the graph. Rotating a chunk therefore
+                // cannot renegotiate or interrupt the selected camera device.
+                CameraSessionHubLive.shared.lockGraphForRecording()
+            }
+            reportHealth(.connected(.camera, true))
+            try await waitForFirstSample()
         } catch {
-            await cleanUpAfterStartFailure(outputURL: outputURL)
+            reportHealth(.failed(.camera, message: error.localizedDescription))
+            await cleanUpAfterStartFailure()
             throw error as? RecordingError ?? RecordingError.deviceUnavailable("камера: \(error)")
         }
     }
 
-    /// `AVCaptureMovieFileOutput` already buffers no output while paused and resumes
-    /// writing at the same point it left off — no PTS bookkeeping needed here, unlike
-    /// `ScreenTrackRecorderLive`. Guarded by `isRecording` since pausing/resuming when
-    /// nothing is recording is a documented no-op risk on some AVFoundation versions.
     public func pause() async {
-        guard let movieOutput, movieOutput.isRecording else { return }
-        movieOutput.pauseRecording()
+        pauseSynchronously()
+    }
+
+    private func pauseSynchronously() {
+        stateLock.lock()
+        guard !state.stopping, !state.isPaused else { stateLock.unlock(); return }
+        state.isPaused = true
+        stateLock.unlock()
     }
 
     public func resume() async {
-        guard let movieOutput, movieOutput.isRecording else { return }
-        movieOutput.resumeRecording()
+        resumeSynchronously()
+    }
+
+    private func resumeSynchronously() {
+        stateLock.lock()
+        guard !state.stopping, state.isPaused else { stateLock.unlock(); return }
+        state.isPaused = false
+        // First post-resume sample removes the native source-time hole, excluding a pause
+        // from the project session timeline without relying on wall-clock jitter.
+        state.needsResumeRebase = true
+        stateLock.unlock()
     }
 
     public func stop() async throws {
-        let isRecordingNow = movieOutput?.isRecording ?? false
-        FileLog.log("CameraTrackRecorderLive.stop: begin isRecording=\(isRecordingNow)")
-        guard let movieOutput else {
-            FileLog.log("CameraTrackRecorderLive.stop: no movie output; releasing hub")
-            await releaseCameraSession()
-            return
+        await MainActor.run {
+            CameraSessionHubLive.shared.sampleBufferHandler = nil
+            CameraSessionHubLive.shared.frameHandler = nil
         }
-        // `didFinishRecordingTo` — the delegate callback `stopContinuation` waits on — only
-        // fires in response to an in-progress recording actually stopping. If `output` isn't
-        // recording (e.g. it already finished/errored out on its own, or the live preview
-        // layer sharing this session left it in a state where `startRecording` never took),
-        // calling `stopRecording()` and waiting for that callback can hang forever — a live
-        // repro found exactly this. Skip the continuation entirely in that case; there is
-        // nothing to wait for.
+        // This drain includes every callback enqueued before detaching the hub handler.
+        sampleQueue.sync { [weak self] in self?.finishActiveWriter() }
         do {
-            if movieOutput.isRecording {
-                withLockedState { $0.stopWasRequested = true }
-                try await withTaskCancellationHandler(operation: {
-                    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                        withLockedState { $0.stopContinuation = continuation }
-                        movieOutput.stopRecording()
-                    }
-                }, onCancel: { [weak self] in
-                    // `withStopStageTimeout` cancels its operation task when the delegate
-                    // callback wedges. Cancellation cannot force AVFoundation to return,
-                    // so release the physical device independently of that continuation.
-                    Task { await self?.releaseCameraSession() }
-                })
-            } else {
-                FileLog.log("CameraTrackRecorderLive.stop: output not recording, skipping stopRecording() wait")
+            try await withStopStageTimeout(seconds: Self.stopFinalizationTimeout) { [finalizationGroup] in
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    finalizationGroup.notify(queue: .global()) { continuation.resume() }
+                }
             }
         } catch {
             await releaseCameraSession()
-            self.movieOutput = nil
             throw error
         }
-        // Safety net (see `logAnchorCrossCheck`'s doc comment): captured right after the
-        // movie output actually stopped, BEFORE any further await lets more wall-clock time
-        // pass, so `stopHostTime` here is as close as possible to the file's real finalize
-        // moment — same reasoning `MicTrackRecorderLive.stop()` uses.
-        let stopHostTime = CACurrentMediaTime()
-        let originalOutputURL = withLockedState { $0.originalOutputURL }
         await releaseCameraSession()
-        self.movieOutput = nil
-        if let originalOutputURL {
-            await logAnchorCrossCheck(outputURL: originalOutputURL, stopHostTime: stopHostTime)
-        }
-        if let unexpectedFinishError = withLockedState({ $0.unexpectedFinishError }) {
-            FileLog.log("CameraTrackRecorderLive.stop: surfacing earlier unexpected finalize as failure: \(String(describing: unexpectedFinishError))")
-            throw RecordingError.writerFailed("камера: запись завершилась раньше времени — \(unexpectedFinishError.localizedDescription)")
-        }
-        FileLog.log("CameraTrackRecorderLive.stop: end OK")
+        // `recordingWarning` is intentionally non-fatal: the session aggregates it into a
+        // partial-but-usable outcome after all tracks have stopped. Only an actual stop or
+        // finalization timeout above throws from this method.
     }
 
-    private func beginRecording(outputURL: URL) async throws {
-        let attachStart = CACurrentMediaTime()
-        guard let output = await CameraSessionHubLive.shared.attachMovieOutput() else {
-            throw RecordingError.deviceUnavailable("камера: не удалось добавить выход записи в сессию")
+    private func resetForStart() {
+        sampleQueue.sync {
+            activeChunk = nil
+            timelineOriginPTS = nil
+            nextSequence = 0
         }
-        FileLog.log(String(format: "CameraTrackRecorderLive.beginRecording: movie output attached after %.0fms",
-                            (CACurrentMediaTime() - attachStart) * 1000))
-        movieOutput = output
-        // Live frames for the recording bubble's effect compositor route through the
-        // hub's single frame slot from this point on — replacing whatever
-        // `SelfPreviewController` had wired for the idle-panel preview.
-        await MainActor.run {
-            CameraSessionHubLive.shared.frameHandler = { [weak self] pixelBuffer in
-                self?.previewFrameHandler?(pixelBuffer)
-            }
-        }
-        let startCallAt = CACurrentMediaTime()
-        // Structural immutability guard (Bug: background-toggle-kills-recording): lock the
-        // shared hub's session graph exactly here, right before AVFoundation actually begins
-        // writing — `CameraSessionHubLive.reconfigure`/`stop` refuse any further graph
-        // mutation until `unlockGraphForRecording()` in `stop()`/`cleanUpAfterStartFailure`
-        // below. See `CaptureGraphLock`'s doc comment for the confirmed root cause this
-        // closes off.
-        await MainActor.run { CameraSessionHubLive.shared.lockGraphForRecording() }
-        withLockedState { $0.originalOutputURL = outputURL }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            withLockedState {
-                $0.startContinuation = continuation
-                $0.startRecordingCalledAt = startCallAt
-            }
-            FileLog.log("CameraTrackRecorderLive.beginRecording: output.startRecording called")
-            output.startRecording(to: outputURL, recordingDelegate: self)
-        }
+        stateLock.lock(); state = State(); stateLock.unlock()
     }
 
-    /// Attaches the live camera preview (if `previewAttachment` is set) to `session`
-    /// **before** movie recording is ever started, then gives the capture graph a brief
-    /// moment to settle.
-    ///
-    /// Confirmed root cause of a live bug: `AVCaptureVideoPreviewLayer(session:)`
-    /// attaching to a session that's ALREADY recording reconfigures the capture graph —
-    /// this was silently finalizing `camera.mp4` at ~0.3s every time. Attaching the
-    /// preview here, before recording starts, means any graph reconfiguration it triggers
-    /// happens before there's a recording in progress to disrupt. Still true with the
-    /// shared hub session: the session may already be running (warm-started for the
-    /// launcher's idle preview), but it is NOT yet recording at this point.
     private func attachPreviewIfNeeded(session: AVCaptureSession) async {
         guard let previewAttachment else { return }
-        FileLog.log("CameraTrackRecorderLive.attachPreviewIfNeeded: begin")
-        await MainActor.run {
-            previewAttachment(session)
-        }
-        // Let the session graph settle after the preview layer's connection is added,
-        // before starting the movie output.
+        await MainActor.run { previewAttachment(session) }
         try? await Task.sleep(nanoseconds: 100_000_000)
-        FileLog.log("CameraTrackRecorderLive.attachPreviewIfNeeded: end")
     }
 
-    /// Undoes the movie-output state built up before the failure so a retry at the same
-    /// `outputURL` starts from a clean slate. Recording has already taken ownership from
-    /// any opt-in preview, so this must also release the physical camera.
-    private func cleanUpAfterStartFailure(outputURL: URL) async {
-        await releaseCameraSession()
-        movieOutput = nil
-        withLockedState { $0 = MutableState() }
-        try? FileManager.default.removeItem(at: outputURL)
+    private func waitForFirstSample() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            stateLock.lock()
+            if state.startedAtHostTime != nil {
+                stateLock.unlock()
+                continuation.resume()
+                return
+            }
+            state.firstSampleContinuation = continuation
+            stateLock.unlock()
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(Self.firstSampleTimeout * 1_000_000_000))
+                self?.resumeFirstSample(with: .failure(
+                    RecordingError.deviceUnavailable("камера: нет видеокадров")
+                ))
+            }
+        }
     }
 
-    /// Releases every recording-owned camera resource. The graph must be unlocked before
-    /// `CameraSessionHubLive.stop()` so its structural recording guard can never leave the
-    /// privacy indicator on after stop, cancel, or a failed start.
-    private func releaseCameraSession() async {
-        await CameraSessionHubLive.shared.detachMovieOutput()
+    private func resumeFirstSample(with result: Result<Void, Error>) {
+        stateLock.lock()
+        let continuation = state.firstSampleContinuation
+        state.firstSampleContinuation = nil
+        stateLock.unlock()
+        switch result {
+        case .success: continuation?.resume()
+        case .failure(let error): continuation?.resume(throwing: error)
+        }
+    }
+
+    private func consume(_ sampleBuffer: CMSampleBuffer) {
+        guard sampleBuffer.isValid else { reportHealth(.dropped(.camera, count: 1)); return }
+        let rawPTS = sampleBuffer.presentationTimeStamp
+        guard rawPTS.isValid else { reportHealth(.dropped(.camera, count: 1)); return }
+        stateLock.lock()
+        if state.stopping || state.isPaused { stateLock.unlock(); return }
+        if state.needsResumeRebase {
+            if let lastRawPTS = state.lastRawPTS {
+                state.pauseOffset = cameraPauseRebasedOffset(existingOffset: state.pauseOffset,
+                                                             lastRawPTS: lastRawPTS,
+                                                             lastSampleDuration: state.lastRawSampleDuration,
+                                                             resumedRawPTS: rawPTS)
+            }
+            state.needsResumeRebase = false
+        }
+        let normalizedPTS = CMTimeSubtract(rawPTS, state.pauseOffset)
+        stateLock.unlock()
+        guard normalizedPTS.isValid else { reportHealth(.dropped(.camera, count: 1)); return }
+
+        do {
+            if let activeChunk,
+               CameraChunkRotationPolicy.shouldRotate(chunkStartPTS: activeChunk.normalizedStartPTS,
+                                                       incomingPTS: normalizedPTS) {
+                rotate(before: sampleBuffer, normalizedPTS: normalizedPTS)
+                return
+            }
+            let chunk = try activeChunk ?? makeAndStartChunk(for: sampleBuffer, normalizedPTS: normalizedPTS)
+            append(sampleBuffer, rawPTS: rawPTS, normalizedPTS: normalizedPTS, to: chunk)
+        } catch {
+            recordFailure(error.localizedDescription)
+            resumeFirstSample(with: .failure(error))
+        }
+    }
+
+    private func append(_ sampleBuffer: CMSampleBuffer, rawPTS: CMTime, normalizedPTS: CMTime,
+                        to chunk: WriterChunk) {
+        guard chunk.input.isReadyForMoreMediaData,
+              let rebased = shifted(sampleBuffer, by: chunk.normalizedStartPTS ?? normalizedPTS) else {
+            reportHealth(.dropped(.camera, count: 1))
+            return
+        }
+        guard chunk.input.append(rebased) else {
+            let message = chunk.writer.error?.localizedDescription ?? "camera append failed"
+            recordFailure(message)
+            reportHealth(.failed(.camera, message: message))
+            return
+        }
+        chunk.lastNormalizedPTS = normalizedPTS
+        stateLock.lock()
+        state.lastRawPTS = rawPTS
+        state.lastRawSampleDuration = sampleBuffer.duration
+        if state.startedAtHostTime == nil { state.startedAtHostTime = CACurrentMediaTime() }
+        stateLock.unlock()
+        resumeFirstSample(with: .success(()))
+    }
+
+    private func makeAndStartChunk(for sampleBuffer: CMSampleBuffer, normalizedPTS: CMTime) throws -> WriterChunk {
+        guard let baseURL = outputURL else { throw RecordingError.writerFailed("camera output missing") }
+        let sequence = nextSequence
+        nextSequence += 1
+        let url = chunkURL(base: baseURL, sequence: sequence)
+        try? FileManager.default.removeItem(at: url)
+        let format = CMSampleBufferGetFormatDescription(sampleBuffer)
+        let size = format.map(CMVideoFormatDescriptionGetDimensions) ?? CMVideoDimensions(width: 1280, height: 720)
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let bitrate = max(2_000_000, min(20_000_000, Int(size.width * size.height) * 5))
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: Int(size.width),
+            AVVideoHeightKey: Int(size.height),
+            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: bitrate]
+        ])
+        input.expectsMediaDataInRealTime = true
+        guard writer.canAdd(input) else { throw RecordingError.writerFailed("cannot add camera chunk input") }
+        writer.add(input)
+        guard writer.startWriting() else {
+            throw RecordingError.writerFailed(writer.error?.localizedDescription ?? "camera startWriting failed")
+        }
+        writer.startSession(atSourceTime: .zero)
+        let chunk = WriterChunk(outputURL: url, sequence: sequence, writer: writer, input: input)
+        chunk.normalizedStartPTS = normalizedPTS
+        if timelineOriginPTS == nil { timelineOriginPTS = normalizedPTS }
+        chunk.timelineStartPTS = CMTimeSubtract(normalizedPTS, timelineOriginPTS ?? normalizedPTS)
+        activeChunk = chunk
+        report(TrackChunk(track: .camera, file: url.lastPathComponent, sequence: sequence,
+                          lifecycle: .open, sessionStartSeconds: seconds(chunk.timelineStartPTS)))
+        return chunk
+    }
+
+    private func rotate(before sampleBuffer: CMSampleBuffer, normalizedPTS: CMTime) {
+        guard let outgoing = activeChunk else { return }
+        do {
+            activeChunk = nil
+            let next = try makeAndStartChunk(for: sampleBuffer, normalizedPTS: normalizedPTS)
+            append(sampleBuffer, rawPTS: sampleBuffer.presentationTimeStamp, normalizedPTS: normalizedPTS, to: next)
+            seal(outgoing, endNormalizedPTS: outgoing.lastNormalizedPTS)
+        } catch {
+            activeChunk = outgoing
+            recordFailure("camera rotation failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func finishActiveWriter() {
+        stateLock.lock(); state.stopping = true; stateLock.unlock()
+        guard let activeChunk else { return }
+        self.activeChunk = nil
+        seal(activeChunk, endNormalizedPTS: activeChunk.lastNormalizedPTS)
+    }
+
+    private func seal(_ chunk: WriterChunk, endNormalizedPTS: CMTime?) {
+        chunk.input.markAsFinished()
+        let start = seconds(chunk.timelineStartPTS)
+        let end = endNormalizedPTS.flatMap { value -> Double? in
+            guard let origin = timelineOriginPTS else { return nil }
+            return max(start ?? 0, CMTimeGetSeconds(CMTimeSubtract(value, origin)))
+        }
+        let reporter = currentReporter()
+        finalizationGroup.enter()
+        chunk.writer.finishWriting { [finalizationGroup] in
+            let succeeded = chunk.writer.status == .completed
+            let bytes = (try? FileManager.default.attributesOfItem(atPath: chunk.outputURL.path)[.size]) as? Int64
+            reporter?(TrackChunk(track: .camera, file: chunk.outputURL.lastPathComponent, sequence: chunk.sequence,
+                                  lifecycle: succeeded ? .finalized : .failed,
+                                  sessionStartSeconds: start, sessionEndSeconds: end, byteCount: bytes))
+            if !succeeded {
+                let message = chunk.writer.error?.localizedDescription ?? "camera chunk finalization failed"
+                self.recordFailure(message)
+                self.reportHealth(.failed(.camera, message: message))
+            }
+            finalizationGroup.leave()
+        }
+    }
+
+    private func cleanUpAfterStartFailure() async {
         await MainActor.run {
+            CameraSessionHubLive.shared.sampleBufferHandler = nil
             CameraSessionHubLive.shared.frameHandler = nil
-            CameraSessionHubLive.shared.unlockGraphForRecording()
         }
+        sampleQueue.sync { [weak self] in self?.finishActiveWriter() }
+        await releaseCameraSession()
+    }
+
+    private func releaseCameraSession() async {
+        await MainActor.run { CameraSessionHubLive.shared.unlockGraphForRecording() }
         await CameraSessionHubLive.shared.stop()
+        reportHealth(.connected(.camera, false))
     }
 
-    public func fileOutput(_ output: AVCaptureFileOutput, didStartRecordingTo fileURL: URL,
-                            from connections: [AVCaptureConnection]) {
-        let now = CACurrentMediaTime()
-        let (continuation, calledAt) = withLockedState { state -> (CheckedContinuation<Void, Error>?, Double?) in
-            let taken = state.startContinuation
-            state.startContinuation = nil
-            let calledAt = state.startRecordingCalledAt
-            if taken != nil {
-                state.startedAtHostTime = now
-            }
-            return (taken, calledAt)
-        }
-        if let calledAt {
-            FileLog.log(String(format: "CameraTrackRecorderLive.fileOutput.didStartRecordingTo: fired %.0fms after startRecording() call",
-                                (now - calledAt) * 1000))
-        }
-        continuation?.resume()
+    private func currentReporter() -> (@Sendable (TrackChunk) -> Void)? {
+        reporterLock.lock(); defer { reporterLock.unlock() }
+        return chunkReporter
     }
-
-    public func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo outputFileURL: URL,
-                            from connections: [AVCaptureConnection], error: Error?) {
-        // Unconditional — even (especially) when neither continuation below is waiting —
-        // so a silent early finalize (the confirmed root cause of the "camera.mp4 is
-        // always ~0.3s" bug) can never hide again. Includes the file's byte size, which is
-        // a much clearer "something is wrong" signal than duration for a movie fragment
-        // that may not even have a fully-written moov atom yet.
-        let stopWasRequested = withLockedState { $0.stopWasRequested }
-        let byteSize = (try? FileManager.default.attributesOfItem(atPath: outputFileURL.path)[.size] as? Int) ?? nil
-        FileLog.log("""
-            CameraTrackRecorderLive.fileOutput.didFinishRecordingTo: url=\(outputFileURL.lastPathComponent) \
-            bytes=\(byteSize.map(String.init) ?? "nil") error=\(String(describing: error)) \
-            stopWasRequested=\(stopWasRequested)
-            """)
-
-        // If recording never actually started, AVFoundation only calls this delegate method
-        // (with an error) — didStartRecordingTo never fires. Resume startContinuation first
-        // so start() doesn't hang forever; stopContinuation is nil in that case anyway.
-        let startContinuation = withLockedState { state -> CheckedContinuation<Void, Error>? in
-            let taken = state.startContinuation
-            state.startContinuation = nil
-            return taken
-        }
-        if let startContinuation {
-            let mapped = error.map { RecordingError.writerFailed($0.localizedDescription) }
-                ?? RecordingError.writerFailed("recording did not start")
-            startContinuation.resume(throwing: mapped)
-            return
-        }
-
-        let stopContinuation = withLockedState { state -> CheckedContinuation<Void, Error>? in
-            let taken = state.stopContinuation
-            state.stopContinuation = nil
-            return taken
-        }
-        if let stopContinuation {
-            if let error, !isSuccessfulFinish(error) {
-                stopContinuation.resume(throwing: RecordingError.writerFailed(error.localizedDescription))
-            } else {
-                stopContinuation.resume()
-            }
-            return
-        }
-
-        // Neither continuation was set: the movie output finalized entirely on its own,
-        // without `stop()` ever being called. Confirmed root cause of the
-        // background-toggle-kills-recording bug: a live repro showed THIS firing right after
-        // `performCycleBackground`, `stopWasRequested=false`, with
-        // `AVErrorRecordingSuccessfullyFinishedKey == true` (AVFoundation's documented
-        // "benign" case) — the file itself was complete, but the RECORDING the user asked
-        // for was NOT: it lost everything from that point on. An unrequested finalize is
-        // ALWAYS an anomaly worth surfacing loudly, even when AVFoundation calls it
-        // "successful" — this no longer swallows that case as silent success. Every branch
-        // below also tries to keep the take alive by restarting into a continuation file.
-        if !stopWasRequested {
-            if let error, !isSuccessfulFinish(error) {
-                FileLog.log("CameraTrackRecorderLive.fileOutput: ANOMALY — camera recording ended unexpectedly: \(String(describing: error))")
-                withLockedState { $0.unexpectedFinishError = error }
-            } else if error == nil {
-                FileLog.log("CameraTrackRecorderLive.fileOutput: ANOMALY — camera recording ended unexpectedly with no error — treating as failure")
-                withLockedState { $0.unexpectedFinishError = RecordingError.writerFailed("recording ended unexpectedly") }
-            } else {
-                FileLog.log("""
-                    CameraTrackRecorderLive.fileOutput: ANOMALY — recording finalized itself \
-                    without stop() being called (AVFoundation reports this file as complete, \
-                    but the take was cut short); attempting a continuation recording
-                    """)
-            }
-            attemptAnomalyRestart(after: error)
-        }
+    private func report(_ chunk: TrackChunk) { currentReporter()?(chunk) }
+    private func currentHealthReporter() -> (@Sendable (CaptureHealthEvent) -> Void)? {
+        healthReporterLock.lock(); defer { healthReporterLock.unlock() }
+        return healthReporter
     }
-
-    /// Best-effort self-heal for an unrequested mid-recording finalize (see
-    /// `fileOutput(_:didFinishRecordingTo:...)`'s doc comment): if the shared hub session is
-    /// still running, ask it for its (still-attached, reusable) movie output and start a
-    /// FRESH `startRecording(to:)` into a continuation file, so the take keeps capturing
-    /// rather than silently ending. This does not (and cannot) recover the gap between the
-    /// unexpected finalize and this restart, and does not stitch the continuation file back
-    /// together with the original — that stitching is left to the editor/export pipeline,
-    /// which already has to reason about multiple clips. If the hub isn't running, or
-    /// re-attaching fails, this just logs loudly and gives up — `stop()` still surfaces
-    /// `unexpectedFinishError` (when set) as a thrown error either way.
-    private func attemptAnomalyRestart(after error: Error?) {
-        if let error, isDiskFull(error) {
-            FileLog.log("CameraTrackRecorderLive.attemptAnomalyRestart: disk full, not retrying")
-            return
-        }
-        guard let originalOutputURL = withLockedState({ $0.originalOutputURL }) else {
-            FileLog.log("CameraTrackRecorderLive.attemptAnomalyRestart: no original output URL recorded, cannot continue")
-            return
-        }
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            guard CameraSessionHubLive.shared.isRunning else {
-                FileLog.log("CameraTrackRecorderLive.attemptAnomalyRestart: hub session no longer running, giving up")
-                return
-            }
-            guard let output = await CameraSessionHubLive.shared.attachMovieOutput() else {
-                FileLog.log("CameraTrackRecorderLive.attemptAnomalyRestart: no movie output available, giving up")
-                return
-            }
-            guard !output.isRecording else {
-                // Already recording again (e.g. a legitimate `stop()`/restart raced this) —
-                // nothing to do.
-                return
-            }
-            let decision = self.withLockedState { state -> CameraRestartDecision in
-                let decision = CameraRestartPolicy.decide(attemptsSoFar: state.continuationAttempt)
-                if case .attempt = decision {
-                    state.continuationAttempt += 1
-                }
-                return decision
-            }
-            let attempt: Int
-            switch decision {
-            case .attempt(let number):
-                attempt = number
-            case .giveUp:
-                FileLog.log("CameraTrackRecorderLive.attemptAnomalyRestart: restart budget spent, giving up")
-                return
-            }
-            let continuationURL = RecordingContinuation.continuationURL(for: originalOutputURL, attempt: attempt)
-            try? FileManager.default.removeItem(at: continuationURL)
-            self.movieOutput = output
-            FileLog.log("CameraTrackRecorderLive.attemptAnomalyRestart: restarting into \(continuationURL.lastPathComponent)")
-            output.startRecording(to: continuationURL, recordingDelegate: self)
-        }
+    private func reportHealth(_ event: CaptureHealthEvent) { currentHealthReporter()?(event) }
+    private func recordFailure(_ message: String) {
+        stateLock.lock()
+        if state.recordingWarning == nil { state.recordingWarning = message }
+        stateLock.unlock()
     }
-
-    /// Safety net for the camera's live anchor (stamped in `fileOutput(_:didStartRecordingTo:
-    /// from:)` above from `didStartRecordingTo` — AVFoundation's documented "first data
-    /// written" signal, the best PER-FRAME signal this recorder has). Even that signal can
-    /// still land measurably before the actual first sample landed in the file — a live
-    /// repro (`20260812-145046.qreataproj`, a clean/simultaneous stop) measured camera.mp4
-    /// 4.29s SHORTER than its live anchor implied. Deliberately does NOT overwrite
-    /// `startedAtHostTime` (unlike `MicTrackRecorderLive.stop()`'s mandatory correction —
-    /// see its doc comment for why the mic case is different): a mid-recording anomaly
-    /// restart (`attemptAnomalyRestart`) can leave `originalOutputURL`'s file shorter than
-    /// the live anchor for entirely legitimate reasons unrelated to anchor accuracy, so
-    /// blindly trusting `stopHostTime - fileDuration` here could make a CORRECT anchor
-    /// worse. This only LOGS the discrepancy loudly, so a bad camera anchor can always be
-    /// spotted from `qreata.log` (or `RecordingSession.stop()`'s own automatic sync-check —
-    /// see its doc comment) instead of only surfacing as a silent freeze/drift in the editor.
-    private func logAnchorCrossCheck(outputURL: URL, stopHostTime: Double) async {
-        guard let claimedAnchor = startedAtHostTime else { return }
-        guard let fileDuration = await MediaDurationProbe.duration(at: outputURL) else {
-            FileLog.log("CameraTrackRecorderLive.stop: could not probe camera.mp4 duration for anchor cross-check")
-            return
-        }
-        let correction = AnchorCorrection.correct(claimedAnchor: claimedAnchor, stopHostTime: stopHostTime,
-                                                   fileDurationSeconds: fileDuration)
-        FileLog.log(String(format: """
-            CameraTrackRecorderLive.stop: anchor cross-check — live=%.6f post-hoc estimate=%.6f \
-            delta=%+.3fs (stopHostTime=%.6f fileDuration=%.3fs)%@
-            """, claimedAnchor, correction.correctedAnchor, correction.deltaSeconds,
-            stopHostTime, fileDuration, abs(correction.deltaSeconds) > 0.05 ? " — MISMATCH, camera anchor may be inaccurate" : ""))
+    private func chunkURL(base: URL, sequence: Int) -> URL {
+        guard sequence > 0 else { return base }
+        let stem = base.deletingPathExtension().lastPathComponent
+        return base.deletingLastPathComponent().appendingPathComponent(
+            "\(stem)-chunk-\(String(format: "%04d", sequence)).\(base.pathExtension)"
+        )
     }
-
-    /// `didFinishRecordingTo` can report a non-nil `error` even when the file is complete
-    /// and usable — e.g. `AVErrorMaximumDurationReached` or other benign stop reasons. Per
-    /// AVFoundation's documented contract, `AVErrorRecordingSuccessfullyFinishedKey` in the
-    /// error's `userInfo` tells us which case it is.
-    private func isSuccessfulFinish(_ error: Error) -> Bool {
-        let nsError = error as NSError
-        return (nsError.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool) ?? false
-    }
-
-    private func isDiskFull(_ error: Error) -> Bool {
-        let nsError = error as NSError
-        return nsError.domain == AVFoundationErrorDomain && nsError.code == AVError.diskFull.rawValue
+    private func seconds(_ time: CMTime?) -> Double? {
+        guard let time, time.isValid else { return nil }
+        let value = CMTimeGetSeconds(time)
+        return value.isFinite ? value : nil
     }
 }
 
-enum CameraRestartDecision: Equatable {
-    case attempt(number: Int)
-    case giveUp
+enum CameraChunkRotationPolicy {
+    static let targetDurationSeconds = 5.0
+    static func shouldRotate(chunkStartPTS: CMTime?, incomingPTS: CMTime,
+                             targetDurationSeconds: Double = targetDurationSeconds) -> Bool {
+        guard let chunkStartPTS, incomingPTS.isValid, chunkStartPTS.isValid else { return false }
+        return CMTimeGetSeconds(CMTimeSubtract(incomingPTS, chunkStartPTS)) >= targetDurationSeconds
+    }
 }
 
+/// Removes only paused source time.  The natural interval after the final pre-pause frame
+/// remains in the stream so the first resumed frame is strictly later, not a duplicate PTS.
+func cameraPauseRebasedOffset(existingOffset: CMTime, lastRawPTS: CMTime,
+                              lastSampleDuration: CMTime?, resumedRawPTS: CMTime) -> CMTime {
+    guard lastRawPTS.isValid, resumedRawPTS.isValid else { return existingOffset }
+    let naturalInterval = lastSampleDuration
+        .flatMap { $0.isValid && CMTimeCompare($0, .zero) > 0 ? $0 : nil } ?? .zero
+    let elapsed = CMTimeSubtract(resumedRawPTS, lastRawPTS)
+    let candidateGap = CMTimeSubtract(elapsed, naturalInterval)
+    let pausedGap = CMTimeCompare(candidateGap, .zero) > 0 ? candidateGap : .zero
+    return CMTimeAdd(existingOffset, pausedGap)
+}
+
+private func shifted(_ sampleBuffer: CMSampleBuffer, by offset: CMTime) -> CMSampleBuffer? {
+    var timing = CMSampleTimingInfo()
+    guard CMSampleBufferGetSampleTimingInfo(sampleBuffer, at: 0, timingInfoOut: &timing) == noErr else { return nil }
+    timing.presentationTimeStamp = CMTimeSubtract(timing.presentationTimeStamp, offset)
+    if timing.decodeTimeStamp.isValid { timing.decodeTimeStamp = CMTimeSubtract(timing.decodeTimeStamp, offset) }
+    var result: CMSampleBuffer?
+    guard CMSampleBufferCreateCopyWithNewTiming(allocator: kCFAllocatorDefault, sampleBuffer: sampleBuffer,
+                                                sampleTimingEntryCount: 1, sampleTimingArray: &timing,
+                                                sampleBufferOut: &result) == noErr else { return nil }
+    return result
+}
+
+// Compatibility for existing pure restart-policy tests. Rolling writers isolate failures to
+// a sealed chunk and no longer restart the whole camera output.
+enum CameraRestartDecision: Equatable { case attempt(number: Int); case giveUp }
 enum CameraRestartPolicy {
     static let maximumAttempts = 1
-
     static func decide(attemptsSoFar: Int) -> CameraRestartDecision {
-        guard attemptsSoFar < maximumAttempts else { return .giveUp }
-        return .attempt(number: attemptsSoFar + 1)
-    }
-}
-
-/// Pure filename math for `CameraTrackRecorderLive.attemptAnomalyRestart` — no I/O, no
-/// AVFoundation, so it's unit-testable on its own. `camera.mp4` + attempt 1 →
-/// `camera-continued-1.mp4`, attempt 2 → `camera-continued-2.mp4`, etc., so repeated
-/// anomalies in the same take never collide on the same filename.
-enum RecordingContinuation {
-    static func continuationURL(for baseURL: URL, attempt: Int) -> URL {
-        let ext = baseURL.pathExtension
-        let base = baseURL.deletingPathExtension().lastPathComponent
-        let dir = baseURL.deletingLastPathComponent()
-        let name = ext.isEmpty ? "\(base)-continued-\(attempt)" : "\(base)-continued-\(attempt).\(ext)"
-        return dir.appendingPathComponent(name)
+        attemptsSoFar < maximumAttempts ? .attempt(number: attemptsSoFar + 1) : .giveUp
     }
 }

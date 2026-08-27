@@ -38,21 +38,38 @@ enum SelfPreviewAuthorization: Equatable {
 struct SelfPreviewLifecycle: Equatable {
     private(set) var generation = 0
     private var shouldStopSupersededStart = false
+    private var ownsHubClaim = false
 
     mutating func beginStart() -> Int {
         generation += 1
         shouldStopSupersededStart = false
+        ownsHubClaim = true
         return generation
     }
 
-    mutating func releaseForRecording() {
+    /// Invalidates an idle-preview start and returns whether that preview still owned the
+    /// hub's frame-handler slot. Repeated handoff notifications are expected from SwiftUI
+    /// phase/onDisappear updates; only the first one may clear the slot, because after that
+    /// it belongs to `CameraTrackRecorderLive`.
+    @discardableResult
+    mutating func releaseForRecording() -> Bool {
+        let hadClaim = ownsHubClaim
         generation += 1
         shouldStopSupersededStart = false
+        ownsHubClaim = false
+        return hadClaim
     }
 
-    mutating func stop() {
+    /// Invalidates an idle-preview start and returns whether physical hub teardown still
+    /// belongs to this controller. Once recording has taken the claim, a late SwiftUI
+    /// `onDisappear` must not stop or disconnect the recording session.
+    @discardableResult
+    mutating func stop() -> Bool {
+        let hadClaim = ownsHubClaim
         generation += 1
         shouldStopSupersededStart = true
+        ownsHubClaim = false
+        return hadClaim
     }
 
     func shouldTearDown(completedStartGeneration: Int) -> Bool {
@@ -265,11 +282,15 @@ final class SelfPreviewController: ObservableObject {
     /// consumer owns the hub's single frame slot.
     func releaseForRecording() {
         FileLog.log("SelfPreviewController.releaseForRecording: called (isRunning=\(isRunning))")
-        lifecycle.releaseForRecording()
+        let hadHubClaim = lifecycle.releaseForRecording()
         isRunning = false
         currentDeviceID = nil
         compositedFrame = nil
-        CameraSessionHubLive.shared.frameHandler = nil
+        if hadHubClaim {
+            CameraSessionHubLive.shared.frameHandler = nil
+        } else {
+            FileLog.log("SelfPreviewController.releaseForRecording: no preview claim; preserving recording frame handler")
+        }
     }
 
     /// Fully stops AND releases the physical camera device — used when the launcher panel
@@ -281,10 +302,14 @@ final class SelfPreviewController: ObservableObject {
     /// it — no double-teardown, no deadlock.
     func stop() async {
         FileLog.log("SelfPreviewController.stop: called (isRunning=\(isRunning))")
-        lifecycle.stop()
+        let hadHubClaim = lifecycle.stop()
         isRunning = false
         currentDeviceID = nil
         compositedFrame = nil
+        guard hadHubClaim else {
+            FileLog.log("SelfPreviewController.stop: no preview claim; preserving recording session")
+            return
+        }
         CameraSessionHubLive.shared.frameHandler = nil
         await CameraSessionHubLive.shared.stop()
     }

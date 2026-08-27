@@ -106,7 +106,7 @@ final class LoopbackServer: @unchecked Sendable {
     }
 
     private func respond(on connection: NWConnection) {
-        let bodyText = "Готово! Вернитесь в Qreata."
+        let bodyText = QreataL10n.tr("drive.oauthDone")
         let body = "<html><body><p>\(bodyText)</p></body></html>"
         let response = "HTTP/1.1 200 OK\r\n"
             + "Content-Type: text/html; charset=utf-8\r\n"

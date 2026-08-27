@@ -966,10 +966,10 @@ final class CameraPreviewWindowController {
 
     private func performCancelWithConfirm() {
         let alert = NSAlert()
-        alert.messageText = "Удалить запись?"
+        alert.messageText = QreataL10n.tr("recording.deleteQuestion")
         alert.alertStyle = .warning
-        alert.addButton(withTitle: "Удалить")
-        alert.addButton(withTitle: "Оставить")
+        alert.addButton(withTitle: QreataL10n.tr("library.delete"))
+        alert.addButton(withTitle: QreataL10n.tr("recording.keep"))
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         guard let viewModel else { return }
@@ -984,11 +984,11 @@ final class CameraPreviewWindowController {
     /// cancelling, so it gets the same guard against an accidental click.
     private func performRestartWithConfirm() {
         let alert = NSAlert()
-        alert.messageText = "Начать запись заново?"
-        alert.informativeText = "Текущая запись будет удалена."
+        alert.messageText = QreataL10n.tr("recording.restartQuestion")
+        alert.informativeText = QreataL10n.tr("recording.restartMessage")
         alert.alertStyle = .warning
-        alert.addButton(withTitle: "Начать заново")
-        alert.addButton(withTitle: "Отмена")
+        alert.addButton(withTitle: QreataL10n.tr("recording.restart"))
+        alert.addButton(withTitle: QreataL10n.tr("settings.cancel"))
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         guard let viewModel else { return }
@@ -1073,42 +1073,52 @@ private struct RecordingPillView: View {
     /// (`CameraPreviewWindowController.layoutPanel()`), so here it only needs to lay itself
     /// out to its natural content size — nothing clips it anymore.
     var body: some View {
-        HStack(spacing: 10) {
-            Text(formattedElapsed)
-                .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                .monospacedDigit()
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 10) {
+                Text(formattedElapsed)
+                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
 
-            Rectangle()
-                .fill(Color(hex: "#94A3B8").opacity(0.20))
-                .frame(width: 1, height: 18)
+                Rectangle()
+                    .fill(Color(hex: "#94A3B8").opacity(0.20))
+                    .frame(width: 1, height: 18)
 
-            Button(action: togglePause) {
-                iconTapTarget(systemName: viewModel.isPaused ? "play.fill" : "pause.fill")
-            }
-            .buttonStyle(.plain)
-            .help(viewModel.isPaused ? "Продолжить" : "Пауза")
-
-            StopButton(action: onStop)
-                .help("Стоп")
-
-            Button(action: onRestart) {
-                iconTapTarget(systemName: "arrow.triangle.2.circlepath")
-            }
-            .buttonStyle(.plain)
-            .help("Перезапуск")
-
-            Button(action: onCancel) {
-                iconTapTarget(systemName: "trash")
-            }
-            .buttonStyle(.plain)
-            .help("Отмена")
-
-            if let onOpenBackgroundPicker {
-                Button(action: onOpenBackgroundPicker) {
-                    iconTapTarget(systemName: "person.and.background.dotted")
+                Button(action: togglePause) {
+                    iconTapTarget(systemName: viewModel.isPaused ? "play.fill" : "pause.fill")
                 }
                 .buttonStyle(.plain)
-                .help("Фон камеры: \(backgroundLabelText)")
+                .help(viewModel.isPaused ? QreataL10n.tr("editor.resume") : QreataL10n.tr("editor.pause"))
+
+                StopButton(action: onStop)
+                    .help(QreataL10n.tr("recording.stop"))
+
+                Button(action: onRestart) {
+                    iconTapTarget(systemName: "arrow.triangle.2.circlepath")
+                }
+                .buttonStyle(.plain)
+                .help(QreataL10n.tr("recording.restart"))
+
+                Button(action: onCancel) {
+                    iconTapTarget(systemName: "trash")
+                }
+                .buttonStyle(.plain)
+                .help(QreataL10n.tr("settings.cancel"))
+
+                if let onOpenBackgroundPicker {
+                    Button(action: onOpenBackgroundPicker) {
+                        iconTapTarget(systemName: "person.and.background.dotted")
+                    }
+                    .buttonStyle(.plain)
+                    .help(QreataL10n.format("recording.cameraBackground", backgroundLabelText))
+                }
+            }
+
+            if let warning = viewModel.activeCaptureHealthMessage {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Color(hex: "#FBBF24"))
+                    .lineLimit(1)
+                    .help(warning)
             }
         }
         // Flat dark pill per the app's design canon (apps/web/app/globals.css): no
@@ -1116,7 +1126,8 @@ private struct RecordingPillView: View {
         // that radius), 1px hairline border at white 10%.
         .foregroundStyle(Color.white.opacity(0.92))
         .padding(.horizontal, 10)
-        .frame(height: 40)
+        .padding(.vertical, viewModel.activeCaptureHealthMessage == nil ? 0 : 4)
+        .frame(minHeight: 40)
         .fixedSize()
         .background(
             Capsule()
@@ -1167,9 +1178,9 @@ private struct RecordingPillView: View {
 
     private var backgroundLabelText: String {
         switch viewModel.cameraBackground {
-        case .none: "Нет"
-        case .blur: "Размытие"
-        case .color: "Цвет"
+        case .none: QreataL10n.tr("effects.none")
+        case .blur: QreataL10n.tr("effects.blur")
+        case .color: QreataL10n.tr("effects.color")
         }
     }
 
@@ -1208,21 +1219,21 @@ private struct BackgroundPickerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Фон камеры")
+            Text(QreataL10n.tr("launcher.cameraBackground"))
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Theme.Launcher.textMuted)
 
             VStack(spacing: 6) {
-                PickerOptionRow(title: "Без фона", isSelected: current == nil) {
+                PickerOptionRow(title: QreataL10n.tr("effects.noBackground"), isSelected: current == nil) {
                     onSelect(nil)
                 }
-                PickerOptionRow(title: "Размытие", isSelected: isBlur) {
+                PickerOptionRow(title: QreataL10n.tr("effects.blur"), isSelected: isBlur) {
                     onSelect(.blur(intensity: Self.defaultBlurIntensity))
                 }
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("Цвет")
+                Text(QreataL10n.tr("effects.color"))
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Theme.Launcher.textMuted)
                 HStack(spacing: 10) {

@@ -46,6 +46,11 @@ public struct ProjectManifest: Codable, Equatable {
     /// before this field existed, both of which decode the same way.
     public var screenContinuations: [ScreenContinuation]?
 
+    /// Crash-safe media chunks keyed by source role.  This is additive to the original
+    /// single-file fields above: an absent key retains the v1 package contract exactly,
+    /// while a present role opts that track into the session-time chunk resolver.
+    public var mediaTracks: [MediaTrackDescriptor]?
+
     /// User-chosen recording name shown in the library; additive-optional — `nil` for
     /// every manifest written before renaming existed, and for any recording the user
     /// hasn't renamed yet, in which case the library falls back to a date-derived title.
@@ -57,6 +62,7 @@ public struct ProjectManifest: Codable, Equatable {
                 screenStartHostTime: Double? = nil, cameraStartHostTime: Double? = nil,
                 micStartHostTime: Double? = nil, sessionStartHostTime: Double? = nil,
                 screenContinuations: [ScreenContinuation]? = nil,
+                mediaTracks: [MediaTrackDescriptor]? = nil,
                 displayName: String? = nil) {
         self.version = version
         self.createdAt = createdAt
@@ -73,6 +79,7 @@ public struct ProjectManifest: Codable, Equatable {
         self.micStartHostTime = micStartHostTime
         self.sessionStartHostTime = sessionStartHostTime
         self.screenContinuations = screenContinuations
+        self.mediaTracks = mediaTracks
         self.displayName = displayName
     }
 
@@ -96,5 +103,15 @@ public struct ProjectManifest: Codable, Equatable {
                         micStartHostTime: micStartHostTime,
                         sessionStartHostTime: sessionStartHostTime,
                         screenContinuations: screenContinuations.isEmpty ? nil : screenContinuations)
+    }
+
+    /// The raw descriptors for a role.  Callers that need only usable media should use
+    /// `TrackTimeResolver`, which filters unsealed/malformed chunks and preserves gaps.
+    public func mediaChunks(for role: MediaTrackRole) -> [MediaChunkDescriptor] {
+        mediaTracks?.first(where: { $0.role == role })?.chunks ?? []
+    }
+
+    public func hasChunkTimeline(for role: MediaTrackRole) -> Bool {
+        !mediaChunks(for: role).isEmpty
     }
 }

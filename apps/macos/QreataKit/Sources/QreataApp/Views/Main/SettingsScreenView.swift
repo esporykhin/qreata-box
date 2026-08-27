@@ -15,6 +15,7 @@ struct SettingsScreenView: View {
 
     @State private var recordingsDirectory: URL?
     @State private var countdownSeconds: Int
+    @State private var appLanguage: AppLanguage
     @State private var showDeactivateConfirm = false
 
     init(settings: AppSettings, licenseController: LicenseController,
@@ -25,10 +26,11 @@ struct SettingsScreenView: View {
         self.onOpenLicenseSheet = onOpenLicenseSheet
         _recordingsDirectory = State(initialValue: settings.recordingsDirectory)
         _countdownSeconds = State(initialValue: settings.countdownSeconds)
+        _appLanguage = State(initialValue: settings.appLanguage)
     }
 
     var body: some View {
-        ScreenPageContainer(title: "Настройки") {
+        ScreenPageContainer(title: QreataL10n.tr("settings.title")) {
             generalSection
             licenseSection
         }
@@ -37,18 +39,20 @@ struct SettingsScreenView: View {
     // MARK: - Общие
 
     private var generalSection: some View {
-        ScreenSectionCard(title: "Общие") {
+        ScreenSectionCard(title: QreataL10n.tr("settings.general")) {
             VStack(alignment: .leading, spacing: Theme.Spacing.md) {
                 recordingsDirectoryRow
                 Theme.Light.separator
                 countdownRow
+                Theme.Light.separator
+                languageRow
             }
         }
     }
 
     private var recordingsDirectoryRow: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
-            Text("Папка записей")
+            Text(QreataL10n.tr("settings.recordingsFolder"))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Theme.Light.textPrimary)
             HStack(spacing: Theme.Spacing.sm) {
@@ -58,11 +62,11 @@ struct SettingsScreenView: View {
                     .truncationMode(.middle)
                     .foregroundStyle(Theme.Light.textMuted)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Button("Изменить…", action: chooseDirectory)
+                Button(QreataL10n.tr("settings.change"), action: chooseDirectory)
                     .buttonStyle(.qreataSecondary)
                     .fixedSize()
                 if recordingsDirectory != nil {
-                    Button("Сбросить", action: resetDirectory)
+                    Button(QreataL10n.tr("settings.reset"), action: resetDirectory)
                         .buttonStyle(.qreataSecondary)
                         .fixedSize()
                 }
@@ -72,19 +76,39 @@ struct SettingsScreenView: View {
 
     private var countdownRow: some View {
         HStack {
-            Text("Отсчёт перед записью")
+            Text(QreataL10n.tr("settings.countdown"))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Theme.Light.textPrimary)
             Spacer()
             Picker("", selection: $countdownSeconds) {
-                Text("Выкл").tag(0)
-                Text("3 сек").tag(3)
-                Text("5 сек").tag(5)
+                Text(QreataL10n.tr("settings.off")).tag(0)
+                Text(QreataL10n.format("settings.seconds", 3)).tag(3)
+                Text(QreataL10n.format("settings.seconds", 5)).tag(5)
             }
             .labelsHidden()
             .frame(width: 120)
             .onChange(of: countdownSeconds) { _, newValue in
                 settings.countdownSeconds = newValue
+            }
+        }
+    }
+
+    private var languageRow: some View {
+        HStack {
+            Text(QreataL10n.tr("settings.language"))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Theme.Light.textPrimary)
+            Spacer()
+            Picker("", selection: $appLanguage) {
+                ForEach(AppLanguage.allCases, id: \.self) { language in
+                    Text(language.title).tag(language)
+                }
+            }
+            .labelsHidden()
+            .frame(width: 170)
+            .onChange(of: appLanguage) { _, newValue in
+                settings.appLanguage = newValue
+                NotificationCenter.default.post(name: QreataL10n.languageDidChangeNotification, object: nil)
             }
         }
     }
@@ -116,10 +140,10 @@ struct SettingsScreenView: View {
     // MARK: - Лицензия
 
     private var licenseSection: some View {
-        ScreenSectionCard(title: "Лицензия") {
+        ScreenSectionCard(title: QreataL10n.tr("settings.license")) {
             VStack(alignment: .leading, spacing: Theme.Spacing.md) {
                 VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
-                    Text("Статус")
+                    Text(QreataL10n.tr("settings.status"))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Theme.Light.textPrimary)
                     Text(licenseStatusText)
@@ -129,7 +153,7 @@ struct SettingsScreenView: View {
                 if let masked = licenseController.maskedStoredKey() {
                     Theme.Light.separator
                     VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
-                        Text("Ключ")
+                        Text(QreataL10n.tr("settings.key"))
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(Theme.Light.textPrimary)
                         Text(masked)
@@ -140,7 +164,7 @@ struct SettingsScreenView: View {
                 if case .licensed(let email) = licenseController.state {
                     Theme.Light.separator
                     VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
-                        Text("Email")
+                        Text(QreataL10n.tr("settings.email"))
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(Theme.Light.textPrimary)
                         Text(email)
@@ -152,21 +176,21 @@ struct SettingsScreenView: View {
                 Theme.Light.separator
 
                 if case .licensed = licenseController.state {
-                    Button("Деактивировать", role: .destructive) {
+                    Button(QreataL10n.tr("settings.deactivate"), role: .destructive) {
                         showDeactivateConfirm = true
                     }
                     .buttonStyle(.qreataSecondary)
                     .fixedSize()
-                    .confirmationDialog("Деактивировать лицензию?", isPresented: $showDeactivateConfirm) {
-                        Button("Деактивировать", role: .destructive) {
+                    .confirmationDialog(QreataL10n.tr("settings.deactivateQuestion"), isPresented: $showDeactivateConfirm) {
+                        Button(QreataL10n.tr("settings.deactivate"), role: .destructive) {
                             licenseController.deactivate()
                         }
-                        Button("Отмена", role: .cancel) {}
+                        Button(QreataL10n.tr("settings.cancel"), role: .cancel) {}
                     } message: {
-                        Text("Qreata вернётся в режим триала на этом Mac.")
+                        Text(QreataL10n.tr("settings.deactivateMessage"))
                     }
                 } else {
-                    Button("Ввести ключ…", action: onOpenLicenseSheet)
+                    Button(QreataL10n.tr("settings.enterKey"), action: onOpenLicenseSheet)
                         .buttonStyle(.qreataPrimary)
                         .fixedSize()
                 }
@@ -177,11 +201,11 @@ struct SettingsScreenView: View {
     private var licenseStatusText: String {
         switch licenseController.state {
         case .trial(let daysLeft):
-            return "Триал: осталось \(daysLeft) дн."
+            return QreataL10n.format("settings.trialDays", daysLeft)
         case .expired:
-            return "Триал истёк"
+            return QreataL10n.tr("settings.trialExpired")
         case .licensed:
-            return "Лицензия активна"
+            return QreataL10n.tr("settings.licenseActive")
         }
     }
 }

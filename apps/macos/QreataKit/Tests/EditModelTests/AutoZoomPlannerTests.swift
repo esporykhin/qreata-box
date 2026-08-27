@@ -105,6 +105,11 @@ final class AutoZoomPlannerTests: XCTestCase {
         XCTAssertEqual(result, existing)
     }
 
+    func testRecognizesOnlyPlannerOwnedRegions() {
+        XCTAssertTrue(AutoZoomPlanner.isAutomaticallyGenerated(zoom(id: "auto-zoom-4", start: 1, end: 3)))
+        XCTAssertFalse(AutoZoomPlanner.isAutomaticallyGenerated(zoom(id: "manual", start: 1, end: 3)))
+    }
+
     func testInvalidCoordinatesAreIgnoredOrClamped() throws {
         let timeline = CursorTimeline(events: [
             CursorEvent(t: .nan, x: 0.5, y: 0.5, type: .down),

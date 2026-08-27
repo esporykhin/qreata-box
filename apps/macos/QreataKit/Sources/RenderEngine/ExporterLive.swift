@@ -30,9 +30,24 @@ public final class Exporter {
     public func export(_ request: ExportRequest, progress: @escaping (Double) -> Void) async throws {
         let renderPlan = RenderPlan(state: request.state, manifest: request.manifest)
         let backgroundSpec = BackgroundSpec.parse(request.state.background, projectURL: request.projectURL)
-        let screenURL = request.projectURL.appendingPathComponent(request.manifest.screenFile)
-        let cameraURL = request.manifest.cameraFile.map { request.projectURL.appendingPathComponent($0) }
-        let micURL = request.manifest.micFile.map { request.projectURL.appendingPathComponent($0) }
+        guard let screenAsset = try await MediaAssetBuilderLive.build(projectURL: request.projectURL,
+                                                                       manifest: request.manifest,
+                                                                       role: .screen,
+                                                                       legacyFile: request.manifest.screenFile) else {
+            throw RenderError.writerFailed("project has no screen source")
+        }
+        let cameraAsset = try await MediaAssetBuilderLive.build(projectURL: request.projectURL,
+                                                                 manifest: request.manifest,
+                                                                 role: .camera,
+                                                                 legacyFile: request.manifest.cameraFile)
+        let micAsset = try await MediaAssetBuilderLive.build(projectURL: request.projectURL,
+                                                              manifest: request.manifest,
+                                                              role: .microphone,
+                                                              legacyFile: request.manifest.micFile)
+        let separateSystemAudioAsset = try await MediaAssetBuilderLive.build(projectURL: request.projectURL,
+                                                                              manifest: request.manifest,
+                                                                              role: .systemAudio,
+                                                                              legacyFile: nil)
         // `RenderEngine` has no dependency on `Recorder` (where `ProjectStore` lives —
         // see `AudioMixBuilderLive`'s doc comment for the same rationale elsewhere in this
         // module), so this reads `cursor.json` directly rather than through it. Missing/
@@ -49,7 +64,7 @@ public final class Exporter {
 
         let videoURL = tempDirectory.appendingPathComponent("video.mp4")
         try await renderVideo(plan: renderPlan, state: request.state, background: backgroundSpec,
-                               screenURL: screenURL, cameraURL: cameraURL, cursorTimeline: cursorTimeline,
+                               screenAsset: screenAsset, cameraAsset: cameraAsset, cursorTimeline: cursorTimeline,
                                outputURL: videoURL, stageRange: stages.videoRange, progress: progress)
 
         guard let audioRange = stages.audioRange, let muxRange = stages.muxRange else {
@@ -61,7 +76,7 @@ public final class Exporter {
 
         try Task.checkCancellation()
         let audioURL = tempDirectory.appendingPathComponent("audio.m4a")
-        try await mixAudio(insertions: insertions, screenURL: screenURL, micURL: micURL,
+        try await mixAudio(insertions: insertions, screenAsset: separateSystemAudioAsset ?? screenAsset, micAsset: micAsset,
                             outputURL: audioURL, stageRange: audioRange, progress: progress)
 
         try Task.checkCancellation()
@@ -72,10 +87,10 @@ public final class Exporter {
     // MARK: - Stages
 
     private func renderVideo(plan: RenderPlan, state: EditState, background: BackgroundSpec,
-                              screenURL: URL, cameraURL: URL?, cursorTimeline: CursorTimeline, outputURL: URL,
+                              screenAsset: AVAsset, cameraAsset: AVAsset?, cursorTimeline: CursorTimeline, outputURL: URL,
                               stageRange: ClosedRange<Double>, progress: @escaping (Double) -> Void) async throws {
         try await RenderLoopLive.render(plan: plan, state: state, background: background,
-                                         screenURL: screenURL, cameraURL: cameraURL, cursorTimeline: cursorTimeline,
+                                         screenAsset: screenAsset, cameraAsset: cameraAsset, cursorTimeline: cursorTimeline,
                                          outputURL: outputURL,
                                          progress: { fraction in
             progress(ProgressMap.stage(fraction, into: stageRange))
@@ -94,9 +109,11 @@ public final class Exporter {
         return timeline
     }
 
-    private func mixAudio(insertions: [AudioInsertion], screenURL: URL, micURL: URL?, outputURL: URL,
+    private func mixAudio(insertions: [AudioInsertion], screenAsset: AVAsset, micAsset: AVAsset?, outputURL: URL,
                            stageRange: ClosedRange<Double>, progress: @escaping (Double) -> Void) async throws {
-        let composition = try await AudioMixBuilderLive.buildComposition(insertions: insertions, screenURL: screenURL, micURL: micURL)
+        let composition = try await AudioMixBuilderLive.buildComposition(insertions: insertions,
+                                                                          screenAsset: screenAsset,
+                                                                          micAsset: micAsset)
 
         guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetAppleM4A) else {
             throw RenderError.writerFailed("could not create audio export session")

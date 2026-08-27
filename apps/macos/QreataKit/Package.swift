@@ -3,6 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "QreataKit",
+    defaultLocalization: "en",
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "EditModel", targets: ["EditModel"]),
@@ -40,7 +41,8 @@ let package = Package(
                           ]),
         .target(name: "Licensing"),
         .target(name: "CloudUpload"),
-        .executableTarget(name: "QreataApp", dependencies: ["EditModel", "Recorder", "RenderEngine", "Transcription", "Licensing", "CloudUpload"]),
+        .executableTarget(name: "QreataApp", dependencies: ["EditModel", "Recorder", "RenderEngine", "Transcription", "Licensing", "CloudUpload"],
+                          resources: [.process("Resources")]),
         .executableTarget(name: "qreata-license", dependencies: ["Licensing"]),
         .testTarget(name: "EditModelTests", dependencies: ["EditModel"]),
         .testTarget(name: "RecorderTests", dependencies: ["Recorder", "EditModel"]),

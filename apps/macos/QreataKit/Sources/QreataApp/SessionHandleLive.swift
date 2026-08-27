@@ -9,9 +9,9 @@ import os
 
 /// Live `SessionHandle`: resolves the main display, builds the live track recorders
 /// (screen always, camera/mic per `configuration`), drives a `RecordingSession`, and
-/// polls the cursor at 60Hz — the same move-polling + click-monitor approach as
-/// `qreata-smoke`'s `record` command (`NSEvent.mouseLocation` needs no permission;
-/// clicks need Accessibility trust and are skipped when it isn't granted).
+/// polls the cursor at 60Hz. Accessibility grants a precise global click monitor; without
+/// it, a pressed-button edge sampler still records clicks, so click highlight and automatic
+/// zoom do not silently disappear from the resulting project.
 ///
 /// `Live`-suffixed: excluded from the coverage gate, thin IO wrapper over
 /// ScreenCaptureKit/AVFoundation/AppKit with no fake seam to unit test against.
@@ -26,7 +26,8 @@ public final class SessionHandleLive: SessionHandle {
     private let configuration: RecordingConfiguration
     private let cameraID: String?
     private let micID: String?
-    private let displayID: CGDirectDisplayID?
+    private let captureTarget: CaptureTarget?
+    private let capturePrivacyPolicy: CapturePrivacyPolicy
     /// Shows/hides the floating camera preview bubble — the SAME closure instance
     /// `RecorderViewModel` owns as `cameraPreviewPresenter` (wired through by
     /// `QreataApp`'s `sessionFactory`). Presenting now happens from inside `start()`
@@ -43,8 +44,15 @@ public final class SessionHandleLive: SessionHandle {
 
     private var session: RecordingSession?
     private var moveTimer: Timer?
+    private var healthTimer: Timer?
+    private var liveHealth: LiveCaptureHealth?
+    private var healthDestinationURL: URL?
+    private var healthSnapshotHandler: ((CaptureHealthSnapshot) -> Void)?
     private var clickMonitor: Any?
     private var camera: CameraTrackRecorderLive?
+    /// Geometry of the exact display selected for this recording. `NSEvent.mouseLocation`
+    /// is global desktop space, not necessarily the main display's space.
+    private var cursorCaptureGeometry: CursorCaptureGeometry?
 
     /// Held for the duration of a recording so macOS doesn't put the display/system to sleep
     /// mid-capture — the most likely reason the real incident's ScreenCaptureKit stream died
@@ -69,12 +77,18 @@ public final class SessionHandleLive: SessionHandle {
 
     public init(configuration: RecordingConfiguration, cameraID: String? = nil, micID: String? = nil,
                 displayID: CGDirectDisplayID? = nil,
+                captureTarget: CaptureTarget? = nil,
+                capturePrivacyPolicy: CapturePrivacyPolicy? = nil,
                 cameraPreviewPresenter: ((AVCaptureSession?) -> Void)? = nil,
                 cameraFrameSink: ((CVPixelBuffer) -> Void)? = nil) {
         self.configuration = configuration
         self.cameraID = cameraID
         self.micID = micID
-        self.displayID = displayID
+        // `displayID` is an old external initializer surface. If it is supplied, it is an
+        // explicit target and must obey strict no-fallback semantics too.
+        self.captureTarget = captureTarget ?? configuration.captureTarget ??
+            displayID.map { .display(CaptureDisplayTarget(displayID: $0)) }
+        self.capturePrivacyPolicy = capturePrivacyPolicy ?? configuration.capturePrivacyPolicy
         self.cameraPreviewPresenter = cameraPreviewPresenter
         self.cameraFrameSink = cameraFrameSink
     }
@@ -85,7 +99,7 @@ public final class SessionHandleLive: SessionHandle {
     /// tests.
     public func start(projectURL: URL, dimensions: Dimensions) async throws {
         Self.logger.info("start: begin")
-        FileLog.log("SessionHandleLive.start: begin camera=\(configuration.captureCamera) mic=\(configuration.captureMic) displayID=\(displayID.map(String.init) ?? "nil")")
+        FileLog.log("SessionHandleLive.start: begin camera=\(configuration.captureCamera) mic=\(configuration.captureMic) target=\(String(describing: captureTarget))")
 
         // Acquired before anything else so the system can't fall asleep partway through
         // display resolution/track startup either, not just during the recording itself.
@@ -102,25 +116,54 @@ public final class SessionHandleLive: SessionHandle {
         Self.logger.info("start: screen capture preflight OK")
         FileLog.log("SessionHandleLive.start: screen capture preflight OK")
 
-        let display: DisplayInfo
+        let captureSourceFactory = ScreenCaptureSourceFactory(target: captureTarget,
+                                                              privacy: capturePrivacyPolicy)
+        let captureSource: LiveCaptureSource
         do {
-            display = try await resolveDisplay()
+            // This first resolution provides source-aware output and cursor geometry. The
+            // screen recorder resolves the SAME factory again immediately before writer
+            // creation and on SCK restart, so this is not a stale authorization decision.
+            captureSource = try await captureSourceFactory.resolve()
         } catch {
             releasePowerAssertion()
-            logFailure("resolveDisplay", error)
+            logFailure("resolveCaptureSource", error)
             throw error
         }
-        Self.logger.info("start: display resolved id=\(display.displayID, privacy: .public)")
-        FileLog.log("SessionHandleLive.start: display resolved id=\(display.displayID) name=\(display.name) \(display.width)x\(display.height)")
+        cursorCaptureGeometry = CursorCaptureGeometry(frame: captureSource.cursorFrame.cgRect)
+        FileLog.log("SessionHandleLive.start: source resolved \(captureSource.widthInPoints)x\(captureSource.heightInPoints) cursor=\(captureSource.cursorFrame)")
 
-        let resolvedDimensions = configuration.dimensions(nativeWidth: display.width,
-                                                           nativeHeight: display.height,
-                                                           scaleFactor: display.scaleFactor)
-        let screen = ScreenTrackRecorderLive(display: display, configuration: configuration,
+        let resolvedDimensions = configuration.dimensions(nativeWidth: captureSource.widthInPoints,
+                                                           nativeHeight: captureSource.heightInPoints,
+                                                           scaleFactor: captureSource.backingScaleFactor)
+        let healthTracks: [CaptureTrack] = [.screen, .systemAudio]
+            + (configuration.captureCamera ? [.camera] : [])
+            + (configuration.captureMic ? [.microphone] : [])
+        let healthPolicy = CaptureHealthPolicy(screenBitrate: configuration.videoBitrate,
+                                               cameraBitrate: configuration.captureCamera ? 10_000_000 : nil,
+                                               microphoneBitrate: configuration.captureMic ? RecordingConfiguration.audioBitrate : nil,
+                                               systemAudioBitrate: RecordingConfiguration.audioBitrate)
+        do {
+            // This is deliberately before any `AVAssetWriter` construction. A critical
+            // destination volume produces an actionable localized error instead of a take
+            // that dies minutes later with an opaque writer failure.
+            try CaptureDiskSafety.preflight(destination: projectURL, tracks: healthTracks,
+                                            policy: healthPolicy)
+        } catch {
+            releasePowerAssertion()
+            logFailure("diskPreflight", error)
+            throw error
+        }
+        let liveHealth = LiveCaptureHealth(tracks: healthTracks, policy: healthPolicy)
+        let healthReporter: @Sendable (CaptureHealthEvent) -> Void = { event in
+            liveHealth.observe(event)
+        }
+        let screen = ScreenTrackRecorderLive(captureSourceFactory: captureSourceFactory, configuration: configuration,
                                              dimensions: resolvedDimensions)
+        screen.setHealthReporter(healthReporter)
         FileLog.log("SessionHandleLive.start: screen track initialized")
 
         let camera = configuration.captureCamera ? CameraTrackRecorderLive(deviceID: cameraID) : nil
+        camera?.setHealthReporter(healthReporter)
         self.camera = camera
         FileLog.log("SessionHandleLive.start: camera track \(camera == nil ? "skipped" : "initialized") deviceID=\(cameraID ?? "default")")
         // Wired here (before `session.start()`, i.e. before the camera track's own
@@ -133,10 +176,18 @@ public final class SessionHandleLive: SessionHandle {
             }
         }
         if let camera, let cameraFrameSink {
-            camera.previewFrameHandler = cameraFrameSink
+            camera.previewFrameHandler = { pixelBuffer in
+                // This callback is fed directly by AVCaptureVideoDataOutput and is the
+                // same frame the user can see in the floating bubble. Treat it as an
+                // independent source heartbeat so writer rotation/backpressure can never
+                // manufacture a "camera stopped" banner while live preview is moving.
+                healthReporter(.heartbeat(.camera))
+                cameraFrameSink(pixelBuffer)
+            }
         }
 
         let mic = configuration.captureMic ? MicTrackRecorderLive(deviceID: micID) : nil
+        mic?.setHealthReporter(healthReporter)
         FileLog.log("SessionHandleLive.start: mic track \(mic == nil ? "skipped" : "initialized") deviceID=\(micID ?? "default")")
 
         // `nil` (the common case — `cursorEnabled` defaults `true`) leaves the editor's
@@ -162,6 +213,8 @@ public final class SessionHandleLive: SessionHandle {
                                        initialCameraLayer: initialCameraLayer,
                                        initialCursorLayer: initialCursorLayer)
         self.session = session
+        self.liveHealth = liveHealth
+        self.healthDestinationURL = projectURL
 
         do {
             try await session.start(projectURL: projectURL, dimensions: resolvedDimensions)
@@ -170,11 +223,15 @@ public final class SessionHandleLive: SessionHandle {
             logFailure("session.start", error)
             self.session = nil
             self.camera = nil
+            self.liveHealth = nil
+            self.healthDestinationURL = nil
+            cursorCaptureGeometry = nil
             throw error
         }
         Self.logger.info("start: session started")
         FileLog.log("SessionHandleLive.start: session started OK")
         startCursorTracking(for: session)
+        startHealthPolling()
     }
 
     /// Checked (and, if needed, requested) *before* anything here touches
@@ -193,26 +250,16 @@ public final class SessionHandleLive: SessionHandle {
         throw RecordingError.permissionDenied("screen")
     }
 
-    /// Resolves the user-selected display (falling back to the main display if the
-    /// selection is `nil` or no longer present among the shareable displays).
-    private func resolveDisplay() async throws -> DisplayInfo {
-        guard let displayID else { return try await DisplayInfo.mainDisplay() }
-        let displays = try await DisplayInfo.allDisplays()
-        FileLog.log("SessionHandleLive.resolveDisplay: \(displays.count) display(s) resolved, chosen id=\(displayID)")
-        if let match = displays.first(where: { $0.displayID == displayID }) {
-            return match
-        }
-        FileLog.log("SessionHandleLive.resolveDisplay: chosen id=\(displayID) not found among resolved displays, falling back to main")
-        return try await DisplayInfo.mainDisplay()
-    }
-
     public func stop() async throws -> URL {
         Self.logger.info("stop: begin")
         FileLog.log("SessionHandleLive.stop: begin")
         stopCursorTracking()
+        stopHealthPolling()
         guard let session else {
             FileLog.log("SessionHandleLive.stop: no active session")
             releasePowerAssertion()
+            liveHealth = nil
+            healthDestinationURL = nil
             throw RecordingError.writerFailed("not started")
         }
         self.session = nil
@@ -227,9 +274,15 @@ public final class SessionHandleLive: SessionHandle {
                 FileLog.log("SessionHandleLive.stop: end OK url=\(url.path)")
             }
             releasePowerAssertion()
+            liveHealth = nil
+            healthDestinationURL = nil
+            cursorCaptureGeometry = nil
             return url
         } catch {
             releasePowerAssertion()
+            liveHealth = nil
+            healthDestinationURL = nil
+            cursorCaptureGeometry = nil
             logFailure("session.stop", error)
             throw error
         }
@@ -239,6 +292,7 @@ public final class SessionHandleLive: SessionHandle {
         Self.logger.info("cancel: begin")
         FileLog.log("SessionHandleLive.cancel: begin")
         stopCursorTracking()
+        stopHealthPolling()
         guard let session else {
             FileLog.log("SessionHandleLive.cancel: no active session")
             releasePowerAssertion()
@@ -247,6 +301,9 @@ public final class SessionHandleLive: SessionHandle {
         self.session = nil
         camera = nil
         await session.cancel()
+        liveHealth = nil
+        healthDestinationURL = nil
+        cursorCaptureGeometry = nil
         releasePowerAssertion()
         Self.logger.info("cancel: end")
         FileLog.log("SessionHandleLive.cancel: end")
@@ -306,6 +363,51 @@ public final class SessionHandleLive: SessionHandle {
         session?.updateCameraBackground(effect)
     }
 
+    public func setHealthSnapshotHandler(_ handler: @escaping (CaptureHealthSnapshot) -> Void) {
+        healthSnapshotHandler = handler
+        if let liveHealth {
+            let free = healthDestinationURL.flatMap(CaptureDiskSafety.availableImportantUsageBytes)
+            handler(liveHealth.tick(freeBytes: free))
+        }
+    }
+
+    private func startHealthPolling() {
+        // Starting/replacing the UI timer must not stop the newly-created monitor.
+        // `stopHealthPolling()` is the terminal session operation used by stop/cancel;
+        // calling it here used to mark every track `.stopped` before the first timer tick,
+        // after which all real media observations were correctly ignored as "late".
+        invalidateHealthTimer()
+        let tick = { [weak self] in
+            guard let self, let liveHealth = self.liveHealth else { return }
+            let free = self.healthDestinationURL.flatMap(CaptureDiskSafety.availableImportantUsageBytes)
+            let snapshot = liveHealth.tick(freeBytes: free)
+            if !snapshot.issueTransitions.isEmpty {
+                let transitions = snapshot.issueTransitions.map {
+                    "\($0.kind.rawValue):\($0.issue.id)"
+                }.joined(separator: ",")
+                let tracks = snapshot.tracks.map {
+                    "\($0.track.rawValue)=\($0.status.rawValue)/samples:\($0.sampleCount)"
+                }.joined(separator: ",")
+                FileLog.log("CaptureHealth: \(transitions) [\(tracks)]")
+            }
+            self.healthSnapshotHandler?(snapshot)
+        }
+        tick()
+        let timer = Timer(timeInterval: 0.5, repeats: true) { _ in tick() }
+        healthTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func stopHealthPolling() {
+        invalidateHealthTimer()
+        liveHealth?.stop()
+    }
+
+    private func invalidateHealthTimer() {
+        healthTimer?.invalidate()
+        healthTimer = nil
+    }
+
     public func feedCursorMove(t: Double, x: Double, y: Double) {
         session?.cursor.recordMove(t: t, x: x, y: y)
     }
@@ -314,22 +416,55 @@ public final class SessionHandleLive: SessionHandle {
         session?.cursor.recordClick(t: t, x: x, y: y, down: down)
     }
 
-    /// Moves are polled unconditionally at 60Hz — no permission needed and no reliance on
-    /// the global monitor actually firing. Clicks additionally need Accessibility trust.
+    /// Moves are polled at 60Hz. When Accessibility is available, clicks use the precise
+    /// global monitor; otherwise `NSEvent.pressedMouseButtons` supplies down/up edges from
+    /// that same polling loop. Both paths write the exact same normalized timeline that
+    /// preview and export consume.
     /// The closures below feed `session.cursor` directly (mirroring `qreata-smoke`'s
     /// `record` command) rather than routing through `self`'s actor-isolated methods, so
     /// they don't need to hop actor isolation from inside a `Timer`/event-monitor callback.
     private func startCursorTracking(for session: RecordingSession) {
+        guard let geometry = cursorCaptureGeometry else {
+            FileLog.log("SessionHandleLive.startCursorTracking: no display geometry; cursor track disabled")
+            return
+        }
+        let clickPolling = CursorClickPolling(pressedMouseButtons: NSEvent.pressedMouseButtons)
+        // Permission is only an eligibility signal. The decisive condition is whether
+        // AppKit actually returned a monitor token; otherwise retain the polling
+        // fallback instead of silently producing a movement-only cursor timeline.
+        let installedMonitor: Any?
+        if AXIsProcessTrusted() {
+            installedMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { event in
+                // `NSEvent.mouseLocation` is documented global desktop space; an event from a
+                // global monitor has no owning window, so `locationInWindow` is not a stable
+                // coordinate contract on multi-display setups.
+                guard let point = geometry.normalizedPoint(NSEvent.mouseLocation) else { return }
+                session.cursor.recordClick(t: session.elapsed(), x: point.x, y: point.y,
+                                           down: event.type == .leftMouseDown)
+            }
+        } else {
+            installedMonitor = nil
+        }
+        clickMonitor = installedMonitor
+        let usePollingFallback = CursorClickPolling.usesPollingFallback(
+            globalMonitorInstalled: installedMonitor != nil
+        )
         moveTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { _ in
-            guard let point = Self.normalizedScreenPoint(NSEvent.mouseLocation) else { return }
-            session.cursor.recordMove(t: session.elapsed(), x: point.x, y: point.y)
+            let location = NSEvent.mouseLocation
+            if let point = geometry.normalizedPoint(location) {
+                session.cursor.recordMove(t: session.elapsed(), x: point.x, y: point.y)
+            }
+
+            guard usePollingFallback,
+                  let down = clickPolling.transition(pressedMouseButtons: NSEvent.pressedMouseButtons),
+                  let point = geometry.normalizedPoint(location) else {
+                return
+            }
+            session.cursor.recordClick(t: session.elapsed(), x: point.x, y: point.y, down: down)
         }
 
-        guard AXIsProcessTrusted() else { return }
-        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { event in
-            guard let point = Self.normalizedScreenPoint(event.locationInWindow) else { return }
-            session.cursor.recordClick(t: session.elapsed(), x: point.x, y: point.y,
-                                       down: event.type == .leftMouseDown)
+        if usePollingFallback {
+            FileLog.log("SessionHandleLive.startCursorTracking: global click monitor unavailable; using 60 Hz pressedMouseButtons click fallback")
         }
     }
 
@@ -342,12 +477,4 @@ public final class SessionHandleLive: SessionHandle {
         clickMonitor = nil
     }
 
-    /// Normalizes a screen-coordinate point (bottom-left origin) against the main screen's
-    /// frame into the 0...1, top-left-origin space `cursor.json` expects.
-    private nonisolated static func normalizedScreenPoint(_ point: CGPoint) -> (x: Double, y: Double)? {
-        guard let frame = NSScreen.main?.frame, frame.width > 0, frame.height > 0 else { return nil }
-        let x = (point.x - frame.minX) / frame.width
-        let y = 1 - (point.y - frame.minY) / frame.height
-        return (Double(x), Double(y))
-    }
 }

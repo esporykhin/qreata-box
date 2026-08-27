@@ -26,14 +26,8 @@ struct EditorToolRail: View {
                     }
                     .frame(width: Self.buttonSize, height: Self.buttonSize)
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(selection == tool ? Theme.accent : Theme.Light.textMuted)
-                .background(
-                    RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
-                        .fill(selection == tool ? Theme.Light.accentSoft : .clear)
-                )
+                .buttonStyle(EditorToolRailButtonStyle(isSelected: selection == tool))
                 .help(tool.title)
-                .pointingCursor()
             }
             Spacer(minLength: 0)
         }
@@ -44,5 +38,23 @@ struct EditorToolRail: View {
         .overlay(alignment: .trailing) {
             Rectangle().fill(Theme.Light.line).frame(width: 1)
         }
+    }
+}
+
+private struct EditorToolRailButtonStyle: ButtonStyle {
+    let isSelected: Bool
+    @State private var isHovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(isSelected || isHovered ? Theme.accent : Theme.Light.textMuted)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(isSelected ? Theme.Light.accentSoft
+                          : (isHovered ? Theme.Light.accentSoft.opacity(0.55) : .clear))
+            )
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .onHover { isHovered = $0 }
+            .pointingCursor()
     }
 }

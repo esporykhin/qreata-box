@@ -20,12 +20,12 @@ struct PermissionsOnboardingView: View {
 
                 appIcon
 
-                Text("Сначала — разрешения.")
+                Text(QreataL10n.tr("permissions.title"))
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(Theme.Launcher.textPrimary)
                     .padding(.top, 16)
 
-                Text("Qreata нужен доступ, чтобы записывать видео")
+                Text(QreataL10n.tr("permissions.subtitle"))
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.Launcher.textMuted)
                     .padding(.top, 4)
@@ -60,8 +60,8 @@ struct PermissionsOnboardingView: View {
             }
             .buttonStyle(.plain)
             .padding(14)
-            .help("Закрыть окно")
-            .accessibilityLabel("Закрыть окно")
+            .help(QreataL10n.tr("launcher.close"))
+            .accessibilityLabel(QreataL10n.tr("launcher.close"))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onExitCommand(perform: onClose)
@@ -109,11 +109,11 @@ struct PermissionsOnboardingView: View {
 
     private static let cards: [CardSpec] = [
         CardSpec(kind: .camera, icon: "video.fill",
-                  title: "Камера", subtitle: "чтобы вас было видно"),
+                  title: QreataL10n.tr("launcher.camera"), subtitle: QreataL10n.tr("permissions.cameraReason")),
         CardSpec(kind: .microphone, icon: "mic.fill",
-                  title: "Микрофон", subtitle: "чтобы вас было слышно"),
+                  title: QreataL10n.tr("launcher.microphone"), subtitle: QreataL10n.tr("permissions.microphoneReason")),
         CardSpec(kind: .screen, icon: "rectangle.on.rectangle",
-                  title: "Запись экрана", subtitle: "чтобы показывать экран")
+                  title: QreataL10n.tr("permissions.screen"), subtitle: QreataL10n.tr("permissions.screenReason"))
     ]
 }
 

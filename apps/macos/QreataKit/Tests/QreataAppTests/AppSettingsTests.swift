@@ -1,4 +1,5 @@
 import XCTest
+import Recorder
 @testable import QreataApp
 
 final class AppSettingsTests: XCTestCase {
@@ -67,5 +68,28 @@ final class AppSettingsTests: XCTestCase {
         settings.countdownSeconds = 5
         XCTAssertEqual(defaults.string(forKey: "settings.recordingsDirectory"), "/tmp/qreata-custom-recordings")
         XCTAssertEqual(defaults.integer(forKey: "settings.countdownSeconds"), 5)
+    }
+
+    func testCaptureSourceAndPrivacyPolicyRoundTripAsCodableSettings() throws {
+        let settings = AppSettings(defaults: defaults)
+        let rect = try NormalizedRect(x: 0.1, y: 0.2, width: 0.5, height: 0.5)
+        let target = CaptureTarget.area(CaptureAreaTarget(displayID: 7, normalizedRect: rect))
+        let privacy = CapturePrivacyPolicy(excludedApplicationBundleIdentifiers: ["com.example.secret"],
+                                           excludedWindowIDs: [42])
+        settings.captureTarget = target
+        settings.capturePrivacyPolicy = privacy
+        XCTAssertEqual(settings.captureTarget, target)
+        XCTAssertEqual(settings.capturePrivacyPolicy, privacy)
+    }
+
+    func testAppLanguageRoundTripsAndDefaultsToSystem() {
+        let settings = AppSettings(defaults: defaults)
+        XCTAssertEqual(settings.appLanguage, .system)
+
+        settings.appLanguage = .english
+        XCTAssertEqual(settings.appLanguage, .english)
+
+        settings.appLanguage = .russian
+        XCTAssertEqual(settings.appLanguage, .russian)
     }
 }

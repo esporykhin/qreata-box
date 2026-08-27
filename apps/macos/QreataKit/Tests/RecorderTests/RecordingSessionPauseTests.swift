@@ -108,6 +108,22 @@ final class RecordingSessionPauseTests: XCTestCase {
         }
     }
 
+    func testPauseCheckpointsCursorTimelineBeforeStop() async throws {
+        let s = makeSession(clockValues: [100, 105, 108])
+        try await s.start(projectURL: dir, dimensions: Dimensions(width: 100, height: 100))
+        s.cursor.recordClick(t: 2, x: 0.4, y: 0.6, down: true)
+
+        await s.pause()
+
+        XCTAssertEqual(try ProjectStore().loadCursorTimeline(from: dir), s.cursor.timeline)
+        let journal = try ProjectStore().loadRecordingJournal(from: dir)
+        XCTAssertEqual(journal.lifecycle, .paused)
+        XCTAssertEqual(journal.durationSeconds, 5)
+
+        await s.resume()
+        XCTAssertEqual(try ProjectStore().loadRecordingJournal(from: dir).lifecycle, .recording)
+    }
+
     /// A cursor event timestamped via `elapsed()` while paused must see the *frozen* value —
     /// same reading no matter how many times `elapsed()` is called before `resume()`, even
     /// though the injected clock keeps advancing underneath it (999 stands in for "whatever

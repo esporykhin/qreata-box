@@ -2,6 +2,8 @@ import Foundation
 
 /// Plans non-overlapping zoom regions for groups of recorded mouse-down events.
 public enum AutoZoomPlanner {
+    public static let defaultIDPrefix = "auto-zoom"
+
     public struct Settings: Equatable {
         public var duration: Double
         public var leadIn: Double
@@ -11,12 +13,19 @@ public enum AutoZoomPlanner {
         public init(duration: Double = 2,
                     leadIn: Double = 0.25,
                     nearbyClickThreshold: Double = 0.6,
-                    idPrefix: String = "auto-zoom") {
+                    idPrefix: String = AutoZoomPlanner.defaultIDPrefix) {
             self.duration = duration
             self.leadIn = leadIn
             self.nearbyClickThreshold = nearbyClickThreshold
             self.idPrefix = idPrefix
         }
+    }
+
+    /// Automatic regions are deliberately recognizable so disabling the feature removes
+    /// only its own output and never touches hand-authored zooms.
+    public static func isAutomaticallyGenerated(_ region: ZoomRegion,
+                                                idPrefix: String = defaultIDPrefix) -> Bool {
+        region.id.hasPrefix("\(idPrefix)-")
     }
 
     /// Returns `existingRegions` plus one region for every placeable click group.
@@ -51,7 +60,7 @@ public enum AutoZoomPlanner {
             duration = Self.finite(settings.duration, minimum: Timeline.minSegmentLength, fallback: 2)
             leadIn = Self.finite(settings.leadIn, minimum: 0, fallback: 0)
             nearbyClickThreshold = Self.finite(settings.nearbyClickThreshold, minimum: 0, fallback: 0)
-            idPrefix = settings.idPrefix.isEmpty ? "auto-zoom" : settings.idPrefix
+            idPrefix = settings.idPrefix.isEmpty ? AutoZoomPlanner.defaultIDPrefix : settings.idPrefix
         }
 
         private static func finite(_ value: Double, minimum: Double, fallback: Double) -> Double {

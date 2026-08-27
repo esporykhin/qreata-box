@@ -184,7 +184,7 @@ public struct EditorWindowView: View {
             Image(systemName: "text.bubble")
         }
         .buttonStyle(.qreataCircularSecondary)
-        .help("Показать сценарий")
+        .help(QreataL10n.tr("editor.showScript"))
     }
 
     // MARK: - Contextual panel (left rail's selected tool)
@@ -208,7 +208,7 @@ public struct EditorWindowView: View {
                     Image(systemName: "xmark")
                 }
                 .buttonStyle(.qreataCircularSecondary)
-                .help("Закрыть панель")
+                .help(QreataL10n.tr("editor.closePanel"))
             }
             .padding(Theme.Spacing.md)
 

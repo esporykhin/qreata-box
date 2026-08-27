@@ -166,6 +166,46 @@ public final class EditorViewModel: ObservableObject {
         return addedCount
     }
 
+    /// Enables/disables click-driven automatic zoom as one undoable edit. Enabling plans
+    /// all currently placeable click zooms; disabling removes only regions created by the
+    /// planner and preserves every manual zoom.
+    @discardableResult
+    public func setAutoZoomOnClicks(_ enabled: Bool) -> Int {
+        // With a movement-only legacy timeline there is nothing to automate. Keep an
+        // untouched project untouched; if a stale enabled flag/auto regions exist,
+        // falling through below deliberately normalizes them to the disabled state.
+        if enabled,
+           !cursorTimeline.hasRecordedClicks,
+           !effectiveCursorLayer.autoZoomOnClicks,
+           !state.zoomRegions.contains(where: { AutoZoomPlanner.isAutomaticallyGenerated($0) }) {
+            return 0
+        }
+
+        var next = state
+        var cursor = effectiveCursorLayer
+        // A legacy cursor timeline may contain only sampled `.move` events. Do not
+        // persist an enabled-but-impossible setting in that case: it would promise a
+        // zoom in the editor/export while there is no source click to plan from.
+        let canEnable = cursorTimeline.hasRecordedClicks
+        cursor.autoZoomOnClicks = enabled && canEnable
+        next.cursorLayer = CursorLayerLogic.clamp(cursor)
+
+        if cursor.autoZoomOnClicks {
+            next.zoomRegions = AutoZoomPlanner.plan(
+                timeline: cursorTimeline,
+                in: TimeRange(start: 0, end: manifest.durationSeconds),
+                sourceDuration: manifest.durationSeconds,
+                existingRegions: state.zoomRegions
+            )
+        } else {
+            next.zoomRegions.removeAll { AutoZoomPlanner.isAutomaticallyGenerated($0) }
+        }
+
+        let changedCount = abs(next.zoomRegions.count - state.zoomRegions.count)
+        commit(next)
+        return changedCount
+    }
+
     /// Consumes an in-flight zoom-creation tap: no-op unless `isCreatingZoom` is set.
     /// Otherwise adds a region at the current playhead with the tapped focus point and
     /// disarms creation mode, whether or not the add actually took (e.g. it overlapped).
@@ -285,8 +325,8 @@ public final class EditorViewModel: ObservableObject {
     /// repeated identical message) so a view driving a toast off it re-fires reliably.
     private func reject(startTime: Double, endTime: Double) {
         lastRejection = (endTime - startTime) < Timeline.minSegmentLength
-            ? "Слишком короткий интервал"
-            : "Зумы не могут пересекаться"
+            ? QreataL10n.tr("effects.zoomTooShort")
+            : QreataL10n.tr("effects.zoomOverlap")
         rejectionSeq += 1
     }
 

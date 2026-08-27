@@ -81,9 +81,9 @@ public final class LicenseController: ObservableObject {
     public var trialBadgeText: String? {
         switch state {
         case .trial(let daysLeft):
-            return "Триал: \(daysLeft) дн."
+            return QreataL10n.format("settings.trialDays", daysLeft)
         case .expired:
-            return "Триал истёк"
+            return QreataL10n.tr("settings.trialExpired")
         case .licensed:
             return nil
         }
@@ -92,11 +92,11 @@ public final class LicenseController: ObservableObject {
     private static func message(for error: LicenseError) -> String {
         switch error {
         case .malformed:
-            return "Ключ не распознан. Проверьте, что скопировали его целиком."
+            return QreataL10n.tr("license.invalidKey")
         case .badSignature:
-            return "Подпись ключа неверна."
+            return QreataL10n.tr("license.invalidSignature")
         case .wrongProduct, .unsupportedVersion:
-            return "Этот ключ не подходит для данной версии Qreata."
+            return QreataL10n.tr("license.wrongVersion")
         }
     }
 }

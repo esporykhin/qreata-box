@@ -5,7 +5,80 @@ import AVFoundation
 import QuartzCore
 import os
 
-/// Records the main display (video + system audio) to an `.mp4` via ScreenCaptureKit
+/// Pure policy used by the live screen writer and unit tests.  Five seconds is intentionally
+/// short: a force termination can only damage the current writer, while the prior chunks
+/// have already passed `finishWriting()` and an atomic `recording.json` checkpoint.
+enum ScreenChunkRotationPolicy {
+    static let targetDurationSeconds = 5.0
+
+    static func shouldRotate(chunkStartPTS: CMTime?, incomingPTS: CMTime,
+                             targetDurationSeconds: Double = targetDurationSeconds) -> Bool {
+        guard let chunkStartPTS, incomingPTS.isValid, chunkStartPTS.isValid else { return false }
+        return CMTimeGetSeconds(CMTimeSubtract(incomingPTS, chunkStartPTS)) >= targetDurationSeconds
+    }
+}
+
+/// AVAssetWriter and its inputs are deliberately retained as one object.  Rotation swaps
+/// `activeChunk` on ScreenCaptureKit's serial output queue before the old object is sealed
+/// on an async task, so no media callback ever needs to wait for `finishWriting()`.
+private final class ScreenWriterChunk: @unchecked Sendable {
+    let outputURL: URL
+    let sequence: Int
+    let writer: AVAssetWriter
+    let videoInput: AVAssetWriterInput
+    var normalizedStartPTS: CMTime?
+    var timelineStartPTS: CMTime?
+    var lastNormalizedPTS: CMTime?
+
+    init(outputURL: URL, sequence: Int, writer: AVAssetWriter,
+         videoInput: AVAssetWriterInput) {
+        self.outputURL = outputURL
+        self.sequence = sequence
+        self.writer = writer
+        self.videoInput = videoInput
+    }
+}
+
+/// System audio deliberately has its own writer.  Keeping this independent from the
+/// screen MP4 means a bad/late audio callback can never poison video recovery, and vice
+/// versa.  It still receives PTS from the *same* SCStream/output queue as video.
+private final class SystemAudioWriterChunk: @unchecked Sendable {
+    let outputURL: URL
+    let sequence: Int
+    let writer: AVAssetWriter
+    let audioInput: AVAssetWriterInput
+    var normalizedStartPTS: CMTime?
+    /// Session-clock position measured from the screen timeline origin.  Unlike the
+    /// screen/camera local tracks this is already in session time, so no host-offset is
+    /// applied when building/recovering the manifest.
+    var timelineStartPTS: CMTime?
+    var lastNormalizedPTS: CMTime?
+
+    init(outputURL: URL, sequence: Int, writer: AVAssetWriter, audioInput: AVAssetWriterInput) {
+        self.outputURL = outputURL
+        self.sequence = sequence
+        self.writer = writer
+        self.audioInput = audioInput
+    }
+}
+
+struct ScreenChunkFinalizationResult: Sendable {
+    let track: RecordingTrack
+    let sequence: Int
+    let succeeded: Bool
+}
+
+/// A shared ScreenCaptureKit stream contains two independently recoverable roles.  A
+/// failed `.m4a` must not discard sealed video chunks, and vice versa; only losing both
+/// makes this recorder unusable to the session orchestrator.
+func screenCaptureFinalizationSummary(_ results: [ScreenChunkFinalizationResult])
+    -> (screenSucceeded: Bool, systemAudioSucceeded: Bool) {
+    (results.contains { $0.track == .screen && $0.succeeded },
+     results.contains { $0.track == .systemAudio && $0.succeeded })
+}
+
+/// Records the main display to video-only `.mp4` chunks and ScreenCaptureKit system audio
+/// to independent `.m4a` chunks, via one shared `SCStream`.
 /// and `AVAssetWriter`. Thin IO wrapper — semantics only, exercised by the smoke CLI.
 public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     /// Per-stage logging around `start`/`stop` so a hung recording can be pinpointed to a
@@ -19,16 +92,39 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     /// still finalize the other tracks and persist the project.
     private static let stopStageTimeout: Double = 5
 
-    private let display: DisplayInfo
+    /// Re-resolves the exact selected source before the first writer and every SCK
+    /// restart. It is intentionally a single factory seam so initial/restart filtering can
+    /// never drift apart into different source semantics.
+    private let captureSourceFactory: ScreenCaptureSourceFactory
     private let configuration: RecordingConfiguration
     private let dimensions: Dimensions
     private let outputQueue = DispatchQueue(label: "recorder.screen.output")
+    private let outputQueueKey = DispatchSpecificKey<UInt8>()
 
     private var stream: SCStream?
-    private var writer: AVAssetWriter?
-    private var videoInput: AVAssetWriterInput?
-    private var audioInput: AVAssetWriterInput?
-    private var sessionStarted = false
+    /// Accessed only on `outputQueue` except during the serialized stop path, after SCK has
+    /// stopped sending callbacks.  A single `SCStream` stays alive while these writers roll.
+    private var activeChunk: ScreenWriterChunk?
+    private var activeSystemAudioChunk: SystemAudioWriterChunk?
+    private var hasStartedMedia = false
+    private var timelineOriginPTS: CMTime?
+    /// Last complete screen pixel buffer.  SCK legitimately goes quiet when a desktop is
+    /// static; audio still advances, so this retained frame lets a new chunk begin with the
+    /// last known image at an audio-driven boundary instead of leaving one writer open for
+    /// minutes.  It is duplicated only at a five-second boundary, never per audio sample.
+    private var lastCompleteVideoBuffer: CMSampleBuffer?
+    private var nextScreenChunkSequence = 1
+    private var nextSystemAudioChunkSequence = 1
+    private var isStopping = false
+    private var restartInFlight = false
+
+    private let finalizationLock = NSLock()
+    private var finalizationTasks: [Task<ScreenChunkFinalizationResult, Never>] = []
+
+    private let chunkReporterLock = NSLock()
+    private var chunkReporter: (@Sendable (TrackChunk) -> Void)?
+    private let healthReporterLock = NSLock()
+    private var healthReporter: (@Sendable (CaptureHealthEvent) -> Void)?
 
     /// Resumed by the first complete video frame `start()` sees, so `start()` doesn't
     /// return until capture has actually begun producing frames (mirrors camera/mic, which
@@ -43,6 +139,7 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     private let stateLock = NSLock()
     private var _startedAtHostTime: Double?
     private var _streamError: Error?
+    private var _systemAudioWarning: String?
 
     /// Pause state, also guarded by `stateLock` — `handleVideo`/`handleAudio` read it on
     /// the SCK output-queue thread; `pause()`/`resume()` are called from the caller's task.
@@ -84,7 +181,9 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     private var _continuations: [ScreenContinuation] = []
 
     public var recordingWarning: String? {
-        streamError.map { "stream stopped: \($0.localizedDescription)" }
+        stateLock.lock(); defer { stateLock.unlock() }
+        if let streamError = _streamError { return "stream stopped: \(streamError.localizedDescription)" }
+        return _systemAudioWarning
     }
 
     public var screenContinuations: [ScreenContinuation] {
@@ -93,9 +192,31 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     }
 
     public init(display: DisplayInfo, configuration: RecordingConfiguration, dimensions: Dimensions) {
-        self.display = display
+        self.captureSourceFactory = ScreenCaptureSourceFactory(
+            target: .display(CaptureDisplayTarget(displayID: display.displayID)))
         self.configuration = configuration
         self.dimensions = dimensions
+        outputQueue.setSpecific(key: outputQueueKey, value: 1)
+    }
+
+    public init(captureSourceFactory: ScreenCaptureSourceFactory,
+                configuration: RecordingConfiguration, dimensions: Dimensions) {
+        self.captureSourceFactory = captureSourceFactory
+        self.configuration = configuration
+        self.dimensions = dimensions
+        outputQueue.setSpecific(key: outputQueueKey, value: 1)
+    }
+
+    public func setChunkReporter(_ reporter: @escaping @Sendable (TrackChunk) -> Void) {
+        chunkReporterLock.lock()
+        chunkReporter = reporter
+        chunkReporterLock.unlock()
+    }
+
+    public func setHealthReporter(_ reporter: @escaping @Sendable (CaptureHealthEvent) -> Void) {
+        healthReporterLock.lock()
+        healthReporter = reporter
+        healthReporterLock.unlock()
     }
 
     /// Grace period for `awaitFirstFrame()` — **not** a hard gate: SCK only delivers video
@@ -114,11 +235,18 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         try? FileManager.default.removeItem(at: outputURL)
 
         do {
+            // Target identity is checked before AVAssetWriter touches disk. A missing
+            // explicit display/window/app/area is an actionable start failure, never a
+            // silent capture of the main display.
+            let source = try await captureSourceFactory.resolve()
             try setUpWriter(outputURL: outputURL)
-            try await setUpStream()
+            try await setUpStream(source: source)
             try await awaitFirstFrame()
         } catch {
             cleanUpAfterStartFailure(outputURL: outputURL)
+            if let sourceError = error as? CaptureTargetError {
+                throw RecordingError.captureTarget(sourceError)
+            }
             throw error as? RecordingError ?? mapStartError(error)
         }
     }
@@ -174,92 +302,46 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         }
     }
 
-    /// Builds the `AVAssetWriter` and its inputs and assigns them to `self` as soon as the
-    /// writer exists, so any later throw in this method (or in `setUpStream`) is still
-    /// covered by `cleanUpAfterStartFailure`, which removes the on-disk file the writer's
-    /// constructor already created at `outputURL`.
+    /// Builds the first writer. Subsequent rotations use the same construction while the
+    /// current ScreenCaptureKit stream keeps delivering samples on `outputQueue`.
     private func setUpWriter(outputURL: URL) throws {
-        let writer = try makeWriter(outputURL: outputURL)
-        self.writer = writer
-
-        let videoInput = makeVideoInput()
-        let audioInput = makeAudioInput()
-        guard writer.canAdd(videoInput), writer.canAdd(audioInput) else {
-            throw RecordingError.writerFailed("cannot add writer inputs")
-        }
-        writer.add(videoInput)
-        writer.add(audioInput)
-        self.videoInput = videoInput
-        self.audioInput = audioInput
-
-        guard writer.startWriting() else {
-            throw RecordingError.writerFailed(writer.error?.localizedDescription ?? "startWriting failed")
-        }
-        sessionStarted = false
+        activeChunk = try makeChunk(outputURL: outputURL, sequence: 0)
+        activeSystemAudioChunk = try makeSystemAudioChunk(outputURL: systemAudioInitialURL(for: outputURL), sequence: 0)
+        reportChunkOpen(activeChunk)
+        reportSystemAudioChunkOpen(activeSystemAudioChunk)
     }
 
-    private func setUpStream() async throws {
-        let scDisplay = try await resolveSCDisplay()
-        let filter = SCContentFilter(display: scDisplay,
-                                      excludingApplications: await resolveOwnApplication(),
-                                      exceptingWindows: [])
-        let streamConfiguration = makeStreamConfiguration()
-        let stream = SCStream(filter: filter, configuration: streamConfiguration, delegate: self)
+    private func setUpStream(source: LiveCaptureSource) async throws {
+        let streamConfiguration = makeStreamConfiguration(sourceRectInPoints: source.sourceRectInPoints)
+        let stream = SCStream(filter: source.filter, configuration: streamConfiguration, delegate: self)
         self.stream = stream
 
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: outputQueue)
         try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: outputQueue)
         try await stream.startCapture()
+        reportHealth(.connected(.screen, true))
+        reportHealth(.connected(.systemAudio, true))
     }
 
-    /// Excludes this whole app (not a per-window snapshot) from the capture — keeps the
-    /// menu bar popover, editor window, and the live camera preview bubble out of frame.
-    /// A per-window `excludingWindows:` list taken once at stream setup went stale the
-    /// moment a window was created *after* recording started (a live repro caught exactly
-    /// this: the camera preview panel is created only once recording begins, so it wasn't
-    /// in that snapshot and got burned into `screen.mp4`). Excluding the whole application
-    /// instead means any window this app creates — now or later — is excluded, regardless
-    /// of when it appears. A failure resolving `SCShareableContent`, or not finding this
-    /// app's bundle ID among the shareable applications (e.g. an unsigned dev build with no
-    /// bundle identifier), must not block starting the recording at all — log and fall back
-    /// to capturing with no exclusions.
-    private func resolveOwnApplication() async -> [SCRunningApplication] {
-        guard let bundleID = Bundle.main.bundleIdentifier else {
-            Self.logger.error("screen start: Bundle.main.bundleIdentifier is nil — capturing without self-exclusion")
-            FileLog.log("ScreenTrackRecorderLive.resolveOwnApplication: no bundle identifier, capturing without self-exclusion")
-            return []
-        }
-        let content: SCShareableContent
-        do {
-            content = try await SCShareableContent.current
-        } catch {
-            Self.logger.error(
-                "screen start: resolving own application failed, capturing without exclusions: \(String(describing: error), privacy: .public)")
-            FileLog.log("ScreenTrackRecorderLive.resolveOwnApplication: SCShareableContent failed: \(String(describing: error))")
-            return []
-        }
-        let ownApps = content.applications.filter { $0.bundleIdentifier == bundleID }
-        if ownApps.isEmpty {
-            Self.logger.error("screen start: own application (bundleID=\(bundleID, privacy: .public)) not found among shareable applications")
-            FileLog.log("ScreenTrackRecorderLive.resolveOwnApplication: bundleID=\(bundleID) not found among shareable applications")
-        }
-        return ownApps
-    }
 
     /// Undoes the writer/stream state built up before the failure so a retry at the same
     /// `outputURL` doesn't fail with a stale "file already exists" / already-writing error.
     private func cleanUpAfterStartFailure(outputURL: URL) {
-        if writer?.status == .writing {
-            writer?.cancelWriting()
-        }
+        if activeChunk?.writer.status == .writing { activeChunk?.writer.cancelWriting() }
+        if activeSystemAudioChunk?.writer.status == .writing { activeSystemAudioChunk?.writer.cancelWriting() }
         stream = nil
-        writer = nil
-        videoInput = nil
-        audioInput = nil
-        sessionStarted = false
+        activeChunk = nil
+        activeSystemAudioChunk = nil
+        hasStartedMedia = false
+        timelineOriginPTS = nil
+        lastCompleteVideoBuffer = nil
+        nextScreenChunkSequence = 1
+        nextSystemAudioChunkSequence = 1
+        isStopping = false
         stateLock.lock()
         _startedAtHostTime = nil
         _streamError = nil
+        _systemAudioWarning = nil
         _paused = false
         _pauseBeganHost = nil
         _ptsOffset = .zero
@@ -268,6 +350,7 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         // timeout by the time a start failure lands here, but guard against any leak.
         resumeFirstFrameContinuation(with: .failure(RecordingError.deviceUnavailable("экран: старт не удался")))
         try? FileManager.default.removeItem(at: outputURL)
+        try? FileManager.default.removeItem(at: systemAudioInitialURL(for: outputURL))
     }
 
     /// Marks capture as paused (checked before touching the clock, so a redundant call is
@@ -322,42 +405,34 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     }
 
     public func stop() async throws {
+        markStopping()
         Self.logger.info("screen stop: stopCapture begin")
         await stopCaptureWithTimeout()
         Self.logger.info("screen stop: stopCapture end")
         stream = nil
-
-        Self.logger.info("screen stop: markAsFinished")
-        videoInput?.markAsFinished()
-        audioInput?.markAsFinished()
-
-        guard let writer else { return }
-
-        Self.logger.info("screen stop: finishWriting begin")
-        // `AVAssetWriter` isn't `Sendable`; boxing it makes the capture-across-tasks intent
-        // explicit (matches this class's own `@unchecked Sendable` — nothing else touches
-        // `writer` concurrently while this task group races the timeout).
-        let boxedWriter = UncheckedSendableBox(writer)
-        do {
-            try await withStopStageTimeout(seconds: Self.stopStageTimeout) {
-                await boxedWriter.value.finishWriting()
+        reportHealth(.connected(.screen, false))
+        reportHealth(.connected(.systemAudio, false))
+        let activeAudioChunk = takeActiveSystemAudioChunkAfterOutputDrain()
+        if let activeChunk = takeActiveChunkAfterOutputDrain() {
+            // Video-only chunks need a terminal duplicate frame when a static desktop's
+            // last meaningful progress came from audio.  Previously the embedded audio
+            // track happened to extend the MP4 duration; with separate `.m4a` files we
+            // make that hold explicit so the screen timeline never collapses to 1 frame.
+            if let audioEnd = activeAudioChunk?.lastNormalizedPTS {
+                appendFrozenFrame(to: activeChunk, at: audioEnd)
             }
-            Self.logger.info("screen stop: finishWriting end status=\(writer.status.rawValue, privacy: .public)")
-        } catch {
-            Self.logger.error(
-                "screen stop: finishWriting timed out after \(Self.stopStageTimeout, privacy: .public)s — cancelling writer")
-            writer.cancelWriting()
-            throw RecordingError.writerFailed("screen finalize timeout")
+            seal(activeChunk, endPTS: activeChunk.lastNormalizedPTS)
         }
+        if let activeAudioChunk {
+            sealSystemAudio(activeAudioChunk, endPTS: activeAudioChunk.lastNormalizedPTS)
+        }
+        try await waitForOutstandingFinalizations()
 
         // Defensive: this instance isn't reused across recordings, but leaving stale pause
         // state behind after finalize invites exactly the kind of "worked in the repro I
         // tested, silently wrong the next time" bug this whole feature is about.
         resetPauseState()
 
-        if writer.status == .failed {
-            throw RecordingError.writerFailed(writer.error?.localizedDescription ?? "finishWriting failed")
-        }
         // Deliberately NOT thrown: a non-nil `streamError` here means SCK's stream died
         // mid-recording, but `finishWriting` above still succeeded — the file on disk is a
         // valid, usable (if shorter-than-requested) recording. Throwing here used to collapse
@@ -366,6 +441,34 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         // died at ~380s, camera/mic ran the full 15.6 minutes, and the whole recording was
         // reported as lost). `recordingWarning` carries this forward as a non-fatal signal
         // instead — `RecordingSession.stop()` reads it to produce a partial-success verdict.
+    }
+
+    private func markStopping() {
+        stateLock.lock(); defer { stateLock.unlock() }
+        isStopping = true
+    }
+
+    /// `stopCapture()` only tells SCK to stop; callbacks already enqueued on its sample
+    /// queue can still be appending while the caller resumes.  Drain that exact serial queue
+    /// before detaching the active writer so final samples cannot race a `markAsFinished()`.
+    private func takeActiveChunkAfterOutputDrain() -> ScreenWriterChunk? {
+        let take: () -> ScreenWriterChunk? = {
+            let chunk = self.activeChunk
+            self.activeChunk = nil
+            return chunk
+        }
+        if DispatchQueue.getSpecific(key: outputQueueKey) != nil { return take() }
+        return outputQueue.sync(execute: take)
+    }
+
+    private func takeActiveSystemAudioChunkAfterOutputDrain() -> SystemAudioWriterChunk? {
+        let take: () -> SystemAudioWriterChunk? = {
+            let chunk = self.activeSystemAudioChunk
+            self.activeSystemAudioChunk = nil
+            return chunk
+        }
+        if DispatchQueue.getSpecific(key: outputQueueKey) != nil { return take() }
+        return outputQueue.sync(execute: take)
     }
 
     /// `stopCapture()` failing or hanging must not block finalizing the writer — on timeout
@@ -386,11 +489,15 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     }
 
     public func stream(_ stream: SCStream, didStopWithError error: Error) {
+        let wasMidRecording = reserveUnexpectedStreamDeath(for: stream, error: error)
         stateLock.lock()
-        _streamError = error
+        let stopping = isStopping
         stateLock.unlock()
-        Self.logger.fault("screen: SCStream died \(self.sessionStarted ? "mid-recording" : "during start"): \(String(describing: error), privacy: .public)")
-        FileLog.log("ScreenTrackRecorderLive.didStopWithError: SCStream died \(sessionStarted ? "mid-recording" : "during start"): \(String(describing: error))")
+        guard !stopping else { return }
+        reportHealth(.failed(.screen, message: error.localizedDescription))
+        reportHealth(.failed(.systemAudio, message: error.localizedDescription))
+        Self.logger.fault("screen: SCStream died \(wasMidRecording ? "mid-recording" : "during start"): \(String(describing: error), privacy: .public)")
+        FileLog.log("ScreenTrackRecorderLive.didStopWithError: SCStream died \(wasMidRecording ? "mid-recording" : "during start"): \(String(describing: error))")
         // Stream death while `awaitFirstFrame()` is still waiting must not wait out the
         // grace-period timer — resume immediately so `start()` fails right away instead of
         // up to `firstFrameTimeout` seconds later. No-op if nothing is waiting (continuation
@@ -400,7 +507,7 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         // Only a death AFTER the writer session actually started is worth restarting —
         // a death during `start()` itself is already handled as a start failure above (this
         // instance is about to be torn down by `cleanUpAfterStartFailure`, not `stop()`).
-        guard sessionStarted else { return }
+        guard wasMidRecording else { return }
         Task { [weak self] in
             await self?.handleStreamDeathMidRecording()
         }
@@ -425,84 +532,71 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
             return
         }
 
-        await finalizeCurrentWriterAfterDeath()
+        let activeAudioChunk = takeActiveSystemAudioChunkAfterOutputDrain()
+        if let activeChunk = takeActiveChunkAfterOutputDrain() {
+            if let audioEnd = activeAudioChunk?.lastNormalizedPTS {
+                appendFrozenFrame(to: activeChunk, at: audioEnd)
+            }
+            seal(activeChunk, endPTS: activeChunk.lastNormalizedPTS)
+        }
+        if let activeAudioChunk {
+            sealSystemAudio(activeAudioChunk, endPTS: activeAudioChunk.lastNormalizedPTS)
+        }
+        try? await waitForOutstandingFinalizations()
+        stream = nil
 
         let continuationURL = RecordingContinuation.continuationURL(for: originalOutputURL, attempt: attempt)
         Self.logger.error("screen: attempting automatic restart into \(continuationURL.lastPathComponent, privacy: .public)")
         FileLog.log("ScreenTrackRecorderLive.handleStreamDeathMidRecording: attempting restart into \(continuationURL.lastPathComponent)")
         do {
             try await restartCapture(outputURL: continuationURL)
+            reportHealth(.connected(.screen, true))
+            reportHealth(.connected(.systemAudio, true))
             FileLog.log("ScreenTrackRecorderLive.handleStreamDeathMidRecording: restart succeeded, screen capture resumed into \(continuationURL.lastPathComponent)")
         } catch {
+            reportHealth(.failed(.screen, message: error.localizedDescription))
+            reportHealth(.failed(.systemAudio, message: error.localizedDescription))
             FileLog.log("ScreenTrackRecorderLive.handleStreamDeathMidRecording: restart failed: \(String(describing: error)) — continuing recording with camera/mic only, screen stays partial")
             Self.logger.error("screen: automatic restart failed: \(String(describing: error), privacy: .public)")
         }
+        endRestartAttempt()
     }
 
-    /// Cleanly finalizes whatever the (now-dead) stream's writer already has, exactly like
-    /// `stop()`'s own finalize step but without a `stopCapture()` call (the stream is already
-    /// gone — SCK does not want `stopCapture()` called on an already-stopped stream) — so the
-    /// segment ending at the death point is a valid, playable file rather than left open. Nils
-    /// out `stream`/`writer`/`videoInput`/`audioInput` unconditionally afterward: if the
-    /// restart below fails, `stop()` must see a `nil` writer and simply no-op for this segment
-    /// (it's already finalized here) rather than trying to finalize it a second time.
-    private func finalizeCurrentWriterAfterDeath() async {
-        videoInput?.markAsFinished()
-        audioInput?.markAsFinished()
-        if let writer, writer.status == .writing {
-            let boxedWriter = UncheckedSendableBox(writer)
-            do {
-                try await withStopStageTimeout(seconds: Self.stopStageTimeout) {
-                    await boxedWriter.value.finishWriting()
-                }
-                Self.logger.info("screen: finalized segment after stream death, status=\(writer.status.rawValue, privacy: .public)")
-            } catch {
-                Self.logger.error("screen: finalizing segment after stream death timed out — cancelling writer")
-                writer.cancelWriting()
-            }
-        }
-        stream = nil
-        writer = nil
-        videoInput = nil
-        audioInput = nil
-    }
-
-    /// Builds a fresh writer + stream targeting `outputURL` and starts capturing into it.
-    /// Live state (`writer`/`videoInput`/`audioInput`/`stream`) is only swapped in once
-    /// `startCapture()` has actually succeeded — a failure here must leave nothing behind for
-    /// `stop()` to trip over (the previous segment was already finalized by
-    /// `finalizeCurrentWriterAfterDeath()` before this is called). On success, records a
+    /// Builds a fresh writer + stream only after a true ScreenCaptureKit stream death.
+    /// Ordinary five-second rotation never stops or recreates SCK. On success, records a
     /// `ScreenContinuation` with a fresh host-time anchor and clears `_streamError` — capture
     /// is healthy again, so `stop()`/`recordingWarning` should stop reporting the earlier death.
     private func restartCapture(outputURL: URL) async throws {
         try? FileManager.default.removeItem(at: outputURL)
-        let newWriter = try makeWriter(outputURL: outputURL)
-        let newVideoInput = makeVideoInput()
-        let newAudioInput = makeAudioInput()
-        guard newWriter.canAdd(newVideoInput), newWriter.canAdd(newAudioInput) else {
-            throw RecordingError.writerFailed("cannot add writer inputs (continuation)")
-        }
-        newWriter.add(newVideoInput)
-        newWriter.add(newAudioInput)
-        guard newWriter.startWriting() else {
-            throw RecordingError.writerFailed(newWriter.error?.localizedDescription ?? "startWriting failed (continuation)")
-        }
-
-        let scDisplay = try await resolveSCDisplay()
-        let filter = SCContentFilter(display: scDisplay,
-                                      excludingApplications: await resolveOwnApplication(),
-                                      exceptingWindows: [])
-        let streamConfiguration = makeStreamConfiguration()
-        let newStream = SCStream(filter: filter, configuration: streamConfiguration, delegate: self)
+        // Revalidate first. In particular, a window/app that disappeared during a stream
+        // interruption must not cause the continuation to silently capture another source.
+        let source = try await captureSourceFactory.resolve()
+        let newChunk = try makeChunk(outputURL: outputURL, sequence: reserveScreenChunkSequence())
+        let newAudioChunk = try makeSystemAudioChunk(outputURL: systemAudioInitialURL(for: outputURL),
+                                                      sequence: reserveSystemAudioChunkSequence())
+        let streamConfiguration = makeStreamConfiguration(sourceRectInPoints: source.sourceRectInPoints)
+        let newStream = SCStream(filter: source.filter, configuration: streamConfiguration, delegate: self)
         try newStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: outputQueue)
         try newStream.addStreamOutput(self, type: .audio, sampleHandlerQueue: outputQueue)
-        try await newStream.startCapture()
-
-        self.writer = newWriter
-        self.videoInput = newVideoInput
-        self.audioInput = newAudioInput
+        activeChunk = newChunk
+        activeSystemAudioChunk = newAudioChunk
+        reportChunkOpen(newChunk)
+        reportSystemAudioChunkOpen(newAudioChunk)
         self.stream = newStream
-        sessionStarted = false
+        do {
+            try await newStream.startCapture()
+        } catch {
+            activeChunk = nil
+            activeSystemAudioChunk = nil
+            self.stream = nil
+            newChunk.writer.cancelWriting()
+            newAudioChunk.writer.cancelWriting()
+            report(TrackChunk(track: .screen, file: newChunk.outputURL.lastPathComponent,
+                              sequence: newChunk.sequence, lifecycle: .failed))
+            report(TrackChunk(track: .systemAudio, file: newAudioChunk.outputURL.lastPathComponent,
+                              sequence: newAudioChunk.sequence, lifecycle: .failed))
+            throw error
+        }
         recordSuccessfulRestart(file: outputURL.lastPathComponent, hostTime: CACurrentMediaTime())
     }
 
@@ -512,9 +606,23 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     /// helper like this one instead.
     private func reserveRestartAttempt() -> Int? {
         stateLock.lock(); defer { stateLock.unlock() }
-        guard ScreenRestartPolicy.decide(attemptsMade: _restartCount) == .attempt else { return nil }
+        guard !isStopping, !restartInFlight,
+              ScreenRestartPolicy.decide(attemptsMade: _restartCount) == .attempt else { return nil }
         _restartCount += 1
+        restartInFlight = true
         return _restartCount
+    }
+
+    private func endRestartAttempt() {
+        stateLock.lock(); defer { stateLock.unlock() }
+        restartInFlight = false
+    }
+
+    private func reserveUnexpectedStreamDeath(for stoppedStream: SCStream, error: Error) -> Bool {
+        stateLock.lock(); defer { stateLock.unlock() }
+        guard !isStopping, stoppedStream === stream else { return false }
+        _streamError = error
+        return hasStartedMedia
     }
 
     private func recordSuccessfulRestart(file: String, hostTime: Double) {
@@ -525,7 +633,14 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
 
     public func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
                         of type: SCStreamOutputType) {
-        guard sampleBuffer.isValid else { return }
+        guard sampleBuffer.isValid else {
+            switch type {
+            case .screen: reportHealth(.dropped(.screen, count: 1))
+            case .audio: reportHealth(.dropped(.systemAudio, count: 1))
+            default: break
+            }
+            return
+        }
         switch type {
         case .screen:
             handleVideo(sampleBuffer)
@@ -539,41 +654,418 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     }
 
     private func handleVideo(_ sampleBuffer: CMSampleBuffer) {
-        guard isCompleteVideoFrame(sampleBuffer) else { return }
-        guard let videoInput, videoInput.isReadyForMoreMediaData else { return }
-        guard !isPaused else { return }
-        let offset = ptsOffset
-        guard let shiftedBuffer = shifted(sampleBuffer, by: offset) else { return }
-        if !sessionStarted {
-            // The first frame does NOT necessarily predate every pause: `awaitFirstFrame()`'s
-            // grace period lets `start()` return before any frame has arrived (a static
-            // screen may legitimately produce none for a while), so a pause/resume cycle can
-            // complete — growing `ptsOffset` off zero — before this branch ever runs. The
-            // session must be anchored at the SAME shifted PTS this frame is appended at
-            // (`anchorAndAppendTimes` below), or the first appended sample would land before
-            // the writer's anchor and `AVAssetWriter` would silently drop it.
-            let times = anchorAndAppendTimes(samplePTS: sampleBuffer.presentationTimeStamp, offset: offset)
-            writer?.startSession(atSourceTime: times.anchor)
-            sessionStarted = true
-            let hostTime = CACurrentMediaTime()
-            stateLock.lock()
-            // A continuation starts a fresh writer session too, but the manifest's primary
-            // screen anchor must remain the first file's anchor. Continuations carry their
-            // own anchors in `_continuations`.
-            if _startedAtHostTime == nil {
-                _startedAtHostTime = hostTime
-            }
-            stateLock.unlock()
-            resumeFirstFrameContinuation(with: .success(()))
+        guard isCompleteVideoFrame(sampleBuffer), !isPaused else {
+            if !isPaused { reportHealth(.dropped(.screen, count: 1)) }
+            return
         }
-        videoInput.append(shiftedBuffer)
+        lastCompleteVideoBuffer = sampleBuffer
+        let offset = ptsOffset
+        let normalizedPTS = CMTimeSubtract(sampleBuffer.presentationTimeStamp, offset)
+        guard normalizedPTS.isValid else { reportHealth(.dropped(.screen, count: 1)); return }
+        reportHealth(.sample(.screen, bytes: Int64(max(0, CMSampleBufferGetTotalSampleSize(sampleBuffer)))))
+        if let current = activeChunk,
+           current.normalizedStartPTS != nil,
+           ScreenChunkRotationPolicy.shouldRotate(chunkStartPTS: current.normalizedStartPTS,
+                                                  incomingPTS: normalizedPTS) {
+            rotate(beforeAt: normalizedPTS)
+        }
+        guard let chunk = activeChunk else { return }
+        startChunkIfNeeded(chunk, normalizedPTS: normalizedPTS)
+        guard chunk.videoInput.isReadyForMoreMediaData,
+              let rebased = shifted(sampleBuffer,
+                                    by: screenChunkRebaseOffset(pauseOffset: offset,
+                                                                chunkStartPTS: chunk.normalizedStartPTS ?? normalizedPTS)) else {
+            reportHealth(.dropped(.screen, count: 1))
+            return
+        }
+        if chunk.videoInput.append(rebased) {
+            noteAppendedMediaPTS(normalizedPTS, for: chunk)
+        } else {
+            reportHealth(.failed(.screen, message: chunk.writer.error?.localizedDescription ?? "screen append failed"))
+        }
     }
 
     private func handleAudio(_ sampleBuffer: CMSampleBuffer) {
-        guard sessionStarted, !isPaused else { return }
-        guard let audioInput, audioInput.isReadyForMoreMediaData else { return }
-        guard let shifted = shifted(sampleBuffer, by: ptsOffset) else { return }
-        audioInput.append(shifted)
+        guard !isPaused else { return }
+        let offset = ptsOffset
+        let normalizedPTS = CMTimeSubtract(sampleBuffer.presentationTimeStamp, offset)
+        // Screen video stays video-only.  Audio still drives its rotation on a static
+        // desktop so the current video MP4 can be sealed within the five-second budget.
+        if let chunk = activeChunk, let chunkStart = chunk.normalizedStartPTS,
+           ScreenChunkRotationPolicy.shouldRotate(chunkStartPTS: chunkStart, incomingPTS: normalizedPTS),
+           let frozenFrame = lastCompleteVideoBuffer {
+            rotate(beforeAudioAt: normalizedPTS, frozenFrame: frozenFrame)
+        }
+        reportHealth(.sample(.systemAudio, bytes: Int64(max(0, CMSampleBufferGetTotalSampleSize(sampleBuffer)))))
+        reportHealth(.audioLevel(.systemAudio, CaptureHealthAudioLevel.peak(sampleBuffer: sampleBuffer)))
+        // A screen writer's origin is the canonical session zero.  SCK can deliver an
+        // audio preroll first; dropping it is preferable to inventing a separate clock
+        // that would shift every later chunk.  The next audio sample starts the `.m4a`.
+        guard let origin = timelineOriginPTS else {
+            reportHealth(.dropped(.systemAudio, count: 1))
+            return
+        }
+        guard CMTimeCompare(normalizedPTS, origin) >= 0 else {
+            reportHealth(.dropped(.systemAudio, count: 1))
+            return
+        }
+        if let active = activeSystemAudioChunk, let start = active.normalizedStartPTS,
+           ScreenChunkRotationPolicy.shouldRotate(chunkStartPTS: start, incomingPTS: normalizedPTS) {
+            rotateSystemAudio(beforeAt: normalizedPTS)
+        }
+        guard let active = activeSystemAudioChunk else {
+            reportHealth(.dropped(.systemAudio, count: 1))
+            return
+        }
+        startSystemAudioChunkIfNeeded(active, normalizedPTS: normalizedPTS)
+        guard let activeStart = active.normalizedStartPTS,
+              active.audioInput.isReadyForMoreMediaData else {
+            reportHealth(.dropped(.systemAudio, count: 1))
+            return
+        }
+        guard let rebased = shifted(sampleBuffer,
+                                    by: chunkRebaseOffset(pauseOffset: offset,
+                                                          chunkStartPTS: activeStart)) else {
+            reportHealth(.dropped(.systemAudio, count: 1))
+            return
+        }
+        if active.audioInput.append(rebased) {
+            active.lastNormalizedPTS = screenLatestAppendedMediaPTS(current: active.lastNormalizedPTS,
+                                                                      appended: normalizedPTS)
+        } else {
+            reportHealth(.failed(.systemAudio, message: active.writer.error?.localizedDescription ?? "system audio append failed"))
+        }
+    }
+
+    private func makeChunk(outputURL: URL, sequence: Int) throws -> ScreenWriterChunk {
+        let writer = try makeWriter(outputURL: outputURL)
+        let videoInput = makeVideoInput()
+        guard writer.canAdd(videoInput) else {
+            throw RecordingError.writerFailed("cannot add screen video input")
+        }
+        writer.add(videoInput)
+        guard writer.startWriting() else {
+            throw RecordingError.writerFailed(writer.error?.localizedDescription ?? "startWriting failed")
+        }
+        return ScreenWriterChunk(outputURL: outputURL, sequence: sequence, writer: writer,
+                                 videoInput: videoInput)
+    }
+
+    private func makeSystemAudioChunk(outputURL: URL, sequence: Int) throws -> SystemAudioWriterChunk {
+        let writer = try makeAudioWriter(outputURL: outputURL)
+        let audioInput = makeAudioInput()
+        guard writer.canAdd(audioInput) else {
+            throw RecordingError.writerFailed("cannot add system audio input")
+        }
+        writer.add(audioInput)
+        guard writer.startWriting() else {
+            throw RecordingError.writerFailed(writer.error?.localizedDescription ?? "system audio startWriting failed")
+        }
+        return SystemAudioWriterChunk(outputURL: outputURL, sequence: sequence, writer: writer, audioInput: audioInput)
+    }
+
+    /// Starts every MP4 at zero and rebases all video/audio PTS against this exact boundary.
+    /// `timelineOriginPTS` is never reset on rotation, so journal times remain contiguous
+    /// and exclude the same pause offsets used by the writer samples.
+    private func startChunkIfNeeded(_ chunk: ScreenWriterChunk, normalizedPTS: CMTime) {
+        guard chunk.normalizedStartPTS == nil else { return }
+        chunk.normalizedStartPTS = normalizedPTS
+        if timelineOriginPTS == nil { timelineOriginPTS = normalizedPTS }
+        let origin = timelineOriginPTS ?? normalizedPTS
+        chunk.timelineStartPTS = CMTimeSubtract(normalizedPTS, origin)
+        chunk.writer.startSession(atSourceTime: .zero)
+        stateLock.lock()
+        hasStartedMedia = true
+        if _startedAtHostTime == nil { _startedAtHostTime = CACurrentMediaTime() }
+        stateLock.unlock()
+        reportChunkOpen(chunk)
+        resumeFirstFrameContinuation(with: .success(()))
+    }
+
+    private func startSystemAudioChunkIfNeeded(_ chunk: SystemAudioWriterChunk, normalizedPTS: CMTime) {
+        guard chunk.normalizedStartPTS == nil, let origin = timelineOriginPTS else { return }
+        chunk.normalizedStartPTS = normalizedPTS
+        chunk.timelineStartPTS = CMTimeSubtract(normalizedPTS, origin)
+        chunk.writer.startSession(atSourceTime: .zero)
+        reportSystemAudioChunkOpen(chunk)
+    }
+
+    private func rotate(beforeAt normalizedPTS: CMTime) {
+        guard let outgoing = activeChunk else { return }
+        do {
+            let next = try makeChunk(outputURL: rotatedChunkURL(after: outgoing), sequence: reserveScreenChunkSequence())
+            activeChunk = next
+            startChunkIfNeeded(next, normalizedPTS: normalizedPTS)
+            // The new writer is live before the old one is asked to finish.  `seal` runs
+            // independently, so SCStream never pauses or restarts at this boundary.
+            // The first frame at the boundary belongs to the new writer, but the old
+            // frame's encoded duration normally reaches that same instant.  Declare the
+            // boundary (rather than its prior frame PTS) so the session composition does
+            // not manufacture a one-frame gap at every 30/60fps rotation.
+            seal(outgoing, endPTS: normalizedPTS)
+        } catch {
+            Self.logger.error("screen: could not rotate writer; preserving active chunk: \(String(describing: error), privacy: .public)")
+            FileLog.log("ScreenTrackRecorderLive.rotate: writer rotation failed: \(String(describing: error))")
+        }
+    }
+
+    /// Audio continues while a static desktop produces no new screen samples.  At an
+    /// audio-driven boundary we inject the last complete pixel buffer at t=0 of the next
+    /// writer, which makes that MP4 independently playable and keeps data-at-risk bounded
+    /// even for a silent-looking but long-running recording.
+    private func rotate(beforeAudioAt normalizedPTS: CMTime, frozenFrame: CMSampleBuffer) {
+        guard let outgoing = activeChunk else { return }
+        do {
+            let next = try makeChunk(outputURL: rotatedChunkURL(after: outgoing), sequence: reserveScreenChunkSequence())
+            // Give the outgoing video-only MP4 a real frame at its terminal boundary.
+            // Without this, a static display creates a one-frame MP4 even though the
+            // journal correctly says five seconds, and the resolver turns most of it into
+            // a gap after probing the file's actual duration.
+            appendFrozenFrame(to: outgoing, at: normalizedPTS, frozenFrame: frozenFrame)
+            activeChunk = next
+            startChunkIfNeeded(next, normalizedPTS: normalizedPTS)
+            guard next.videoInput.isReadyForMoreMediaData,
+                  let atZero = shifted(frozenFrame, by: frozenFrame.presentationTimeStamp) else {
+                activeChunk = outgoing
+                next.writer.cancelWriting()
+                report(TrackChunk(track: .screen, file: next.outputURL.lastPathComponent,
+                                  sequence: next.sequence, lifecycle: .failed,
+                                  sessionStartSeconds: next.timelineStartPTS.map(CMTimeGetSeconds)))
+                return
+            }
+            _ = next.videoInput.append(atZero)
+            noteAppendedMediaPTS(normalizedPTS, for: next)
+            seal(outgoing, endPTS: normalizedPTS)
+        } catch {
+            Self.logger.error("screen: could not audio-rotate writer; preserving active chunk: \(String(describing: error), privacy: .public)")
+            FileLog.log("ScreenTrackRecorderLive.rotate(audio): writer rotation failed: \(String(describing: error))")
+        }
+    }
+
+    private func appendFrozenFrame(to chunk: ScreenWriterChunk, at normalizedPTS: CMTime,
+                                   frozenFrame: CMSampleBuffer? = nil) {
+        guard let start = chunk.normalizedStartPTS,
+              CMTimeCompare(normalizedPTS, start) > 0,
+              chunk.videoInput.isReadyForMoreMediaData,
+              let frame = frozenFrame ?? lastCompleteVideoBuffer else { return }
+        let localTime = CMTimeSubtract(normalizedPTS, start)
+        let offset = CMTimeSubtract(frame.presentationTimeStamp, localTime)
+        guard let rebased = shifted(frame, by: offset), chunk.videoInput.append(rebased) else { return }
+        noteAppendedMediaPTS(normalizedPTS, for: chunk)
+    }
+
+    private func rotatedChunkURL(after chunk: ScreenWriterChunk) -> URL {
+        // Always derive siblings from the original target. Chaining from the prior file
+        // produces `screen-chunk-0001-chunk-0002.mp4`, which is neither stable nor pleasant
+        // for repair tooling. Continuation streams retain their own base only after an SCK
+        // death, but ordinary capture gets the predictable screen-chunk-N convention.
+        let base = (originalOutputURL ?? chunk.outputURL).deletingPathExtension()
+        let suffix = String(format: "-chunk-%04d", nextScreenChunkSequence)
+        return base.deletingLastPathComponent()
+            .appendingPathComponent(base.lastPathComponent + suffix)
+            .appendingPathExtension("mp4")
+    }
+
+    private func systemAudioInitialURL(for screenURL: URL) -> URL {
+        let screenBase = screenURL.deletingPathExtension()
+        let screenName = screenBase.lastPathComponent
+        let audioName: String
+        if screenName == "screen" {
+            audioName = "system-audio"
+        } else if screenName.hasPrefix("screen") {
+            audioName = "system-audio" + String(screenName.dropFirst("screen".count))
+        } else {
+            audioName = "system-audio-" + screenName
+        }
+        return screenBase.deletingLastPathComponent()
+            .appendingPathComponent(audioName)
+            .appendingPathExtension("m4a")
+    }
+
+    private func rotatedSystemAudioChunkURL(after chunk: SystemAudioWriterChunk) -> URL {
+        let initial = systemAudioInitialURL(for: originalOutputURL ?? chunk.outputURL)
+        let base = initial.deletingPathExtension()
+        let suffix = String(format: "-chunk-%04d", nextSystemAudioChunkSequence)
+        return base.deletingLastPathComponent()
+            .appendingPathComponent(base.lastPathComponent + suffix)
+            .appendingPathExtension("m4a")
+    }
+
+    private func rotateSystemAudio(beforeAt normalizedPTS: CMTime) {
+        guard let outgoing = activeSystemAudioChunk else { return }
+        do {
+            let next = try makeSystemAudioChunk(outputURL: rotatedSystemAudioChunkURL(after: outgoing),
+                                                sequence: reserveSystemAudioChunkSequence())
+            activeSystemAudioChunk = next
+            startSystemAudioChunkIfNeeded(next, normalizedPTS: normalizedPTS)
+            sealSystemAudio(outgoing, endPTS: normalizedPTS)
+        } catch {
+            Self.logger.error("system audio: could not rotate writer: \(String(describing: error), privacy: .public)")
+            FileLog.log("ScreenTrackRecorderLive.rotateSystemAudio: \(String(describing: error))")
+        }
+    }
+
+    private func reserveScreenChunkSequence() -> Int {
+        defer { nextScreenChunkSequence += 1 }
+        return nextScreenChunkSequence
+    }
+
+    private func reserveSystemAudioChunkSequence() -> Int {
+        defer { nextSystemAudioChunkSequence += 1 }
+        return nextSystemAudioChunkSequence
+    }
+
+    private func reportChunkOpen(_ chunk: ScreenWriterChunk?) {
+        guard let chunk else { return }
+        report(TrackChunk(track: .screen, file: chunk.outputURL.lastPathComponent,
+                          sequence: chunk.sequence, lifecycle: .open,
+                          sessionStartSeconds: chunk.timelineStartPTS.map(CMTimeGetSeconds)))
+    }
+
+    private func reportSystemAudioChunkOpen(_ chunk: SystemAudioWriterChunk?) {
+        guard let chunk else { return }
+        report(TrackChunk(track: .systemAudio, file: chunk.outputURL.lastPathComponent,
+                          sequence: chunk.sequence, lifecycle: .open,
+                          sessionStartSeconds: chunk.timelineStartPTS.map(CMTimeGetSeconds)))
+    }
+
+    private func seal(_ chunk: ScreenWriterChunk, endPTS: CMTime?) {
+        chunk.videoInput.markAsFinished()
+        let reporter = currentChunkReporter()
+        let origin = timelineOriginPTS
+        let start = chunk.timelineStartPTS.map(CMTimeGetSeconds)
+        let end = endPTS.flatMap { endPTS -> Double? in
+            guard let origin, endPTS.isValid else { return nil }
+            return max(0, CMTimeGetSeconds(CMTimeSubtract(endPTS, origin)))
+        }
+        guard chunk.normalizedStartPTS != nil else {
+            chunk.writer.cancelWriting()
+            reporter?(TrackChunk(track: .screen, file: chunk.outputURL.lastPathComponent,
+                                 sequence: chunk.sequence, lifecycle: .failed,
+                                 sessionStartSeconds: start, sessionEndSeconds: end))
+            return
+        }
+        let boxedChunk = UncheckedSendableBox(chunk)
+        let task = Task<ScreenChunkFinalizationResult, Never> {
+            var succeeded = false
+            do {
+                try await withStopStageTimeout(seconds: Self.stopStageTimeout) {
+                    await boxedChunk.value.writer.finishWriting()
+                }
+                succeeded = boxedChunk.value.writer.status == .completed
+            } catch {
+                boxedChunk.value.writer.cancelWriting()
+            }
+            let bytes = (try? FileManager.default.attributesOfItem(atPath: boxedChunk.value.outputURL.path)[.size]) as? Int64
+            let lifecycle: TrackChunkLifecycle = succeeded ? .finalized : .failed
+            reporter?(TrackChunk(track: .screen, file: boxedChunk.value.outputURL.lastPathComponent,
+                                 sequence: boxedChunk.value.sequence, lifecycle: lifecycle,
+                                 sessionStartSeconds: start, sessionEndSeconds: end,
+                                 byteCount: succeeded ? bytes : nil))
+            return ScreenChunkFinalizationResult(track: .screen, sequence: boxedChunk.value.sequence, succeeded: succeeded)
+        }
+        finalizationLock.lock()
+        finalizationTasks.append(task)
+        finalizationLock.unlock()
+    }
+
+    private func sealSystemAudio(_ chunk: SystemAudioWriterChunk, endPTS: CMTime?) {
+        chunk.audioInput.markAsFinished()
+        let reporter = currentChunkReporter()
+        let origin = timelineOriginPTS
+        let start = chunk.timelineStartPTS.map(CMTimeGetSeconds)
+        let end = endPTS.flatMap { endPTS -> Double? in
+            guard let origin, endPTS.isValid else { return nil }
+            return max(0, CMTimeGetSeconds(CMTimeSubtract(endPTS, origin)))
+        }
+        guard chunk.normalizedStartPTS != nil else {
+            chunk.writer.cancelWriting()
+            reporter?(TrackChunk(track: .systemAudio, file: chunk.outputURL.lastPathComponent,
+                                 sequence: chunk.sequence, lifecycle: .failed,
+                                 sessionStartSeconds: start, sessionEndSeconds: end))
+            return
+        }
+        let boxedChunk = UncheckedSendableBox(chunk)
+        let task = Task<ScreenChunkFinalizationResult, Never> {
+            var succeeded = false
+            do {
+                try await withStopStageTimeout(seconds: Self.stopStageTimeout) {
+                    await boxedChunk.value.writer.finishWriting()
+                }
+                succeeded = boxedChunk.value.writer.status == .completed
+            } catch {
+                boxedChunk.value.writer.cancelWriting()
+            }
+            let bytes = (try? FileManager.default.attributesOfItem(atPath: boxedChunk.value.outputURL.path)[.size]) as? Int64
+            reporter?(TrackChunk(track: .systemAudio, file: boxedChunk.value.outputURL.lastPathComponent,
+                                 sequence: boxedChunk.value.sequence,
+                                 lifecycle: succeeded ? .finalized : .failed,
+                                 sessionStartSeconds: start, sessionEndSeconds: end,
+                                 byteCount: succeeded ? bytes : nil))
+            return ScreenChunkFinalizationResult(track: .systemAudio, sequence: boxedChunk.value.sequence, succeeded: succeeded)
+        }
+        finalizationLock.lock()
+        finalizationTasks.append(task)
+        finalizationLock.unlock()
+    }
+
+    private func waitForOutstandingFinalizations() async throws {
+        let tasks = finalizationTaskSnapshot()
+        guard !tasks.isEmpty else { return }
+        let boxedTasks = UncheckedSendableBox(tasks)
+        let results = try await withStopStageTimeout(seconds: Self.stopStageTimeout) {
+            var results: [ScreenChunkFinalizationResult] = []
+            for task in boxedTasks.value {
+                let result = await task.value
+                results.append(result)
+            }
+            return results
+        }
+        let summary = screenCaptureFinalizationSummary(results)
+        if results.contains(where: { $0.track == .screen && !$0.succeeded }) {
+            setSystemAudioWarning("some screen video chunks failed to finalize")
+        } else if results.contains(where: { $0.track == .systemAudio && !$0.succeeded }) || !summary.systemAudioSucceeded {
+            setSystemAudioWarning("system audio chunks failed to finalize")
+        }
+        guard summary.screenSucceeded || summary.systemAudioSucceeded else {
+            throw RecordingError.writerFailed("screen and system audio chunk finalization failed")
+        }
+    }
+
+    private func finalizationTaskSnapshot() -> [Task<ScreenChunkFinalizationResult, Never>] {
+        finalizationLock.lock(); defer { finalizationLock.unlock() }
+        return finalizationTasks
+    }
+
+    private func currentChunkReporter() -> (@Sendable (TrackChunk) -> Void)? {
+        chunkReporterLock.lock(); defer { chunkReporterLock.unlock() }
+        return chunkReporter
+    }
+
+    private func report(_ chunk: TrackChunk) {
+        currentChunkReporter()?(chunk)
+    }
+
+    private func currentHealthReporter() -> (@Sendable (CaptureHealthEvent) -> Void)? {
+        healthReporterLock.lock(); defer { healthReporterLock.unlock() }
+        return healthReporter
+    }
+
+    private func reportHealth(_ event: CaptureHealthEvent) {
+        currentHealthReporter()?(event)
+    }
+
+    private func setSystemAudioWarning(_ warning: String) {
+        stateLock.lock(); defer { stateLock.unlock() }
+        _systemAudioWarning = warning
+    }
+
+    /// A static screen can continue producing audio for seconds after its last new video
+    /// frame.  The recovery descriptor must close at the newest successfully appended
+    /// sample of either stream, otherwise force-stop recovery truncates audible tail media.
+    private func noteAppendedMediaPTS(_ normalizedPTS: CMTime, for chunk: ScreenWriterChunk) {
+        chunk.lastNormalizedPTS = screenLatestAppendedMediaPTS(current: chunk.lastNormalizedPTS,
+                                                               appended: normalizedPTS)
     }
 
     /// Returns a copy of `sampleBuffer` with `offset` subtracted from every timing entry's
@@ -603,20 +1095,6 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         return shifted
     }
 
-    /// `SCContentFilter` needs a live `SCDisplay`, not just an id, so the shareable-content
-    /// snapshot is re-resolved here and matched against the id captured in `DisplayInfo`.
-    private func resolveSCDisplay() async throws -> SCDisplay {
-        let content: SCShareableContent
-        do {
-            content = try await SCShareableContent.current
-        } catch {
-            throw mapStartError(error)
-        }
-        guard let match = content.displays.first(where: { $0.displayID == display.displayID }) else {
-            throw RecordingError.deviceUnavailable("экран: выбранный дисплей недоступен")
-        }
-        return match
-    }
 }
 
 /// Internal signal used by `awaitFirstFrame()` to distinguish "grace period elapsed, no
@@ -636,9 +1114,37 @@ func anchorAndAppendTimes(samplePTS: CMTime, offset: CMTime) -> (anchor: CMTime,
     return (anchor: shiftedPTS, append: shiftedPTS)
 }
 
+/// Offset which converts an original ScreenCaptureKit PTS to a chunk-local PTS.  The first
+/// term removes intentional pauses globally; the second term rebases this particular MP4
+/// to zero.  Kept pure so a pause immediately before a rotation can be tested without SCK.
+func screenChunkRebaseOffset(pauseOffset: CMTime, chunkStartPTS: CMTime) -> CMTime {
+    chunkRebaseOffset(pauseOffset: pauseOffset, chunkStartPTS: chunkStartPTS)
+}
+
+/// Shared rebase equation for the video and physically separate system-audio writers.
+func chunkRebaseOffset(pauseOffset: CMTime, chunkStartPTS: CMTime) -> CMTime {
+    CMTimeAdd(pauseOffset, chunkStartPTS)
+}
+
+/// The chunk endpoint is the newest successfully appended stream sample, not merely the
+/// last video frame.  Static desktops can have a long audio tail after the last new frame.
+func screenLatestAppendedMediaPTS(current: CMTime?, appended: CMTime) -> CMTime? {
+    guard appended.isValid else { return current }
+    guard let current, current.isValid else { return appended }
+    return CMTimeCompare(appended, current) > 0 ? appended : current
+}
+
 private func makeWriter(outputURL: URL) throws -> AVAssetWriter {
     do {
         return try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
+    } catch {
+        throw RecordingError.writerFailed(error.localizedDescription)
+    }
+}
+
+private func makeAudioWriter(outputURL: URL) throws -> AVAssetWriter {
+    do {
+        return try AVAssetWriter(outputURL: outputURL, fileType: .m4a)
     } catch {
         throw RecordingError.writerFailed(error.localizedDescription)
     }
@@ -702,13 +1208,16 @@ private extension ScreenTrackRecorderLive {
         return input
     }
 
-    func makeStreamConfiguration() -> SCStreamConfiguration {
+    func makeStreamConfiguration(sourceRectInPoints: CGRect? = nil) -> SCStreamConfiguration {
         let configuration = SCStreamConfiguration()
         configuration.width = dimensions.width
         configuration.height = dimensions.height
         configuration.showsCursor = false
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: Int32(self.configuration.fps))
         configuration.capturesAudio = true
+        if let sourceRectInPoints {
+            configuration.sourceRect = sourceRectInPoints
+        }
         return configuration
     }
 }

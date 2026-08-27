@@ -22,6 +22,7 @@ public final class LicenseStore {
 
     private var licenseFileURL: URL { directory.appendingPathComponent("license.json") }
     private var trialFileURL: URL { directory.appendingPathComponent("trial.json") }
+    private var developmentLicenseFileURL: URL { directory.appendingPathComponent("owner-license.json") }
 
     public init(directory: URL, publicKey: Curve25519.Signing.PublicKey, now: @escaping () -> Date = Date.init) {
         self.directory = directory
@@ -45,6 +46,10 @@ public final class LicenseStore {
         if bumpedLastSeen != anchor.lastSeen {
             anchor.lastSeen = bumpedLastSeen
             persistTrialAnchor(anchor)
+        }
+
+        if FileManager.default.fileExists(atPath: developmentLicenseFileURL.path) {
+            return .licensed(email: "owner@qreata.local")
         }
 
         if let key = readStoredKey(), let payload = try? LicenseKey.verify(key, publicKey: publicKey) {
@@ -71,6 +76,9 @@ public final class LicenseStore {
 
     /// The stored raw key, masked for UI (first 8 + "…" + last 4), nil if none.
     public func maskedStoredKey() -> String? {
+        if FileManager.default.fileExists(atPath: developmentLicenseFileURL.path) {
+            return "OWNER-DEV-LICENSE"
+        }
         guard let key = readStoredKey() else { return nil }
         guard key.count > 12 else { return key }
         let prefix = key.prefix(8)

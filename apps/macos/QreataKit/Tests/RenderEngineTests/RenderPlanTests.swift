@@ -205,6 +205,41 @@ final class RenderPlanTests: XCTestCase {
         XCTAssertEqual(plan.micRanges[0].fileEnd, 1.5, accuracy: 1e-9)
     }
 
+    func test_chunkedScreenPlanUsesSameResolverTopologyAsPreviewBuilder() {
+        let first = MediaChunkDescriptor(relativePath: "chunks/screen-0000.mp4", sequence: 0,
+                                         sessionStart: 0, sessionEnd: 2, mediaDuration: 2, state: .sealed)
+        let second = MediaChunkDescriptor(relativePath: "chunks/screen-0001.mp4", sequence: 1,
+                                          sessionStart: 4, sessionEnd: 6, mediaDuration: 2, state: .sealed)
+        var manifest = ProjectManifest.standard(
+            duration: 6, width: 1920, height: 1080, fps: 30,
+            hasCamera: false, hasMic: false, hasCursor: false, now: "now",
+            screenStartHostTime: 20, sessionStartHostTime: 10)
+        manifest.mediaTracks = [MediaTrackDescriptor(role: .screen, chunks: [first, second])]
+        let state = editState(segments: [EditSegment(id: "cut", start: 1, end: 5)])
+
+        let plan = RenderPlan(state: state, manifest: manifest)
+        let previewTopology = TrackTimeResolver(manifest: manifest, role: .screen).slices(in: 0..<6)
+
+        XCTAssertEqual(plan.chunkTimelineSlices[.screen], previewTopology)
+        // Chunk assets have already been inserted at session time, so the exporter must
+        // not apply the legacy host-time lead-in a second time.
+        XCTAssertEqual(plan.leadIns.screen, 0)
+        XCTAssertEqual(plan.screenRanges.first?.fileStart, 1)
+        XCTAssertEqual(plan.screenRanges.first?.fileEnd, 5)
+    }
+
+    func test_separateSystemAudioChunkTrackGetsItsOwnReadRanges() {
+        let systemAudio = MediaChunkDescriptor(relativePath: "chunks/system-audio-0000.m4a", sequence: 0,
+                                               sessionStart: 0, sessionEnd: 3, mediaDuration: 3, state: .sealed)
+        var manifest = ProjectManifest.standard(duration: 3, width: 1920, height: 1080, fps: 30,
+                                                hasCamera: false, hasMic: false, hasCursor: false, now: "now")
+        manifest.mediaTracks = [MediaTrackDescriptor(role: .systemAudio, chunks: [systemAudio])]
+
+        let plan = RenderPlan(state: editState(segments: [EditSegment(id: "s", start: 1, end: 2)]),
+                              manifest: manifest)
+        XCTAssertEqual(plan.systemAudioRanges, [SegmentReadRange(segmentID: "s", fileStart: 1, fileEnd: 2)])
+    }
+
     // MARK: - bitrate table
 
     func test_bitrate_table() {

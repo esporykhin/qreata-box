@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "Qreata записывает видео с камеры для кружочка автора поверх экрана.";
+"NSMicrophoneUsageDescription" = "Qreata записывает звук с микрофона для дорожки голоса в видео.";
+"NSScreenCaptureDescription" = "Qreata записывает содержимое экрана для создания видео.";

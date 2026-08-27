@@ -15,7 +15,9 @@ struct TellaLauncherView: View {
 
     @State private var cameras: [CaptureDevice] = []
     @State private var microphones: [CaptureDevice] = []
-    @State private var displays: [DisplayInfo] = []
+    @State private var sourceCatalog = CaptureSourceCatalog(displays: [], windows: [], applications: [])
+    @State private var capturePickerMode: CapturePickerMode = .display
+    @State private var areaPreset: CaptureAreaPreset = .center80
     @State private var openBottomMenu: LauncherSettingsSection?
     @State private var showAdvancedMenu = false
     @State private var countdownRemaining: Int?
@@ -54,14 +56,18 @@ struct TellaLauncherView: View {
         .onAppear {
             cameras = DeviceCatalog.cameras()
             microphones = DeviceCatalog.microphones()
+            syncPickerModeWithCurrentTarget()
             selfPreview.setEffect(viewModel.cameraBackground)
-            Task { await loadDisplays() }
+            Task { await loadCaptureSources() }
         }
         .onChange(of: viewModel.cameraBackground) { _, newValue in
             selfPreview.setEffect(newValue)
         }
         .onChange(of: viewModel.phase) { _, _ in
             cancelCountdown()
+        }
+        .onChange(of: viewModel.captureTarget) { _, _ in
+            syncPickerModeWithCurrentTarget()
         }
         .onExitCommand(perform: handleExitCommand)
     }
@@ -107,18 +113,18 @@ struct TellaLauncherView: View {
     private var previewContent: some View {
         if !viewModel.cameraEnabled {
             Color(hex: "#242428")
-                .overlay(placeholderIcon("video.slash", label: "Камера выключена"))
+                .overlay(placeholderIcon("video.slash", label: QreataL10n.tr("launcher.cameraOff")))
         } else if !viewModel.cameraPreviewEnabled {
             Color(hex: "#242428")
                 .overlay {
-                    Button("Включить превью") {
+                    Button(QreataL10n.tr("launcher.enablePreview")) {
                         viewModel.cameraPreviewEnabled = true
                     }
                     .buttonStyle(.launcherSecondary)
                 }
         } else if selfPreview.authorization == .denied {
             Color(hex: "#242428")
-                .overlay(placeholderIcon("video.slash", label: "Нет доступа"))
+                .overlay(placeholderIcon("video.slash", label: QreataL10n.tr("launcher.noAccess")))
         } else if let frame = selfPreview.compositedFrame {
             Image(decorative: frame, scale: 1)
                 .resizable()
@@ -183,16 +189,16 @@ struct TellaLauncherView: View {
                 .clipShape(Circle())
         }
         .buttonStyle(.plain)
-        .help("Закрыть окно")
-        .accessibilityLabel("Закрыть окно")
+        .help(QreataL10n.tr("launcher.close"))
+        .accessibilityLabel(QreataL10n.tr("launcher.close"))
     }
 
     private var statusText: String {
         switch viewModel.phase {
-        case .idle: "Готово к записи"
-        case .preparing: "Подготовка…"
-        case .recording: "Запись…"
-        case .error: "Ошибка"
+        case .idle: QreataL10n.tr("launcher.ready")
+        case .preparing: QreataL10n.tr("launcher.preparing")
+        case .recording: QreataL10n.tr("launcher.recording")
+        case .error: QreataL10n.tr("launcher.error")
         }
     }
 
@@ -211,8 +217,8 @@ struct TellaLauncherView: View {
                 .clipShape(Circle())
         }
         .buttonStyle(.plain)
-        .help("Дополнительные настройки")
-        .accessibilityLabel("Дополнительные настройки")
+        .help(QreataL10n.tr("launcher.advancedSettings"))
+        .accessibilityLabel(QreataL10n.tr("launcher.advancedSettings"))
     }
 
     // MARK: - Self-view shape/size controls
@@ -221,10 +227,10 @@ struct TellaLauncherView: View {
     /// camera layer. They deliberately do not affect the launcher window's dimensions.
     private var selfViewControls: some View {
         VStack(spacing: 8) {
-            labeledSegmentedRow(title: "Форма",
+            labeledSegmentedRow(title: QreataL10n.tr("launcher.shape"),
                                 items: LauncherSelfViewShape.allCases.map { (value: $0, label: $0.label) },
                                 selection: viewModel.launcherShape) { viewModel.launcherShape = $0 }
-            labeledSegmentedRow(title: "Размер",
+            labeledSegmentedRow(title: QreataL10n.tr("effects.size"),
                                 items: LauncherSelfViewSize.allCases.map { (value: $0, label: $0.label) },
                                 selection: viewModel.launcherSize) { viewModel.launcherSize = $0 }
         }
@@ -300,8 +306,8 @@ struct TellaLauncherView: View {
         .buttonStyle(.plain)
         .disabled(isPreparing)
         .keyboardShortcut(.defaultAction)
-        .help(isPreparing ? "Подготовка…" : "Записать")
-        .accessibilityLabel(isPreparing ? "Подготовка…" : "Записать")
+        .help(isPreparing ? QreataL10n.tr("launcher.preparing") : QreataL10n.tr("launcher.record"))
+        .accessibilityLabel(isPreparing ? QreataL10n.tr("launcher.preparing") : QreataL10n.tr("launcher.record"))
     }
 
     private var isPreparing: Bool {
@@ -315,19 +321,19 @@ struct TellaLauncherView: View {
         HStack(spacing: LauncherWindowLayout.bottomControlSpacing) {
             bottomBarItem(for: .microphone,
                           icon: viewModel.micEnabled ? "mic.fill" : "mic.slash.fill",
-                          title: "Микрофон",
+                          title: QreataL10n.tr("launcher.microphone"),
                           detail: microphoneChipTitle)
             bottomBarItem(for: .camera,
                           icon: viewModel.cameraEnabled ? "video.fill" : "video.slash.fill",
-                          title: "Камера",
+                          title: QreataL10n.tr("launcher.camera"),
                           detail: cameraChipTitle)
             bottomBarItem(for: .screen,
                           icon: "display",
-                          title: "Экран",
+                          title: QreataL10n.tr("launcher.screen"),
                           detail: screenChipTitle)
             bottomBarItem(for: .background,
                           icon: "person.crop.rectangle",
-                          title: "Фон",
+                          title: QreataL10n.tr("launcher.background"),
                           detail: backgroundChipTitle)
             Spacer(minLength: 4)
             recordButton
@@ -362,7 +368,7 @@ struct TellaLauncherView: View {
     }
 
     private var microphoneChipTitle: String {
-        guard viewModel.micEnabled else { return "выкл" }
+            guard viewModel.micEnabled else { return QreataL10n.tr("launcher.offLower") }
         guard let selected = microphones.first(where: { $0.id == viewModel.selectedMicID }) ?? microphones.first else {
             return ""
         }
@@ -370,25 +376,28 @@ struct TellaLauncherView: View {
     }
 
     private var cameraChipTitle: String {
-        guard viewModel.cameraEnabled else { return "Камера выкл" }
+        guard viewModel.cameraEnabled else { return QreataL10n.tr("launcher.cameraOffShort") }
         guard let selected = cameras.first(where: { $0.id == viewModel.selectedCameraID }) ?? cameras.first else {
-            return "HD-камера"
+            return QreataL10n.tr("launcher.hdCamera")
         }
         return selected.name
     }
 
     private var screenChipTitle: String {
-        guard let selected = displays.first(where: { $0.displayID == viewModel.selectedDisplayID }) ?? displays.first else {
-            return "выкл"
+        guard let target = viewModel.captureTarget else { return QreataL10n.tr("launcher.offLower") }
+        switch target {
+        case let .display(display): return display.displayName ?? QreataL10n.tr("launcher.captureDisplay")
+        case let .window(window): return window.title ?? window.owningApplicationBundleIdentifier
+        case let .application(application): return application.applicationName ?? application.bundleIdentifier
+        case .area: return QreataL10n.tr("launcher.captureArea")
         }
-        return "вкл — \(selected.name)"
     }
 
     private var backgroundChipTitle: String {
         switch viewModel.cameraBackground {
-        case nil: "Без замены"
-        case .blur: "Размытие"
-        case .color: "Цвет"
+        case nil: QreataL10n.tr("launcher.noReplacement")
+        case .blur: QreataL10n.tr("launcher.blur")
+        case .color: QreataL10n.tr("launcher.color")
         }
     }
 
@@ -408,8 +417,8 @@ struct TellaLauncherView: View {
 
     private var microphoneMenuContent: some View {
         VStack(alignment: .leading, spacing: 4) {
-            OverlayHeader(title: "Микрофон", onDismiss: { openBottomMenu = nil })
-            AccordionSwitchRow(title: "Микрофон", isOn: $viewModel.micEnabled)
+            OverlayHeader(title: QreataL10n.tr("launcher.microphone"), onDismiss: { openBottomMenu = nil })
+            AccordionSwitchRow(title: QreataL10n.tr("launcher.microphone"), isOn: $viewModel.micEnabled)
             if !microphones.isEmpty {
                 AccordionDivider()
                 ScrollView {
@@ -429,9 +438,9 @@ struct TellaLauncherView: View {
 
     private var cameraMenuContent: some View {
         VStack(alignment: .leading, spacing: 4) {
-            OverlayHeader(title: "Камера", onDismiss: { openBottomMenu = nil })
-            AccordionSwitchRow(title: "Камера", isOn: $viewModel.cameraEnabled)
-            AccordionSwitchRow(title: "Превью", isOn: $viewModel.cameraPreviewEnabled)
+            OverlayHeader(title: QreataL10n.tr("launcher.camera"), onDismiss: { openBottomMenu = nil })
+            AccordionSwitchRow(title: QreataL10n.tr("launcher.camera"), isOn: $viewModel.cameraEnabled)
+            AccordionSwitchRow(title: QreataL10n.tr("launcher.preview"), isOn: $viewModel.cameraPreviewEnabled)
             if !cameras.isEmpty {
                 AccordionDivider()
                 ScrollView {
@@ -451,40 +460,132 @@ struct TellaLauncherView: View {
 
     private var screenMenuContent: some View {
         VStack(alignment: .leading, spacing: 4) {
-            OverlayHeader(title: "Экран", onDismiss: { openBottomMenu = nil })
-            if displays.isEmpty {
-                Text("Нет дисплеев")
+            OverlayHeader(title: QreataL10n.tr("launcher.screen"), onDismiss: { openBottomMenu = nil })
+            InlineSegmentedRow(items: CapturePickerMode.allCases.map { (value: $0, label: $0.label) },
+                               selection: capturePickerMode) { mode in
+                capturePickerMode = mode
+            }
+            if sourceCatalog.displays.isEmpty {
+                Text(QreataL10n.tr("launcher.noDisplays"))
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.Launcher.textMuted)
                     .padding(.horizontal, 8)
                     .frame(height: 30)
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(displays, id: \.displayID) { display in
-                            AccordionRow(title: display.name, selected: display.displayID == viewModel.selectedDisplayID) {
-                                viewModel.selectedDisplayID = display.displayID
-                                openBottomMenu = nil
-                            }
-                        }
-                    }
-                }
-                .frame(height: LauncherWindowLayout.deviceListHeight(itemCount: displays.count))
+                captureSourcePicker
             }
         }
     }
 
+    @ViewBuilder
+    private var captureSourcePicker: some View {
+        switch capturePickerMode {
+        case .display:
+            sourceRows(sourceCatalog.displays, id: \.displayID) { display in
+                AccordionRow(title: display.displayName, selected: isSelectedDisplay(display.displayID)) {
+                    viewModel.captureTarget = .display(CaptureDisplayTarget(displayID: display.displayID,
+                                                                            displayName: display.displayName))
+                    openBottomMenu = nil
+                }
+            }
+        case .window:
+            let windows = sourceCatalog.windows.filter { isAllowed($0) }
+            sourceRows(windows, id: \.windowID) { window in
+                AccordionRow(title: window.title ?? window.owningApplicationBundleIdentifier,
+                             selected: isSelectedWindow(window)) {
+                    viewModel.captureTarget = .window(CaptureWindowTarget(windowID: window.windowID,
+                        owningApplicationBundleIdentifier: window.owningApplicationBundleIdentifier, title: window.title))
+                    openBottomMenu = nil
+                }
+            }
+        case .application:
+            let applications = sourceCatalog.applications.filter { isAllowed($0) && $0.captureDisplayID != nil }
+            VStack(alignment: .leading, spacing: 3) {
+                sourceRows(applications, id: \.bundleIdentifier) { application in
+                    AccordionRow(title: application.applicationName, selected: isSelectedApplication(application)) {
+                        viewModel.captureTarget = .application(CaptureApplicationTarget(
+                            bundleIdentifier: application.bundleIdentifier, applicationName: application.applicationName))
+                        openBottomMenu = nil
+                    }
+                }
+                Text(QreataL10n.tr("launcher.appSingleDisplayHint"))
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.Launcher.textMuted)
+                    .padding(.horizontal, 8)
+            }
+        case .area:
+            VStack(alignment: .leading, spacing: 5) {
+                Text(QreataL10n.tr("launcher.areaPreset"))
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Theme.Launcher.textMuted)
+                    .padding(.horizontal, 8)
+                InlineSegmentedRow(items: CaptureAreaPreset.allCases.map { (value: $0, label: $0.label) },
+                                   selection: areaPreset) { preset in
+                    areaPreset = preset
+                    if case let .area(target) = viewModel.captureTarget {
+                        viewModel.captureTarget = .area(CaptureAreaTarget(displayID: target.displayID,
+                                                                           normalizedRect: preset.normalizedRect))
+                    }
+                }
+                sourceRows(sourceCatalog.displays, id: \.displayID) { display in
+                    AccordionRow(title: display.displayName, selected: isSelectedArea(display.displayID)) {
+                        viewModel.captureTarget = .area(CaptureAreaTarget(displayID: display.displayID,
+                                                                            normalizedRect: areaPreset.normalizedRect))
+                        openBottomMenu = nil
+                    }
+                }
+            }
+        }
+    }
+
+    private func sourceRows<Item, ID: Hashable, Content: View>(_ items: [Item], id: KeyPath<Item, ID>,
+                                                                 @ViewBuilder content: @escaping (Item) -> Content) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 2) {
+                ForEach(items, id: id, content: content)
+            }
+        }
+        .frame(height: LauncherWindowLayout.deviceListHeight(itemCount: items.count))
+    }
+
+    private func isSelectedDisplay(_ id: UInt32) -> Bool {
+        if case let .display(target) = viewModel.captureTarget { return target.displayID == id }
+        return false
+    }
+    private func isSelectedArea(_ id: UInt32) -> Bool {
+        if case let .area(target) = viewModel.captureTarget { return target.displayID == id }
+        return false
+    }
+    private func isSelectedWindow(_ window: CaptureWindowSource) -> Bool {
+        if case let .window(target) = viewModel.captureTarget {
+            return target.windowID == window.windowID && target.owningApplicationBundleIdentifier == window.owningApplicationBundleIdentifier
+        }
+        return false
+    }
+    private func isSelectedApplication(_ application: CaptureApplicationSource) -> Bool {
+        if case let .application(target) = viewModel.captureTarget { return target.bundleIdentifier == application.bundleIdentifier }
+        return false
+    }
+    private func isAllowed(_ window: CaptureWindowSource) -> Bool {
+        !viewModel.capturePrivacyPolicy.excludes(window: window) &&
+            window.owningApplicationBundleIdentifier != Bundle.main.bundleIdentifier
+    }
+    private func isAllowed(_ application: CaptureApplicationSource) -> Bool {
+        !viewModel.capturePrivacyPolicy.excludes(applicationBundleIdentifier: application.bundleIdentifier) &&
+            application.bundleIdentifier != Bundle.main.bundleIdentifier
+    }
+
     private var backgroundMenuContent: some View {
         VStack(alignment: .leading, spacing: 8) {
-            OverlayHeader(title: "Фон камеры", onDismiss: { openBottomMenu = nil })
-            AccordionRow(title: "Без замены", selected: viewModel.cameraBackground == nil) {
+            OverlayHeader(title: QreataL10n.tr("launcher.cameraBackground"), onDismiss: { openBottomMenu = nil })
+            AccordionRow(title: QreataL10n.tr("launcher.noReplacement"), selected: viewModel.cameraBackground == nil) {
                 viewModel.setCameraBackground(nil)
             }
-            AccordionRow(title: "Размытие", selected: isBlurBackground) {
+            AccordionRow(title: QreataL10n.tr("launcher.blur"), selected: isBlurBackground) {
                 viewModel.setCameraBackground(.blur(intensity: 0.7))
             }
             AccordionDivider()
-            Text("Цвет")
+            Text(QreataL10n.tr("launcher.color"))
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(Theme.Launcher.textMuted)
                 .padding(.horizontal, 8)
@@ -541,7 +642,7 @@ struct TellaLauncherView: View {
     private var advancedMenuOverlay: some View {
         FlatMenuOverlay(onDismiss: { showAdvancedMenu = false }) {
             VStack(alignment: .leading, spacing: 4) {
-                OverlayHeader(title: "Качество", onDismiss: { showAdvancedMenu = false })
+                OverlayHeader(title: QreataL10n.tr("launcher.quality"), onDismiss: { showAdvancedMenu = false })
                 InlineSegmentedRow(items: QualityPreset.allCases.map { (value: $0, label: presetLabel($0)) },
                                     selection: viewModel.preset) { preset in
                     viewModel.preset = preset
@@ -552,7 +653,7 @@ struct TellaLauncherView: View {
                 HStack {
                     RecordingsMenuButton(viewModel: viewModel, onShowLibrary: onShowLibrary)
                     Spacer()
-                    FooterLinkButton(title: "Выход", help: LauncherView.versionString) {
+                    FooterLinkButton(title: QreataL10n.tr("launcher.quit"), help: LauncherView.versionString) {
                         NSApplication.shared.terminate(nil)
                     }
                 }
@@ -602,7 +703,7 @@ struct TellaLauncherView: View {
                     .font(.system(size: 96, weight: .bold, design: .monospaced))
                     .foregroundStyle(.white)
 
-                Button("Отмена", action: cancelCountdown)
+                Button(QreataL10n.tr("settings.cancel"), action: cancelCountdown)
                     .buttonStyle(.launcherSecondary)
             }
         }
@@ -612,11 +713,33 @@ struct TellaLauncherView: View {
 
     // MARK: - Helpers
 
-    private func loadDisplays() async {
-        guard let resolved = try? await DisplayInfo.allDisplays() else { return }
-        displays = resolved
-        if viewModel.selectedDisplayID == nil {
-            viewModel.selectedDisplayID = resolved.first?.displayID
+    private func loadCaptureSources() async {
+        guard let resolved = try? await CaptureSourceCatalog.loadFromSystem() else { return }
+        sourceCatalog = resolved
+        if viewModel.captureTarget == nil,
+           let mainID = NSScreen.main?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32,
+           case let .display(target) = try? CaptureTargetResolver.legacyDefault(in: resolved, mainDisplayID: mainID),
+           let display = resolved.displays.first(where: { $0.displayID == target.displayID }) {
+            viewModel.captureTarget = .display(CaptureDisplayTarget(displayID: display.displayID,
+                                                                     displayName: display.displayName))
+        }
+        syncPickerModeWithCurrentTarget()
+    }
+
+    private func syncPickerModeWithCurrentTarget() {
+        guard let target = viewModel.captureTarget else { return }
+        switch target {
+        case .display:
+            capturePickerMode = .display
+        case .window:
+            capturePickerMode = .window
+        case .application:
+            capturePickerMode = .application
+        case .area(let target):
+            capturePickerMode = .area
+            if let preset = CaptureAreaPreset.allCases.first(where: { $0.normalizedRect == target.normalizedRect }) {
+                areaPreset = preset
+            }
         }
     }
 
@@ -625,7 +748,7 @@ struct TellaLauncherView: View {
         case .p720: "720p"
         case .p1080: "1080p"
         case .p4k: "4K"
-        case .native: "Как есть"
+        case .native: QreataL10n.tr("launcher.native")
         }
     }
 
@@ -638,6 +761,31 @@ struct TellaLauncherView: View {
             showAdvancedMenu = false
         } else {
             onClose()
+        }
+    }
+}
+
+private enum CapturePickerMode: CaseIterable, Hashable {
+    case display, window, application, area
+
+    var label: String {
+        switch self {
+        case .display: QreataL10n.tr("launcher.captureDisplay")
+        case .window: QreataL10n.tr("launcher.captureWindow")
+        case .application: QreataL10n.tr("launcher.captureApplication")
+        case .area: QreataL10n.tr("launcher.captureArea")
+        }
+    }
+}
+
+private extension CaptureAreaPreset {
+    var label: String {
+        switch self {
+        case .center80: QreataL10n.tr("launcher.areaCenter80")
+        case .leftHalf: QreataL10n.tr("launcher.areaLeftHalf")
+        case .rightHalf: QreataL10n.tr("launcher.areaRightHalf")
+        case .topHalf: QreataL10n.tr("launcher.areaTopHalf")
+        case .bottomHalf: QreataL10n.tr("launcher.areaBottomHalf")
         }
     }
 }
@@ -698,8 +846,8 @@ private struct OverlayHeader: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut(.cancelAction)
-            .help("Закрыть")
-            .accessibilityLabel("Закрыть")
+            .help(QreataL10n.tr("launcher.close"))
+            .accessibilityLabel(QreataL10n.tr("launcher.close"))
         }
         .frame(height: 28)
     }

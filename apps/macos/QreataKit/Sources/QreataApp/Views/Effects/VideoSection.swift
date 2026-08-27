@@ -9,11 +9,11 @@ struct VideoSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-            Theme.sectionHeader("Видео", icon: "rectangle.dashed")
+            Theme.sectionHeader(QreataL10n.tr("effects.video"), icon: "rectangle.dashed")
 
             HStack {
-                Text("Отступы")
-                Slider(value: Binding(
+                Text(QreataL10n.tr("effects.padding"))
+                QreataSlider(value: Binding(
                     get: { viewModel.state.videoPadding },
                     set: { viewModel.setPadding($0) }
                 ), in: 0...100, step: 4)
@@ -22,8 +22,8 @@ struct VideoSection: View {
                     .frame(width: 30, alignment: .trailing)
             }
             HStack {
-                Text("Скругление")
-                Slider(value: Binding(
+                Text(QreataL10n.tr("effects.cornerRadius"))
+                QreataSlider(value: Binding(
                     get: { viewModel.state.videoBorderRadius },
                     set: { viewModel.setRadius($0) }
                 ), in: 0...48, step: 2)

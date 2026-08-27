@@ -17,7 +17,7 @@ struct RecordingsMenuButton: View {
     var body: some View {
         Menu {
             if entries.isEmpty {
-                Text("Записей пока нет")
+                Text(QreataL10n.tr("library.noRecordings"))
             } else {
                 ForEach(entries) { entry in
                     Button(rowTitle(for: entry)) {
@@ -26,14 +26,14 @@ struct RecordingsMenuButton: View {
                 }
                 Divider()
             }
-            Button("Открыть библиотеку") {
+            Button(QreataL10n.tr("library.openLibrary")) {
                 onShowLibrary()
             }
-            Button("Показать в Finder") {
+            Button(QreataL10n.tr("library.showInFinder")) {
                 showInFinder()
             }
         } label: {
-            Text("Мои записи")
+            Text(QreataL10n.tr("library.myRecordings"))
                 .font(.system(size: 11))
                 .foregroundStyle(Theme.Launcher.textMuted)
                 .underline(isHovering)

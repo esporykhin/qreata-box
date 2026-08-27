@@ -87,14 +87,14 @@ final class StatusItemController: NSObject {
     private func showContextMenu() {
         guard let button = statusItem.button else { return }
         let menu = NSMenu()
-        menu.addItem(withTitle: "Мои записи", action: #selector(showLibrary), keyEquivalent: "")
+        menu.addItem(withTitle: QreataL10n.tr("library.myRecordings"), action: #selector(showLibrary), keyEquivalent: "")
             .target = self
-        menu.addItem(withTitle: "Настройки…", action: #selector(showSettings), keyEquivalent: ",")
+        menu.addItem(withTitle: QreataL10n.tr("settings.menu"), action: #selector(showSettings), keyEquivalent: ",")
             .target = self
-        menu.addItem(withTitle: "О программе Qreata", action: #selector(showAbout), keyEquivalent: "")
+        menu.addItem(withTitle: QreataL10n.tr("about.appMenu"), action: #selector(showAbout), keyEquivalent: "")
             .target = self
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Выход", action: #selector(quit), keyEquivalent: "q")
+        menu.addItem(withTitle: QreataL10n.tr("launcher.quit"), action: #selector(quit), keyEquivalent: "q")
             .target = self
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height), in: button)
     }

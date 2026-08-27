@@ -53,7 +53,7 @@ struct EditorScreenView: View {
     private var loadingState: some View {
         VStack(spacing: Theme.Spacing.md) {
             ProgressView()
-            Text("Открываю запись…")
+            Text(QreataL10n.tr("editor.openingRecording"))
                 .font(.system(size: 13))
                 .foregroundStyle(Theme.Light.textMuted)
         }
@@ -71,7 +71,7 @@ struct EditorScreenView: View {
             Button {
                 model.go(to: .library)
             } label: {
-                Text("← Библиотека")
+                Text("← " + QreataL10n.tr("editor.backToLibrary"))
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Theme.Light.textPrimary.opacity(0.85))
             }
@@ -110,7 +110,7 @@ struct EditorScreenView: View {
             player = controller
             installTeardown(viewModel: vm, player: controller)
         } catch {
-            loadErrorMessage = "Не удалось открыть проект: \(error.localizedDescription)"
+            loadErrorMessage = QreataL10n.format("editor.openFailed", error.localizedDescription)
         }
     }
 

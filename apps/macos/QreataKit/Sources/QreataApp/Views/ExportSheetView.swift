@@ -44,25 +44,25 @@ struct ExportSheetView: View {
 
     private var blockedContent: some View {
         VStack(spacing: Theme.Spacing.md) {
-            Text("Триал истёк. Активируйте лицензию, чтобы экспортировать.")
+            Text(QreataL10n.tr("export.trialExpired"))
                 .multilineTextAlignment(.center)
-            Button("Активировать…") {
+            Button(QreataL10n.tr("export.activate")) {
                 dismiss()
                 onLicenseRequired()
             }
             .buttonStyle(.qreataPrimary)
-            Button("Закрыть") { dismiss() }
+            Button(QreataL10n.tr("export.close")) { dismiss() }
                 .buttonStyle(.qreataSecondary)
         }
     }
 
     private func exportingContent(progress: Double) -> some View {
         VStack(spacing: Theme.Spacing.md) {
-            Text("Экспорт видео")
+            Text(QreataL10n.tr("export.video"))
                 .font(.headline)
             ProgressView(value: progress)
                 .tint(Theme.accent)
-            Button("Отменить") { viewModel.cancel() }
+            Button(QreataL10n.tr("export.cancelAction")) { viewModel.cancel() }
                 .buttonStyle(.qreataSecondary)
         }
         // Clears any leftover Google Drive upload state from a previous export the
@@ -78,14 +78,14 @@ struct ExportSheetView: View {
 
     private func doneContent(url: URL) -> some View {
         VStack(spacing: Theme.Spacing.md) {
-            Text("Готово!")
+            Text(QreataL10n.tr("export.done"))
                 .font(.headline)
-            Button("Показать в Finder") {
+            Button(QreataL10n.tr("export.showInFinder")) {
                 NSWorkspace.shared.activateFileViewerSelecting([url])
             }
             .buttonStyle(.qreataPrimary)
             driveSection(url: url)
-            Button("Закрыть") { viewModel.dismiss() }
+            Button(QreataL10n.tr("export.close")) { viewModel.dismiss() }
                 .buttonStyle(.qreataSecondary)
         }
         .onChange(of: driveController.upload) { _, newValue in
@@ -100,17 +100,17 @@ struct ExportSheetView: View {
         switch driveController.upload {
         case .none:
             if case .connected = driveController.connectionState {
-                Button("Загрузить на Google Диск") {
+                Button(QreataL10n.tr("export.uploadDrive")) {
                     startUpload(url: url)
                 }
                 .buttonStyle(.qreataSecondary)
             } else {
                 VStack(spacing: Theme.Spacing.sm) {
-                    Text("Подключите Google Диск, чтобы загрузить видео")
+                    Text(QreataL10n.tr("export.connectDrive"))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
-                    Button("Открыть настройки") {
+                    Button(QreataL10n.tr("export.openSettings")) {
                         dismiss()
                         onOpenDriveSettings()
                     }
@@ -121,17 +121,17 @@ struct ExportSheetView: View {
             VStack(spacing: Theme.Spacing.sm) {
                 ProgressView(value: fraction)
                     .tint(Theme.accent)
-                Button("Отмена") {
+                Button(QreataL10n.tr("settings.cancel")) {
                     uploadTask?.cancel()
                 }
                 .buttonStyle(.qreataSecondary)
             }
         case .done(let link):
             VStack(spacing: Theme.Spacing.sm) {
-                Text(linkCopied ? "Ссылка скопирована" : "Загружено на Google Диск")
+                Text(linkCopied ? QreataL10n.tr("export.linkCopied") : QreataL10n.tr("export.uploadedDrive"))
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
-                Button("Открыть") {
+                Button(QreataL10n.tr("export.open")) {
                     if let driveURL = URL(string: link) {
                         NSWorkspace.shared.open(driveURL)
                     }
@@ -144,7 +144,7 @@ struct ExportSheetView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.danger)
                     .multilineTextAlignment(.center)
-                Button("Повторить") {
+                Button(QreataL10n.tr("export.retry")) {
                     startUpload(url: url)
                 }
                 .buttonStyle(.qreataSecondary)
@@ -170,7 +170,7 @@ struct ExportSheetView: View {
         VStack(spacing: Theme.Spacing.md) {
             Text(message)
                 .multilineTextAlignment(.center)
-            Button("Закрыть") { viewModel.dismiss() }
+            Button(QreataL10n.tr("export.close")) { viewModel.dismiss() }
                 .buttonStyle(.qreataSecondary)
         }
     }

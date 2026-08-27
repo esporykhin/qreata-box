@@ -41,12 +41,12 @@ struct LicenseSheetView: View {
         }
         .buttonStyle(.qreataCircularSecondary)
         .padding(Theme.Spacing.sm)
-        .help("Закрыть")
+        .help(QreataL10n.tr("launcher.close"))
     }
 
     private var activationContent: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.md) {
-            Text("Лицензия Qreata")
+            Text(QreataL10n.tr("license.title"))
                 .font(.system(size: 15, weight: .semibold))
 
             Text(statusText)
@@ -64,13 +64,13 @@ struct LicenseSheetView: View {
             HStack {
                 Spacer()
 
-                Button("Купить Qreata") {
+                Button(QreataL10n.tr("license.buy")) {
                     NSWorkspace.shared.open(URL(string: "https://qreata.ru/buy")!)
                 }
                 .buttonStyle(.qreataSecondary)
                 .fixedSize()
 
-                Button("Активировать") {
+                Button(QreataL10n.tr("license.activate")) {
                     activate()
                 }
                 .buttonStyle(.qreataPrimary)
@@ -100,7 +100,7 @@ struct LicenseSheetView: View {
                 )
 
             if keyText.isEmpty {
-                Text("Вставьте ключ лицензии…")
+                Text(QreataL10n.tr("license.pasteKey"))
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(Theme.Light.textMuted)
                     .padding(.horizontal, 15)
@@ -112,10 +112,10 @@ struct LicenseSheetView: View {
 
     private func successContent(email: String) -> some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.md) {
-            Text("Лицензия Qreata")
+            Text(QreataL10n.tr("license.title"))
                 .font(.system(size: 15, weight: .semibold))
 
-            Text("Лицензия активна: \(email)")
+            Text(QreataL10n.format("license.activeAs", email))
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.secondary)
                 .padding(Theme.Spacing.md)
@@ -123,7 +123,7 @@ struct LicenseSheetView: View {
                 .background(Theme.Light.surface)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
 
-            Button("Готово") {
+            Button(QreataL10n.tr("settings.done")) {
                 dismiss()
             }
             .buttonStyle(.qreataPrimary)
@@ -138,9 +138,9 @@ struct LicenseSheetView: View {
     private var statusText: String {
         switch controller.state {
         case .trial(let daysLeft):
-            return "Триал: осталось \(daysLeft) дн. Введите ключ лицензии, чтобы снять ограничения."
+            return QreataL10n.format("license.trialDaysRemaining", daysLeft)
         case .expired:
-            return "Триал истёк. Введите ключ лицензии, чтобы продолжить."
+            return QreataL10n.tr("license.trialExpiredContinue")
         case .licensed:
             return ""
         }

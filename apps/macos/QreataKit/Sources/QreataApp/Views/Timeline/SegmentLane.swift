@@ -144,8 +144,8 @@ struct SegmentLane: View {
     /// always active; the visible grip — two short vertical lines, like a standard resize
     /// grabber — only renders while hovering or while the handle's own segment is
     /// selected, so the timeline doesn't default to two permanent solid white bars at
-    /// every edge. `.onHover` also pushes/pops `NSCursor.resizeLeftRight` for direct
-    /// feedback that the edge is draggable.
+    /// every edge. A cursor rectangle provides direct feedback that the edge is
+    /// draggable without relying on a globally balanced hover push/pop stack.
     private func trimHandle(edge: HorizontalEdge, x: CGFloat, height: CGFloat,
                             geometry: TimelineGeometry, isSegmentSelected: Bool) -> some View {
         let isHovering = edge == .leading ? isHoveringLeadingTrimHandle : isHoveringTrailingTrimHandle
@@ -170,8 +170,8 @@ struct SegmentLane: View {
             } else {
                 isHoveringTrailingTrimHandle = hovering
             }
-            if hovering { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
         }
+        .horizontalResizeCursor()
         .gesture(
             DragGesture(minimumDistance: 0, coordinateSpace: .named(TimelineView.trackCoordinateSpace))
                 .onChanged { value in applyTrim(edge: edge, dragX: value.location.x, geometry: geometry) }

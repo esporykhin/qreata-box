@@ -56,17 +56,17 @@ private enum GoogleDriveError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .authorizationFailed: return "Не удалось авторизоваться в Google"
-        case .authorizationTimedOut: return "Не дождались ответа от Google. Попробуйте ещё раз."
-        case .tokenExchangeFailed: return "Не удалось получить токен доступа"
-        case .refreshFailed: return "Сессия истекла. Подключите аккаунт заново."
-        case .emailFailed: return "Не удалось получить email аккаунта"
-        case .permissionFailed: return "Не удалось выставить доступ к файлу"
-        case .linkFailed: return "Не удалось получить ссылку на файл"
-        case .fileUnreadable: return "Не удалось прочитать файл"
-        case .uploadInitFailed: return "Не удалось начать загрузку"
-        case .uploadFailedAfterRetries: return "Не удалось загрузить файл"
-        case .keychainSaveFailed: return "Не удалось сохранить доступ в Связке ключей."
+        case .authorizationFailed: return QreataL10n.tr("drive.authorizationFailed")
+        case .authorizationTimedOut: return QreataL10n.tr("drive.authorizationTimedOut")
+        case .tokenExchangeFailed: return QreataL10n.tr("drive.tokenExchangeFailed")
+        case .refreshFailed: return QreataL10n.tr("drive.refreshFailed")
+        case .emailFailed: return QreataL10n.tr("drive.emailFailed")
+        case .permissionFailed: return QreataL10n.tr("drive.permissionFailed")
+        case .linkFailed: return QreataL10n.tr("drive.linkFailed")
+        case .fileUnreadable: return QreataL10n.tr("drive.fileUnreadable")
+        case .uploadInitFailed: return QreataL10n.tr("drive.uploadInitFailed")
+        case .uploadFailedAfterRetries: return QreataL10n.tr("drive.uploadFailedAfterRetries")
+        case .keychainSaveFailed: return QreataL10n.tr("drive.keychainSaveFailed")
         }
     }
 }
@@ -201,10 +201,10 @@ public final class GoogleDriveController: ObservableObject {
             connectError = GoogleDriveError.authorizationTimedOut.errorDescription
         } catch let error as LocalizedError {
             connectionState = previousState
-            connectError = error.errorDescription ?? "Не удалось подключить Google Диск"
+            connectError = error.errorDescription ?? QreataL10n.tr("drive.connectFailed")
         } catch {
             connectionState = previousState
-            connectError = "Не удалось подключить Google Диск"
+            connectError = QreataL10n.tr("drive.connectFailed")
         }
     }
 
@@ -235,7 +235,7 @@ public final class GoogleDriveController: ObservableObject {
             return
         }
         guard let stored = tokens.load() else {
-            upload = .failed("Аккаунт не подключён")
+            upload = .failed(QreataL10n.tr("drive.accountNotConnected"))
             return
         }
 
@@ -270,7 +270,7 @@ public final class GoogleDriveController: ObservableObject {
 
             while fileID == nil {
                 if Task.isCancelled {
-                    upload = .failed("Отменено")
+                    upload = .failed(QreataL10n.tr("drive.cancelled"))
                     return
                 }
                 try handle.seek(toOffset: UInt64(offset))
@@ -282,7 +282,7 @@ public final class GoogleDriveController: ObservableObject {
 
                 chunkLoop: while true {
                     if Task.isCancelled {
-                        upload = .failed("Отменено")
+                        upload = .failed(QreataL10n.tr("drive.cancelled"))
                         return
                     }
                     let chunkRequest = ResumableUpload.chunkRequest(sessionURL: sessionURL, chunk: chunk, offset: offset, total: fileSize)
@@ -317,7 +317,7 @@ public final class GoogleDriveController: ObservableObject {
                         }
                         await retryDelay(attempt)
                     case .failed(let message):
-                        upload = .failed("Google Диск отклонил загрузку (\(message))")
+                        upload = .failed(QreataL10n.format("drive.uploadRejected", message))
                         return
                     }
                 }
@@ -340,13 +340,13 @@ public final class GoogleDriveController: ObservableObject {
             let link = try await fetchWebViewLinkWithReauth(fileID: finalFileID, accessToken: &accessToken, trackedTokens: &trackedTokens, clientID: clientID)
             upload = .done(link: link)
         } catch is CancellationError {
-            upload = .failed("Отменено")
+            upload = .failed(QreataL10n.tr("drive.cancelled"))
         } catch let urlError as URLError where urlError.code == .cancelled {
-            upload = .failed("Отменено")
+            upload = .failed(QreataL10n.tr("drive.cancelled"))
         } catch let error as LocalizedError {
-            upload = .failed(error.errorDescription ?? "Ошибка загрузки")
+            upload = .failed(error.errorDescription ?? QreataL10n.tr("drive.uploadFailed"))
         } catch {
-            upload = .failed("Ошибка загрузки")
+            upload = .failed(QreataL10n.tr("drive.uploadFailed"))
         }
     }
 

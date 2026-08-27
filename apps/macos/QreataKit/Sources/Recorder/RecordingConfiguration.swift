@@ -20,7 +20,7 @@ public enum QualityPreset: String, CaseIterable, Codable {
     }
 }
 
-public struct RecordingConfiguration: Equatable {
+public struct RecordingConfiguration: Equatable, Codable {
     public var preset: QualityPreset
     public var fps: Int
     public var captureCamera: Bool
@@ -44,18 +44,27 @@ public struct RecordingConfiguration: Equatable {
     /// initial `cameraLayer.shape` from this, so a recording starts with the look the user
     /// picked in the launcher instead of always defaulting to `.circle`.
     public var cameraShape: CameraShape
+    /// Exact screen source selected in the launcher. `nil` is retained only for settings
+    /// created before source selection existed and resolves to the main display once.
+    public var captureTarget: CaptureTarget?
+    /// Persistent, additive privacy exclusions applied by the shared SCK filter factory.
+    public var capturePrivacyPolicy: CapturePrivacyPolicy
 
     public static let audioBitrate = 128_000
 
     public init(preset: QualityPreset = .p1080, fps: Int = 30,
                 captureCamera: Bool = false, captureMic: Bool = false,
                 cameraBackground: CameraBackgroundEffect? = nil, cursorEnabled: Bool = true,
-                cameraShape: CameraShape = .circle) {
+                cameraShape: CameraShape = .circle,
+                captureTarget: CaptureTarget? = nil,
+                capturePrivacyPolicy: CapturePrivacyPolicy = .init()) {
         self.preset = preset; self.fps = fps
         self.captureCamera = captureCamera; self.captureMic = captureMic
         self.cameraBackground = cameraBackground
         self.cursorEnabled = cursorEnabled
         self.cameraShape = cameraShape
+        self.captureTarget = captureTarget
+        self.capturePrivacyPolicy = capturePrivacyPolicy
     }
 
     public var videoBitrate: Int {

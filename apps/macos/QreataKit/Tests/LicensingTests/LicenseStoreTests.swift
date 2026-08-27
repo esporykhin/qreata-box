@@ -151,4 +151,19 @@ final class LicenseStoreTests: XCTestCase {
         XCTAssertTrue(masked!.hasSuffix(String(key.suffix(4))))
         XCTAssertTrue(masked!.contains("…"))
     }
+
+    func testOwnerDevelopmentLicenseMarkerIsPerpetual() throws {
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        var now = start.addingTimeInterval(365 * 86400)
+        try FileManager.default.createDirectory(at: tempDirectory, withIntermediateDirectories: true)
+        try Data("{\"email\":\"owner@qreata.local\"}".utf8)
+            .write(to: tempDirectory.appendingPathComponent("owner-license.json"), options: .atomic)
+        let store = makeStore(now: { now })
+
+        XCTAssertEqual(store.currentState(), .licensed(email: "owner@qreata.local"))
+        XCTAssertEqual(store.maskedStoredKey(), "OWNER-DEV-LICENSE")
+
+        now = start.addingTimeInterval(10_000 * 86400)
+        XCTAssertEqual(store.currentState(), .licensed(email: "owner@qreata.local"))
+    }
 }

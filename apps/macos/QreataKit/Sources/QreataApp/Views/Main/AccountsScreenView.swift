@@ -12,8 +12,8 @@ struct AccountsScreenView: View {
     @State private var showDisconnectConfirm = false
 
     var body: some View {
-        ScreenPageContainer(title: "Аккаунты") {
-            ScreenSectionCard(title: "Google Диск") {
+        ScreenPageContainer(title: QreataL10n.tr("accounts.title")) {
+            ScreenSectionCard(title: QreataL10n.tr("accounts.googleDrive")) {
                 VStack(alignment: .leading, spacing: Theme.Spacing.md) {
                     driveConnectionRow
                     if let connectError = driveController.connectError {
@@ -31,42 +31,42 @@ struct AccountsScreenView: View {
         switch driveController.connectionState {
         case .connected(let email):
             VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-                Text("Подключено как \(email)")
+                Text(QreataL10n.format("accounts.connectedAs", email))
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.Light.textMuted)
-                Button("Отключить", role: .destructive) {
+                Button(QreataL10n.tr("accounts.disconnect"), role: .destructive) {
                     showDisconnectConfirm = true
                 }
                 .buttonStyle(.qreataSecondary)
                 .fixedSize()
-                .confirmationDialog("Отключить Google Диск?", isPresented: $showDisconnectConfirm) {
-                    Button("Отключить", role: .destructive) {
+                .confirmationDialog(QreataL10n.tr("accounts.disconnectQuestion"), isPresented: $showDisconnectConfirm) {
+                    Button(QreataL10n.tr("accounts.disconnect"), role: .destructive) {
                         driveController.disconnect()
                     }
-                    Button("Отмена", role: .cancel) {}
+                    Button(QreataL10n.tr("settings.cancel"), role: .cancel) {}
                 }
             }
         case .connecting:
             HStack(spacing: Theme.Spacing.sm) {
                 ProgressView()
                     .controlSize(.small)
-                Text("Подключение…")
+                Text(QreataL10n.tr("accounts.connecting"))
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.Light.textMuted)
             }
         case .disconnected:
             VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-                Text("Не подключено")
+                Text(QreataL10n.tr("accounts.notConnected"))
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.Light.textMuted)
-                Button("Подключить Google Диск") {
+                Button(QreataL10n.tr("accounts.connect")) {
                     Task { await driveController.connect() }
                 }
                 .buttonStyle(.qreataPrimary)
                 .fixedSize()
             }
         case .missingClientID:
-            Text("Интеграция с Google Диском появится в ближайшем обновлении.")
+            Text(QreataL10n.tr("accounts.comingSoon"))
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.Light.textMuted)
         }

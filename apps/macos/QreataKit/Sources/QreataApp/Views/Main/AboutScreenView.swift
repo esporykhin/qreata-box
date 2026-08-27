@@ -7,7 +7,7 @@ import SwiftUI
 /// close it — leaving is just clicking another sidebar row.
 struct AboutScreenView: View {
     var body: some View {
-        ScreenPageContainer(title: "О программе") {
+        ScreenPageContainer(title: QreataL10n.tr("about.title")) {
             ScreenSectionCard(title: "Qreata") {
                 VStack(alignment: .leading, spacing: Theme.Spacing.md) {
                     HStack(spacing: Theme.Spacing.md) {
@@ -20,7 +20,7 @@ struct AboutScreenView: View {
                             Text("Qreata")
                                 .font(.system(size: 16, weight: .semibold))
                                 .foregroundStyle(Theme.Light.textPrimary)
-                            Text("Версия \(Self.versionString)")
+                            Text(QreataL10n.format("about.version", Self.versionString))
                                 .font(.system(size: 12))
                                 .foregroundStyle(Theme.Light.textMuted)
                         }
@@ -28,7 +28,7 @@ struct AboutScreenView: View {
 
                     Theme.Light.separator
 
-                    Text("Запись и монтаж экранных видео")
+                    Text(QreataL10n.tr("about.tagline"))
                         .font(.system(size: 13))
                         .foregroundStyle(Theme.Light.textMuted)
 

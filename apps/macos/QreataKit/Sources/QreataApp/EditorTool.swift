@@ -25,15 +25,15 @@ public enum EditorTool: String, CaseIterable, Identifiable {
 
     public var id: String { rawValue }
 
-    /// Russian label shown under the rail icon and as its tooltip.
+    /// Localized label shown under the rail icon and as its tooltip.
     public var title: String {
         switch self {
-        case .cut: return "Обрезка"
-        case .layout: return "Макет"
-        case .zoom: return "Zoom"
-        case .style: return "Стиль"
-        case .cursor: return "Курсор"
-        case .audio: return "Аудио"
+        case .cut: return QreataL10n.tr("editor.tool.cut")
+        case .layout: return QreataL10n.tr("editor.tool.layout")
+        case .zoom: return QreataL10n.tr("editor.tool.zoom")
+        case .style: return QreataL10n.tr("editor.tool.style")
+        case .cursor: return QreataL10n.tr("editor.tool.cursor")
+        case .audio: return QreataL10n.tr("editor.tool.audio")
         }
     }
 

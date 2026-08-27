@@ -72,6 +72,15 @@ public final class CameraSessionHubLive {
         set { frameDelegate.onFrame = newValue }
     }
 
+    /// Raw camera frames for the recording writer.  The preview needs only a pixel buffer,
+    /// but a rolling `AVAssetWriter` must retain AVFoundation's original timing metadata in
+    /// the `CMSampleBuffer`.  Keeping this as a second callback means a recording can roll
+    /// writers without ever reconfiguring or stopping the shared camera session.
+    public var sampleBufferHandler: ((CMSampleBuffer) -> Void)? {
+        get { frameDelegate.onSampleBuffer }
+        set { frameDelegate.onSampleBuffer = newValue }
+    }
+
     /// Non-nil (and running) only once the session has actually resolved a device.
     public var captureSession: AVCaptureSession? { isRunning ? session : nil }
 
@@ -302,6 +311,7 @@ public final class CameraSessionHubLive {
         let movieOutputToRemove = movieOutput
         movieOutput = nil
         frameDelegate.onFrame = nil
+        frameDelegate.onSampleBuffer = nil
         let output = videoDataOutput
         let box = UncheckedSendableBox((session: session, input: input, output: output,
                                          movieOutput: movieOutputToRemove))
@@ -326,8 +336,20 @@ public final class CameraSessionHubLive {
     }
 
     private func resolveDevice(_ deviceID: String?) -> AVCaptureDevice? {
-        guard let deviceID else { return AVCaptureDevice.default(for: .video) }
-        return AVCaptureDevice(uniqueID: deviceID) ?? AVCaptureDevice.default(for: .video)
+        CaptureDeviceSelectionPolicy.resolve(requestedID: deviceID,
+                                             lookup: { AVCaptureDevice(uniqueID: $0) },
+                                             defaultDevice: { AVCaptureDevice.default(for: .video) })
+    }
+}
+
+/// Explicit source selection is a contract, not a preference.  Falling back to a default
+/// device after the user selected a disconnected camera/microphone would silently record
+/// the wrong source; only an absent selection is allowed to use the system default.
+enum CaptureDeviceSelectionPolicy {
+    static func resolve<Device>(requestedID: String?, lookup: (String) -> Device?,
+                                defaultDevice: () -> Device?) -> Device? {
+        if let requestedID { return lookup(requestedID) }
+        return defaultDevice()
     }
 }
 
@@ -338,9 +360,11 @@ public final class CameraSessionHubLive {
 /// actor.
 private final class CameraHubFrameDelegate: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     var onFrame: ((CVPixelBuffer) -> Void)?
+    var onSampleBuffer: ((CMSampleBuffer) -> Void)?
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
                         from connection: AVCaptureConnection) {
+        onSampleBuffer?(sampleBuffer)
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         onFrame?(pixelBuffer)
     }

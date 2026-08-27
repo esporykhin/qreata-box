@@ -19,6 +19,7 @@ struct MainWindowView: View {
     let settings: AppSettings
     let directoryProvider: () -> URL
     var onDirectoryChange: (URL?) -> Void = { _ in }
+    @State private var languageRefreshToken = UUID()
 
     var body: some View {
         HStack(spacing: 0) {
@@ -41,6 +42,10 @@ struct MainWindowView: View {
         .animation(.easeInOut(duration: 0.18), value: showSidebar)
         .background(Theme.Light.background)
         .frame(minWidth: 1320, minHeight: 720)
+        .id(languageRefreshToken)
+        .onReceive(NotificationCenter.default.publisher(for: QreataL10n.languageDidChangeNotification)) { _ in
+            languageRefreshToken = UUID()
+        }
         .sheet(item: $model.sheet) { sheet in
             switch sheet {
             case .license:

@@ -65,15 +65,15 @@ struct CutSection: View {
     private func silenceCard(samples: [Float]) -> some View {
         let ranges = silenceRanges(samples: samples)
         return VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-            Theme.sectionHeader("Молчания", icon: "waveform.slash")
+            Theme.sectionHeader(QreataL10n.tr("effects.silences"), icon: "waveform.slash")
 
             Text(ranges.isEmpty
-                 ? "Молчаний не найдено"
-                 : "Найдено \(ranges.count) \(russianForm(ranges.count, "молчание", "молчания", "молчаний")) — убрать \(formattedSeconds(totalDuration(ranges))) сек")
+                 ? QreataL10n.tr("effects.noSilences")
+                 : QreataL10n.format("effects.foundSilences", ranges.count, formattedSeconds(totalDuration(ranges))))
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-            Button("Убрать молчания") {
+            Button(QreataL10n.tr("effects.removeSilences")) {
                 viewModel.removeSourceRanges(ranges)
             }
             .buttonStyle(.qreataSecondary)
@@ -155,8 +155,8 @@ struct CutSection: View {
             fillerCardContent(fillerAnalysis)
         } else {
             VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-                Theme.sectionHeader("Слова-паразиты", icon: "text.bubble")
-                Text("Транскрипт ещё готовится…")
+                Theme.sectionHeader(QreataL10n.tr("effects.fillers"), icon: "text.bubble")
+                Text(QreataL10n.tr("effects.transcriptPreparing"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -167,15 +167,15 @@ struct CutSection: View {
     private func fillerCardContent(_ analysis: FillerWordAnalysis) -> some View {
         let items = reviewItems
         return VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-            Theme.sectionHeader("Слова-паразиты", icon: "text.bubble")
+            Theme.sectionHeader(QreataL10n.tr("effects.fillers"), icon: "text.bubble")
 
             Text(fillerCount == 0
-                 ? "Слов-паразитов не найдено"
-                 : "\(fillerCount) \(russianForm(fillerCount, "слово", "слова", "слов")) — убрать \(formattedSeconds(totalDuration(fillerRemovalRanges))) сек")
+                 ? QreataL10n.tr("effects.noFillers")
+                 : QreataL10n.format("effects.foundFillers", fillerCount, formattedSeconds(totalDuration(fillerRemovalRanges))))
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-            Button("Убрать слова-паразиты") {
+            Button(QreataL10n.tr("effects.removeFillers")) {
                 let ranges = fillerRemovalRanges
                 viewModel.removeSourceRanges(ranges)
                 selectedReviewIDs.removeAll()
@@ -185,7 +185,7 @@ struct CutSection: View {
 
             if !items.isEmpty {
                 Divider()
-                Text("На проверку")
+                Text(QreataL10n.tr("effects.needsReview"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -199,7 +199,6 @@ struct CutSection: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    .toggleStyle(.checkbox)
                 }
             }
         }
@@ -219,8 +218,8 @@ struct CutSection: View {
 
     private var noMicCard: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-            Theme.sectionHeader("Обрезка", icon: "scissors")
-            Text("Нет дорожки микрофона")
+            Theme.sectionHeader(QreataL10n.tr("effects.cut"), icon: "scissors")
+            Text(QreataL10n.tr("effects.noMicrophoneTrack"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -229,10 +228,10 @@ struct CutSection: View {
 
     private var loadingCard: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-            Theme.sectionHeader("Обрезка", icon: "scissors")
+            Theme.sectionHeader(QreataL10n.tr("effects.cut"), icon: "scissors")
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text("Анализ дорожки…")
+                Text(QreataL10n.tr("effects.analyzingTrack"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

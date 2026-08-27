@@ -1,5 +1,21 @@
 import EditModel
 import Foundation
+import Recorder
+
+extension Notification.Name {
+    /// Posted after the asynchronous startup recovery pass completes. Library screens
+    /// refresh in place without coupling the recorder to a SwiftUI/MainActor model.
+    static let qreataRecoveryDidFinish = Notification.Name("Qreata.recoveryDidFinish")
+}
+
+/// Provenance of a library item. Interrupted packages stay visible even when they could
+/// not yet be repaired; this makes a failed recovery diagnosable instead of silently
+/// losing the user's take.
+public enum RecordingRecoveryState: Equatable, Sendable {
+    case normal
+    case recovered
+    case interrupted
+}
 
 /// One row in the launcher's "Мои записи" list — a single `.qreataproj` folder found in
 /// `RecorderViewModel.defaultProjectDirectory` (or an override, for tests).
@@ -23,14 +39,18 @@ public struct RecordingEntry: Equatable, Identifiable {
     /// Total size of the project package's files, in bytes — `nil` when the package
     /// directory can't be enumerated (e.g. it was removed after this entry was built).
     public let fileSizeBytes: Int64?
+    /// Whether this item was rebuilt from sealed chunks after an interrupted recording.
+    public let recoveryState: RecordingRecoveryState
 
-    public init(url: URL, title: String, duration: Double?, dateText: String, fileSizeBytes: Int64? = nil) {
+    public init(url: URL, title: String, duration: Double?, dateText: String, fileSizeBytes: Int64? = nil,
+                recoveryState: RecordingRecoveryState = .normal) {
         self.id = url
         self.url = url
         self.title = title
         self.duration = duration
         self.dateText = dateText
         self.fileSizeBytes = fileSizeBytes
+        self.recoveryState = recoveryState
     }
 
     /// "12 авг, 14:03 · 4,2 МБ" for the library grid's card subtitle — the size segment is
@@ -38,6 +58,16 @@ public struct RecordingEntry: Equatable, Identifiable {
     public var subtitle: String {
         guard let fileSizeBytes else { return dateText }
         return "\(dateText) · \(RecordingsLibrary.formattedFileSize(fileSizeBytes))"
+    }
+
+    /// Localized status shown on a recovered/interrupted card. The key boundary stays in
+    /// the app target; adding another language only requires resource entries.
+    public var recoveryBadge: String? {
+        switch recoveryState {
+        case .normal: return nil
+        case .recovered: return QreataL10n.tr("library.recovered")
+        case .interrupted: return QreataL10n.tr("library.interrupted")
+        }
     }
 }
 
@@ -88,11 +118,28 @@ public enum RecordingsLibrary {
             // not just two URLs that happen to name the same file.
             let entryURL = URL(fileURLWithPath: directory.appendingPathComponent(item.url.lastPathComponent).path,
                                isDirectory: false)
+            let recoveryState: RecordingRecoveryState = {
+                guard let journalData = fileManager.contents(atPath: item.url.appendingPathComponent("recording.json").path),
+                      let journal = try? JSONDecoder().decode(RecordingJournal.self, from: journalData)
+                else {
+                    // Keep a damaged journal visible as an interrupted item. A corrupt
+                    // sidecar is a recovery diagnostic, not a reason to make the package
+                    // look like an ordinary completed recording.
+                    return fileManager.fileExists(atPath: item.url.appendingPathComponent("recording.json").path)
+                        ? .interrupted : .normal
+                }
+                switch journal.lifecycle {
+                case .recovered: return .recovered
+                case .recording, .paused, .finalizing, .failed: return .interrupted
+                case .finalized: return .normal
+                }
+            }()
             return RecordingEntry(url: entryURL,
                                   title: title,
                                   duration: manifest?.durationSeconds,
                                   dateText: dateText,
-                                  fileSizeBytes: packageSize(at: item.url, fileManager: fileManager))
+                                  fileSizeBytes: packageSize(at: item.url, fileManager: fileManager),
+                                  recoveryState: recoveryState)
         }
     }
 
@@ -231,11 +278,11 @@ public enum RecordingsLibrary {
         let value = Double(bytes)
 
         if value < mb {
-            return "\(Int((value / kb).rounded())) КБ"
+            return QreataL10n.format("library.sizeKB", Int((value / kb).rounded()))
         }
         if value < gb {
-            return String(format: "%.1f МБ", value / mb).replacingOccurrences(of: ".", with: ",")
+            return QreataL10n.format("library.sizeMB", value / mb)
         }
-        return String(format: "%.1f ГБ", value / gb).replacingOccurrences(of: ".", with: ",")
+        return QreataL10n.format("library.sizeGB", value / gb)
     }
 }

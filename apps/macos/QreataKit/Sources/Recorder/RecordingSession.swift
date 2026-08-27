@@ -57,6 +57,14 @@ public final class RecordingSession {
     private let now: () -> String
 
     private var projectURL: URL?
+    /// Durable, additive state for an in-progress project.  This is intentionally kept
+    /// separate from `ProjectManifest`: a manifest still means the ordinary stop path
+    /// completed, while this journal lets a relaunch find a take whose writers were cut
+    /// off by termination.
+    /// Owns every post-start journal mutation, including callbacks coming from rolling
+    /// media finalizers.  A single owner is essential: otherwise a pause/stop rewrite can
+    /// race a just-sealed screen chunk and resurrect it as `.open`.
+    private var recordingJournalCoordinator: RecordingJournalCoordinator?
     private var dimensions = Dimensions(width: 0, height: 0)
     private var startTime: Double?
     public var cursor = CursorEventAccumulator()
@@ -102,6 +110,11 @@ public final class RecordingSession {
         pauseStartedAt = clock()
         isPaused = true
         await forEachTrack { await $0.pause() }
+        // `pauseStartedAt` is already sampled above, so use it rather than calling
+        // `elapsed()` (which would consume another injected clock tick and, more
+        // importantly, make the checkpoint disagree with the pause boundary).
+        let checkpointDuration = (pauseStartedAt ?? 0) - (startTime ?? 0) - pausedAccumulated
+        checkpointRecoveryState(lifecycle: .paused, duration: checkpointDuration)
     }
 
     /// Closes the currently-open pause (folding its duration into `pausedAccumulated`) and
@@ -112,6 +125,9 @@ public final class RecordingSession {
         self.pauseStartedAt = nil
         isPaused = false
         await forEachTrack { await $0.resume() }
+        // Do not resample `clock()` here: the recovery duration was frozen at pause and
+        // the active session will update it again at the next pause/stop checkpoint.
+        checkpointRecoveryState(lifecycle: .recording)
     }
 
     /// Updates the recorded project's initial camera-layer background, mid-recording — the
@@ -155,8 +171,29 @@ public final class RecordingSession {
     public func start(projectURL: URL, dimensions: Dimensions) async throws {
         self.projectURL = projectURL
         self.dimensions = dimensions
-        try FileManager.default.createDirectory(at: projectURL,
-                                                withIntermediateDirectories: true)
+        let journal = RecordingJournal.initial(dimensions: dimensions,
+                                               fps: configuration.fps,
+                                               hasCamera: tracks.camera != nil,
+                                               hasMic: tracks.mic != nil,
+                                               now: now())
+        // The recovery skeleton lands before a single media writer is touched.  If any
+        // track then fails to start, the partial project remains discoverable instead of
+        // disappearing just because `project.json` has not been created yet.
+        try store.beginRecording(at: projectURL, journal: journal,
+                                 initialCameraLayer: initialCameraLayer,
+                                 initialCursorLayer: initialCursorLayer)
+        let coordinator = RecordingJournalCoordinator(store: store, projectURL: projectURL,
+                                                       journal: journal, now: now)
+        recordingJournalCoordinator = coordinator
+        tracks.screen.setChunkReporter { [weak coordinator] chunk in
+            coordinator?.report(chunk)
+        }
+        tracks.camera?.setChunkReporter { [weak coordinator] chunk in
+            coordinator?.report(chunk)
+        }
+        tracks.mic?.setChunkReporter { [weak coordinator] chunk in
+            coordinator?.report(chunk)
+        }
         // Wall-clock (`CACurrentMediaTime()` directly, NOT the injected `clock` closure)
         // for the FileLog diagnostics below — purely for human-readable timing, so it must
         // never perturb how many times `clock()` itself is called: tests inject a
@@ -209,12 +246,14 @@ public final class RecordingSession {
             // Best-effort: stop whatever DID start so nothing is left running/writing —
             // same "no orphaned tracks" contract the old sequential catch block had.
             for recorder in succeeded.reversed() { try? await recorder.stop() }
+            markStartupFailure(outcomes: outcomes)
             throw firstError
         }
         // Measured after every track has actually started writing, so slow-to-initialize
         // recorders (SCK stream setup, camera session configuration) don't get counted into
         // the recording's elapsed duration or shift cursor timestamps relative to the media.
         startTime = clock()
+        checkpointTrackAnchors()
         let totalMillis = (CACurrentMediaTime() - overallStart) * 1000
         lastStartLatencyMillis = totalMillis
         FileLog.log(String(format: "RecordingSession.start: all tracks live, total start latency %.0fms", totalMillis))
@@ -252,11 +291,12 @@ public final class RecordingSession {
     public func stop() async throws -> URL {
         guard let projectURL else { throw RecordingError.writerFailed("not started") }
         let duration = elapsed()
+        transitionRecoveryState(to: .finalizing, duration: duration)
         let results = await stopAllTracksAndCollectResults()
         logFinalizedFileSizes(projectURL: projectURL)
         let fileDurations = await probeFileDurations(projectURL: projectURL)
         FileLog.log("RecordingSession.stop: writing manifest")
-        let manifest = ProjectManifest.standard(
+        var manifest = ProjectManifest.standard(
             duration: duration, width: dimensions.width, height: dimensions.height,
             fps: configuration.fps, hasCamera: tracks.camera != nil,
             hasMic: tracks.mic != nil, hasCursor: true, now: now(),
@@ -265,6 +305,24 @@ public final class RecordingSession {
             micStartHostTime: tracks.mic?.startedAtHostTime,
             sessionStartHostTime: startTime,
             screenContinuations: tracks.screen.screenContinuations)
+        var mediaTracks: [MediaTrackDescriptor] = []
+        if let screenTrack = await finalizedMediaTrack(projectURL: projectURL,
+                                                        recordingTrack: .screen, role: .screen) {
+            mediaTracks.append(screenTrack)
+        }
+        if let systemAudioTrack = await finalizedMediaTrack(projectURL: projectURL,
+                                                             recordingTrack: .systemAudio, role: .systemAudio) {
+            mediaTracks.append(systemAudioTrack)
+        }
+        if let cameraTrack = await finalizedMediaTrack(projectURL: projectURL,
+                                                        recordingTrack: .camera, role: .camera) {
+            mediaTracks.append(cameraTrack)
+        }
+        if let microphoneTrack = await finalizedMediaTrack(projectURL: projectURL,
+                                                            recordingTrack: .microphone, role: .microphone) {
+            mediaTracks.append(microphoneTrack)
+        }
+        manifest.mediaTracks = mediaTracks.isEmpty ? nil : mediaTracks
         try store.create(at: projectURL, manifest: manifest, initialCameraLayer: initialCameraLayer,
                          initialCursorLayer: initialCursorLayer)
         try store.saveCursorTimeline(cursor.timeline, to: projectURL)
@@ -275,8 +333,12 @@ public final class RecordingSession {
         FileLog.log("RecordingSession.stop: verdict \(verdict)")
         switch verdict {
         case .success, .partial:
+            finalizeRecoveryState(duration: duration, results: results)
             return projectURL
         case .totalFailure(let reason):
+            // Keep the journal in `.finalizing`: recovery must surface this take rather
+            // than treating a manifest written for diagnostics as a successfully finished
+            // recording.  Its per-track assets may still be useful to a future repair UI.
             throw RecordingError.writerFailed(reason)
         }
     }
@@ -294,6 +356,58 @@ public final class RecordingSession {
             fileDurations[name] = await MediaDurationProbe.duration(at: url)
         }
         return fileDurations
+    }
+
+    /// Convert only durable journal entries into the editor/exporter's chunk topology.
+    /// The top-level `screenFile` remains for old projects, while new rolling projects get
+    /// an explicit, independently playable timeline instead of silently previewing only
+    /// their first five seconds.
+    private func finalizedMediaTrack(projectURL: URL, recordingTrack: RecordingTrack,
+                                     role: MediaTrackRole) async -> MediaTrackDescriptor? {
+        let chunks = recordingJournalCoordinator?.sealedChunks(for: recordingTrack) ?? []
+        let sessionOffset = sessionTimeOffset(for: recordingTrack)
+        var descriptors: [MediaChunkDescriptor] = []
+        for chunk in chunks {
+            guard let start = chunk.sessionStartSeconds, let end = chunk.sessionEndSeconds,
+                  end > start, let mediaDuration = await MediaDurationProbe.duration(
+                    at: projectURL.appendingPathComponent(chunk.file)
+                  ), mediaDuration > 0 else { continue }
+            descriptors.append(MediaChunkDescriptor(relativePath: chunk.file, sequence: chunk.sequence,
+                                                    sessionStart: start + sessionOffset,
+                                                    sessionEnd: end + sessionOffset,
+                                                    mediaDuration: mediaDuration, state: .sealed))
+        }
+        guard !descriptors.isEmpty else { return nil }
+        return MediaTrackDescriptor(role: role, chunks: descriptors)
+    }
+
+    /// Track writers keep a local zero because every chunk must be independently playable.
+    /// The package timeline is instead aligned by the durable host-clock anchors: a camera
+    /// that started before the common session epoch legitimately begins at a negative time,
+    /// and a late microphone begins with an explicit leading gap.
+    private func sessionTimeOffset(for recordingTrack: RecordingTrack) -> Double {
+        guard let sessionStart = startTime else { return 0 }
+        let trackStart: Double?
+        switch recordingTrack {
+        case .screen: trackStart = tracks.screen.startedAtHostTime
+        case .camera: trackStart = tracks.camera?.startedAtHostTime
+        case .microphone: trackStart = tracks.mic?.startedAtHostTime
+        // Screen and SCK system audio share the same PTS origin.  Their chunks therefore
+        // must receive the same host-clock offset into session time; using nil here would
+        // make audio drift whenever screen start and common session epoch differ.
+        case .systemAudio: trackStart = tracks.screen.startedAtHostTime
+        }
+        return TrackSessionTimeMapper.offset(trackStartHostTime: trackStart,
+                                             sessionStartHostTime: sessionStart)
+    }
+
+    private func checkpointTrackAnchors() {
+        recordingJournalCoordinator?.checkpointAnchors(
+            sessionStartHostTime: startTime,
+            screenStartHostTime: tracks.screen.startedAtHostTime,
+            cameraStartHostTime: tracks.camera?.startedAtHostTime,
+            micStartHostTime: tracks.mic?.startedAtHostTime
+        )
     }
 
     /// Runs the same validation `qreata-smoke sync-check` reports on-demand, automatically,
@@ -323,6 +437,7 @@ public final class RecordingSession {
             try? FileManager.default.removeItem(at: projectURL)
         }
         projectURL = nil
+        recordingJournalCoordinator = nil
         startTime = nil
         isPaused = false
         pausedAccumulated = 0
@@ -392,5 +507,43 @@ public final class RecordingSession {
         if let camera = tracks.camera { list.append((camera, "camera.mp4")) }
         if let mic = tracks.mic { list.append((mic, "mic.m4a")) }
         return list
+    }
+
+    /// Persists the cursor and a bounded amount of recovery metadata without allowing a
+    /// disk error to stop/throw from the pause UI.  The initial journal is already durable;
+    /// failure here is logged so an incident can be diagnosed while capture continues.
+    private func checkpointRecoveryState(lifecycle: ProjectLifecycle? = nil, duration: Double? = nil) {
+        guard let projectURL else { return }
+        do {
+            try store.saveCursorTimeline(cursor.timeline, to: projectURL)
+            recordingJournalCoordinator?.checkpoint(lifecycle: lifecycle, duration: duration)
+        } catch {
+            FileLog.log("RecordingSession.recovery checkpoint failed: \(String(describing: error))")
+        }
+    }
+
+    /// Moves the journal into an interruption-visible lifecycle state before a potentially
+    /// slow operation (track finalization) begins.  A best-effort write is preferable to
+    /// aborting `stop()` before tracks have been told to close their media files.
+    private func transitionRecoveryState(to lifecycle: ProjectLifecycle, duration: Double) {
+        recordingJournalCoordinator?.checkpoint(lifecycle: lifecycle, duration: duration)
+    }
+
+    /// Marks media assets according to their completed stop result and makes the journal
+    /// non-recoverable only after the normal manifest/cursor writes have succeeded.
+    private func finalizeRecoveryState(duration: Double, results: [TrackStopResult]) {
+        recordingJournalCoordinator?.finalize(duration: duration, results: results)
+    }
+
+    /// A failed startup is still a recoverable incident: the skeleton, any sidecar cursor
+    /// data, and any partially-created media remain on disk.  Mark only the tracks that
+    /// actually threw as failed; successfully-started monolithic writers remain `open`
+    /// because their emergency finalization is not proof they are playable after a crash.
+    private func markStartupFailure(outcomes: [TrackStartOutcome]) {
+        let failedFiles = Set(outcomes.compactMap { outcome -> String? in
+            if case .failure = outcome.result { return outcome.file }
+            return nil
+        })
+        recordingJournalCoordinator?.markStartupFailure(failedFiles: failedFiles)
     }
 }

@@ -10,7 +10,7 @@ struct ZoomSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-            Theme.sectionHeader("Zoom", icon: "plus.magnifyingglass")
+            Theme.sectionHeader(QreataL10n.tr("effects.zoom"), icon: "plus.magnifyingglass")
 
             ForEach(viewModel.state.zoomRegions) { region in
                 zoomRegionRow(region)
@@ -21,19 +21,26 @@ struct ZoomSection: View {
             }
 
             if viewModel.isCreatingZoom {
-                Text("Кликните по превью, чтобы задать точку фокуса")
+                Text(QreataL10n.tr("effects.setFocusPoint"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                HStack {
-                    Button("Добавить zoom") { viewModel.isCreatingZoom = true }
-                        .buttonStyle(.qreataSecondary)
-                    Button(action: addZoomsForClicks) {
-                        Label("По кликам", systemImage: "cursorarrow.click")
+                VStack(spacing: 8) {
+                    Button {
+                        viewModel.isCreatingZoom = true
+                    } label: {
+                        Label(QreataL10n.tr("effects.addZoom"), systemImage: "plus")
                     }
-                    .buttonStyle(.qreataSecondary)
-                    .disabled(viewModel.cursorTimeline.events.isEmpty)
-                    .help("Расставить зумы по записанным кликам")
+                    .buttonStyle(.qreataPrimary)
+
+                    Button(action: addZoomsForClicks) {
+                        Label(QreataL10n.tr("effects.byClicks"), systemImage: "cursorarrow.click")
+                    }
+                    .buttonStyle(.qreataTonal)
+                    .disabled(!viewModel.cursorTimeline.hasRecordedClicks)
+                    .help(viewModel.cursorTimeline.hasRecordedClicks
+                          ? QreataL10n.tr("effects.byClicks")
+                          : QreataL10n.tr("effects.noRecordedClicks"))
                 }
             }
 
@@ -42,26 +49,34 @@ struct ZoomSection: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            if !viewModel.cursorTimeline.hasRecordedClicks {
+                Text(QreataL10n.tr("effects.noRecordedClicks"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .qreataSectionCard()
     }
 
     private func addZoomsForClicks() {
-        let count = viewModel.addZoomsForRecordedClicks()
+        let count = viewModel.setAutoZoomOnClicks(true)
         automationMessage = count == 0
-            ? "Новых мест для зума не найдено"
-            : "Добавлено зумов: \(count)"
+            ? QreataL10n.tr("effects.autoZoomAlreadyConfigured")
+            : QreataL10n.format("effects.autoZoomEnabledAdded", count)
     }
 
     private func zoomRegionRow(_ region: ZoomRegion) -> some View {
-        HStack {
+        let selected = viewModel.selectedZoomRegionID == region.id
+        return HStack {
             Button {
-                viewModel.selectedZoomRegionID = viewModel.selectedZoomRegionID == region.id ? nil : region.id
+                viewModel.selectedZoomRegionID = selected ? nil : region.id
             } label: {
                 Text("\(formatTime(region.startTime)) – \(formatTime(region.endTime))")
-                    .fontWeight(viewModel.selectedZoomRegionID == region.id ? .semibold : .regular)
+                    .fontWeight(selected ? .semibold : .regular)
+                    .foregroundStyle(selected ? Theme.Light.accent : Theme.Light.textPrimary)
             }
             .buttonStyle(.plain)
+            .pointingCursor()
 
             Spacer()
 
@@ -69,42 +84,46 @@ struct ZoomSection: View {
                 viewModel.removeZoomRegion(id: region.id)
                 if viewModel.selectedZoomRegionID == region.id { viewModel.selectedZoomRegionID = nil }
             } label: {
-                Image(systemName: "trash")
+                Image(systemName: "trash.fill")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.qreataDestructiveIcon)
         }
+        .padding(.horizontal, 10)
+        .frame(minHeight: 40)
+        .background(selected ? Theme.Light.accentSoft : Theme.Light.background)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func selectedZoomRegionControls(_ region: ZoomRegion) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Начало")
-                Slider(value: zoomStartBinding(region), in: 0...maxDurationSeconds, step: 0.1)
+                Text(QreataL10n.tr("effects.start"))
+                QreataSlider(value: zoomStartBinding(region), in: 0...maxDurationSeconds, step: 0.1)
                 Text(formatTimeWithTenths(currentZoomRegion(region).startTime))
                     .monospacedDigit()
                     .frame(width: 52, alignment: .trailing)
             }
             HStack {
-                Text("Длительность")
-                Slider(value: zoomDurationBinding(region), in: 0.5...10, step: 0.1)
+                Text(QreataL10n.tr("effects.duration"))
+                QreataSlider(value: zoomDurationBinding(region), in: 0.5...10, step: 0.1)
                 Text(formatTimeWithTenths(zoomDurationBinding(region).wrappedValue))
                     .monospacedDigit()
                     .frame(width: 52, alignment: .trailing)
             }
             HStack {
-                Text("Zoom")
-                Slider(value: zoomRegionBinding(region.id, \.zoom), in: 1.2...4.0, step: 0.1)
+                Text(QreataL10n.tr("effects.zoom"))
+                QreataSlider(value: zoomRegionBinding(region.id, \.zoom), in: 1.2...4.0, step: 0.1)
                 Text(String(format: "%.1f", region.zoom))
                     .monospacedDigit()
                     .frame(width: 30, alignment: .trailing)
             }
             HStack {
-                Text("Вход")
-                Slider(value: zoomRegionBinding(region.id, \.easeIn), in: 0...1, step: 0.1)
+                Text(QreataL10n.tr("effects.easeIn"))
+                QreataSlider(value: zoomRegionBinding(region.id, \.easeIn), in: 0...1, step: 0.1)
             }
             HStack {
-                Text("Выход")
-                Slider(value: zoomRegionBinding(region.id, \.easeOut), in: 0...1, step: 0.1)
+                Text(QreataL10n.tr("effects.easeOut"))
+                QreataSlider(value: zoomRegionBinding(region.id, \.easeOut), in: 0...1, step: 0.1)
             }
         }
         .padding(.leading, 8)

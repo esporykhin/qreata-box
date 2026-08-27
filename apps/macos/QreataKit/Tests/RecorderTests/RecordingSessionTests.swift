@@ -70,6 +70,9 @@ final class RecordingSessionTests: XCTestCase {
         XCTAssertEqual(screen.started?.lastPathComponent, "screen.mp4")
         XCTAssertEqual(camera.started?.lastPathComponent, "camera.mp4")
         XCTAssertEqual(mic.started?.lastPathComponent, "mic.m4a")
+        let journal = try ProjectStore().loadRecordingJournal(from: dir)
+        XCTAssertEqual(journal.lifecycle, .recording)
+        XCTAssertEqual(journal.chunks.map(\.file), ["screen.mp4", "system-audio.m4a", "camera.mp4", "mic.m4a"])
     }
 
     func testStopWritesProjectWithElapsedDuration() async throws {
@@ -83,6 +86,10 @@ final class RecordingSessionTests: XCTestCase {
         XCTAssertEqual(manifest.cursorFile, "cursor.json")
         XCTAssertTrue(FileManager.default.fileExists(
             atPath: url.appendingPathComponent("cursor.json").path))
+        let journal = try ProjectStore().loadRecordingJournal(from: url)
+        XCTAssertEqual(journal.lifecycle, .finalized)
+        XCTAssertEqual(journal.durationSeconds, 30)
+        XCTAssertEqual(journal.chunks.map(\.lifecycle), [.finalized, .finalized])
     }
 
     /// `start()` now starts camera/mic BEFORE screen (perf fix — see `RecordingSession
@@ -98,6 +105,14 @@ final class RecordingSessionTests: XCTestCase {
             XCTFail("expected throw")
         } catch {
             XCTAssertTrue(camera.stopped)
+            let journal = try? ProjectStore().loadRecordingJournal(from: dir)
+            XCTAssertEqual(journal?.lifecycle, .failed)
+            XCTAssertEqual(journal?.chunks.first(where: { $0.file == "screen.mp4" })?.lifecycle, .failed)
+            XCTAssertEqual(journal?.chunks.first(where: { $0.file == "camera.mp4" })?.lifecycle, .open)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("edit.json").path))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("cursor.json").path))
+            XCTAssertEqual(ProjectStore().discoverRecoverableRecordings(in: dir.deletingLastPathComponent())
+                .map { $0.projectURL.lastPathComponent }, [dir.lastPathComponent])
         }
     }
 

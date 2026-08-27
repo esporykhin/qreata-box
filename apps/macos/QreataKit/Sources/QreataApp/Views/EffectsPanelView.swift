@@ -30,7 +30,9 @@ struct EffectsPanelView: View {
             .padding(Theme.Spacing.md)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.Light.sidebar)
+        .background(Theme.Light.background)
+        .toggleStyle(.qreata)
+        .foregroundStyle(Theme.Light.textPrimary)
     }
 
     @ViewBuilder
@@ -57,7 +59,7 @@ struct EffectsPanelView: View {
     /// Points at the transport row's Разделить/Удалить for manual cutting, alongside
     /// `CutSection`'s one-click automatic cleanup.
     private var manualCutHint: some View {
-        Text("Для точечной обрезки: «Разделить» на плейхеде создаёт границу, «Удалить» убирает выделенный сегмент — обе кнопки на панели воспроизведения под превью.")
+        Text(QreataL10n.tr("effects.manualCutHint"))
             .font(.caption)
             .foregroundStyle(.secondary)
             .padding(.horizontal, Theme.Spacing.xs)
@@ -67,13 +69,13 @@ struct EffectsPanelView: View {
     /// controls aren't editable yet per the brief.
     private var audioInfo: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-            Theme.sectionHeader("Аудио", icon: "waveform")
+            Theme.sectionHeader(QreataL10n.tr("effects.audio"), icon: "waveform")
             if viewModel.manifest.micFile != nil {
-                Text("Микрофон записан вместе с видео")
+                Text(QreataL10n.tr("effects.microphoneRecorded"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                Text("В этом проекте нет дорожки микрофона")
+                Text(QreataL10n.tr("effects.noMicrophoneTrack"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

@@ -5,6 +5,27 @@ public enum RecordingError: Error, Equatable {
     case permissionDenied(String)
     case deviceUnavailable(String)
     case writerFailed(String)
+    /// Stable source-selection failure. Kept structured until the app boundary so UI
+    /// localization never depends on a diagnostic string from the recorder module.
+    case captureTarget(CaptureTargetError)
+    /// Recording was refused before any writer was opened because the destination volume
+    /// cannot satisfy the capture reserve policy.  The app localizes this estimate.
+    case diskSpace(CaptureDiskEstimate)
+}
+
+/// Thread-safe, low-volume observations sent by live recorders to the session health
+/// owner.  This stays at the recorder boundary: sample queues must never know about UI
+/// timers or file-system probing.
+public enum CaptureHealthEvent: Sendable {
+    /// Proves that the capture source is delivering data without inflating the writer's
+    /// delivered-sample/byte counters. Useful for preview paths that observe the source
+    /// independently of an encoder queue.
+    case heartbeat(CaptureTrack)
+    case sample(CaptureTrack, bytes: Int64)
+    case dropped(CaptureTrack, count: Int64)
+    case failed(CaptureTrack, message: String)
+    case connected(CaptureTrack, Bool)
+    case audioLevel(CaptureTrack, Double?)
 }
 
 /// Contract shared by live recorders (screen/camera/mic) and the session orchestrator.
@@ -38,6 +59,20 @@ public protocol TrackRecorder: AnyObject {
     /// failure. Empty for tracks that never needed one (the default, and the only value
     /// camera/mic ever report — only `ScreenTrackRecorderLive` currently restarts).
     var screenContinuations: [ScreenContinuation] { get }
+
+    /// Installs a durable-media callback before `start()`.  A live recorder calls it once
+    /// when a chunk becomes the current open writer and again after that writer is sealed
+    /// (or fails).  The session owns the callback's serialization and atomic persistence;
+    /// recorder implementations must never assume it runs on their media queue.
+    ///
+    /// Keeping this at the track boundary makes rolling recovery additive: camera and mic
+    /// can remain monolithic until they gain the same guarantee, and test fakes keep the
+    /// no-op default below.
+    func setChunkReporter(_ reporter: @escaping @Sendable (TrackChunk) -> Void)
+
+    /// Installs the optional live-health sink.  It receives source samples, writer
+    /// failures and connection changes from recorder-owned queues.
+    func setHealthReporter(_ reporter: @escaping @Sendable (CaptureHealthEvent) -> Void)
 }
 
 public extension TrackRecorder {
@@ -45,4 +80,6 @@ public extension TrackRecorder {
     func resume() async {}
     var recordingWarning: String? { nil }
     var screenContinuations: [ScreenContinuation] { [] }
+    func setChunkReporter(_ reporter: @escaping @Sendable (TrackChunk) -> Void) {}
+    func setHealthReporter(_ reporter: @escaping @Sendable (CaptureHealthEvent) -> Void) {}
 }

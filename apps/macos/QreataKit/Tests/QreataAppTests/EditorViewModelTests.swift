@@ -250,6 +250,64 @@ final class EditorViewModelTests: XCTestCase {
         XCTAssertFalse(vm.canUndo)
     }
 
+    func testAutoZoomToggleAddsClickZoomsAndPersistsSetting() throws {
+        try store.create(at: dir, manifest: makeManifest(duration: 10))
+        try store.saveCursorTimeline(CursorTimeline(events: [
+            CursorEvent(t: 2, x: 0.2, y: 0.3, type: .down),
+            CursorEvent(t: 7, x: 0.8, y: 0.6, type: .down)
+        ]), to: dir)
+        let vm = try EditorViewModel(projectURL: dir, store: store)
+
+        XCTAssertEqual(vm.setAutoZoomOnClicks(true), 2)
+        XCTAssertTrue(vm.effectiveCursorLayer.autoZoomOnClicks)
+        XCTAssertEqual(vm.state.zoomRegions.count, 2)
+        XCTAssertTrue(vm.canUndo)
+    }
+
+    func testAutoZoomRejectsMovementOnlyTimelineAndLeavesFeatureDisabled() throws {
+        try store.create(at: dir, manifest: makeManifest(duration: 10))
+        try store.saveCursorTimeline(CursorTimeline(events: [
+            CursorEvent(t: 1, x: 0.2, y: 0.3, type: .move),
+            CursorEvent(t: 7, x: 0.8, y: 0.6, type: .move)
+        ]), to: dir)
+        let vm = try EditorViewModel(projectURL: dir, store: store)
+
+        XCTAssertFalse(vm.cursorTimeline.hasRecordedClicks)
+        XCTAssertEqual(vm.setAutoZoomOnClicks(true), 0)
+        XCTAssertFalse(vm.effectiveCursorLayer.autoZoomOnClicks)
+        XCTAssertTrue(vm.state.zoomRegions.isEmpty)
+        XCTAssertFalse(vm.isDirty)
+    }
+
+    func testRecordedDownDrivesZoomAndHighlightAtSameSourceTime() throws {
+        try store.create(at: dir, manifest: makeManifest(duration: 10))
+        try store.saveCursorTimeline(CursorTimeline(events: [
+            CursorEvent(t: 2, x: 0.2, y: 0.3, type: .down)
+        ]), to: dir)
+        let vm = try EditorViewModel(projectURL: dir, store: store)
+
+        XCTAssertEqual(vm.setAutoZoomOnClicks(true), 1)
+        let sourceTime = 2.25
+        XCTAssertGreaterThan(vm.zoomTransform(atSource: sourceTime).scale, 1)
+        XCTAssertEqual(vm.cursorTimeline.clickHighlights(at: sourceTime,
+                                                          size: vm.effectiveCursorLayer.size).count, 1)
+    }
+
+    func testDisablingAutoZoomRemovesOnlyGeneratedRegions() throws {
+        try store.create(at: dir, manifest: makeManifest(duration: 10))
+        try store.saveCursorTimeline(CursorTimeline(events: [
+            CursorEvent(t: 2, x: 0.2, y: 0.3, type: .down)
+        ]), to: dir)
+        let vm = try EditorViewModel(projectURL: dir, store: store,
+                                     idGenerator: { "manual" })
+        vm.addZoomRegion(atSource: 7, x: 50, y: 50)
+        _ = vm.setAutoZoomOnClicks(true)
+
+        XCTAssertEqual(vm.setAutoZoomOnClicks(false), 1)
+        XCTAssertFalse(vm.effectiveCursorLayer.autoZoomOnClicks)
+        XCTAssertEqual(vm.state.zoomRegions.map(\.id), ["manual"])
+    }
+
     // MARK: - Drag-to-create zoom regions
 
     func testCreateZoomRegionSucceedsWithCenteredFocus() throws {

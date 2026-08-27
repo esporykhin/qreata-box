@@ -45,7 +45,7 @@ struct ScriptPanelView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.Spacing.md) {
                     if !transcription.hasMicTrack {
-                        Text("Нет дорожки микрофона")
+                        Text(QreataL10n.tr("editor.noMicrophoneTrack"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
@@ -62,13 +62,13 @@ struct ScriptPanelView: View {
 
     private var header: some View {
         HStack {
-            Theme.sectionHeader("Сценарий", icon: "text.bubble")
+            Theme.sectionHeader(QreataL10n.tr("editor.script"), icon: "text.bubble")
             Spacer()
             Button(action: onClose) {
                 Image(systemName: "xmark")
             }
             .buttonStyle(.qreataCircularSecondary)
-            .help("Закрыть панель сценария")
+            .help(QreataL10n.tr("editor.closeScript"))
         }
         .padding(.horizontal, Theme.Spacing.md)
         .padding(.vertical, Theme.Spacing.sm)
@@ -79,10 +79,10 @@ struct ScriptPanelView: View {
         switch transcription.phase {
         case .idle:
             VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-                Text("Расшифровка ещё не запущена")
+                Text(QreataL10n.tr("editor.transcriptionNotStarted"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Button("Начать расшифровку") {
+                Button(QreataL10n.tr("editor.startTranscription")) {
                     transcription.start()
                 }
                 .buttonStyle(.qreataPrimary)
@@ -99,12 +99,12 @@ struct ScriptPanelView: View {
                 if progress < 0.4 {
                     ProgressView()
                         .controlSize(.small)
-                    Text("Готовим модель распознавания речи (обычно несколько секунд, чуть дольше при первом запуске)…")
+                    Text(QreataL10n.tr("editor.preparingSpeech"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
                     ProgressView(value: progress)
-                    Text("Расшифровываем речь…")
+                    Text(QreataL10n.tr("editor.transcribing"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -131,10 +131,10 @@ struct ScriptPanelView: View {
                     selectionAnchor = nil
                     transcription.restartWithFreshTranscript()
                 } label: {
-                    Label("Обновить транскрипт", systemImage: "arrow.clockwise")
+                    Label(QreataL10n.tr("editor.refreshTranscript"), systemImage: "arrow.clockwise")
                 }
                 .buttonStyle(.qreataSecondary)
-                .help("Расшифровка сделана без таймингов по словам — обновите, чтобы вырезать отдельные слова")
+                .help(QreataL10n.tr("editor.transcriptNeedsRefresh"))
             }
 
             VStack(alignment: .leading, spacing: 10) {
@@ -152,7 +152,7 @@ struct ScriptPanelView: View {
                 Button {
                     cutSelection(entries: entries)
                 } label: {
-                    Label("Вырезать", systemImage: "scissors")
+                    Label(QreataL10n.tr("editor.cut"), systemImage: "scissors")
                 }
                 .buttonStyle(.qreataSecondary)
             }
@@ -167,7 +167,7 @@ struct ScriptPanelView: View {
                     FileLog.log("ScriptPanelView: «Копировать текст» tapped")
                     copyFullText(transcript)
                 }) {
-                    Text("Копировать текст")
+                    Text(QreataL10n.tr("editor.copyText"))
                 }
                 .buttonStyle(.qreataScriptPanelAction)
 
@@ -175,7 +175,7 @@ struct ScriptPanelView: View {
                     FileLog.log("ScriptPanelView: «Убрать слова-паразиты» tapped")
                     removeFillers(from: transcript)
                 }) {
-                    Label("Убрать слова-паразиты", systemImage: "scissors")
+                    Label(QreataL10n.tr("editor.removeFillers"), systemImage: "scissors")
                 }
                 .buttonStyle(.qreataScriptPanelAction)
             }
@@ -305,7 +305,7 @@ struct ScriptPanelView: View {
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
         // Silent success reads as "the button does nothing" — always confirm visibly.
-        cleanupMessage = "Скопировано ✓"
+        cleanupMessage = QreataL10n.tr("editor.copied")
     }
 
     /// Runs `analysis.deletionRanges` through `CleanupPlanner.remaining` against the
@@ -331,11 +331,11 @@ struct ScriptPanelView: View {
 
     private func cleanupResult(applied: Bool, removedCount: Int, reviewCount: Int) -> String {
         guard applied else {
-            return reviewCount == 0 ? "Слов-паразитов не найдено" : "На проверку: \(reviewCount)"
+            return reviewCount == 0 ? QreataL10n.tr("effects.noFillers") : QreataL10n.format("effects.reviewCount", reviewCount)
         }
         return reviewCount == 0
-            ? "Удалено фрагментов: \(removedCount)"
-            : "Удалено: \(removedCount), на проверку: \(reviewCount)"
+            ? QreataL10n.format("effects.removedFragments", removedCount)
+            : QreataL10n.format("effects.removedAndReview", removedCount, reviewCount)
     }
 
     /// Legacy transcripts (recorded before word timestamps existed) can only be cleaned
@@ -343,7 +343,7 @@ struct ScriptPanelView: View {
     private func wordlessHint(_ transcript: Transcript) -> String? {
         transcript.segments.contains(where: { $0.words?.isEmpty == false })
             ? nil
-            : "Нажмите «Обновить транскрипт» выше — появятся пословные метки для точной уборки."
+            : QreataL10n.tr("effects.wordlessHint")
     }
 
     private static func formatTimestamp(_ seconds: Double) -> String {

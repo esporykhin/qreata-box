@@ -51,6 +51,20 @@ public enum AudioMixPlanner {
 
         for index in plan.screenRanges.indices {
             let screenRange = plan.screenRanges[index]
+            // Pre-chunk projects carry system audio inside the screen asset.  A modern
+            // package can provide `.systemAudio` chunks instead; the exporter passes that
+            // asset in under the same logical `.screenAudio` mix lane, so gain/mux rules
+            // remain unchanged while source timing becomes track-specific.
+            let systemAudioRange: SegmentReadRange?
+            if index < plan.systemAudioRanges.count {
+                systemAudioRange = plan.systemAudioRanges[index]
+            } else if plan.usesLegacyEmbeddedScreenAudio {
+                systemAudioRange = screenRange
+            } else {
+                // New screen chunks are physically video-only.  No sealed system-audio
+                // chunks means a genuine audio outage/empty source, not legacy audio.
+                systemAudioRange = nil
+            }
             let micRange = index < plan.micRanges.count ? plan.micRanges[index] : nil
             // `segmentDurations` and `screenRanges` are both built from the same
             // `segments` array in `RenderPlan.init` (one `.map`, the other via
@@ -58,10 +72,10 @@ public enum AudioMixPlanner {
             // always match exactly — no bounds guard needed here.
             let trueDuration = plan.segmentDurations[index]
 
-            let screenLength = screenRange.fileEnd - screenRange.fileStart
-            if screenLength > 0 {
+            let screenLength = systemAudioRange.map { $0.fileEnd - $0.fileStart } ?? 0
+            if let systemAudioRange, screenLength > 0 {
                 let missingHead = max(0, trueDuration - screenLength)
-                result.append(AudioInsertion(track: .screenAudio, fileStart: screenRange.fileStart,
+                result.append(AudioInsertion(track: .screenAudio, fileStart: systemAudioRange.fileStart,
                                               duration: screenLength, at: accumulatedEdited + missingHead))
             }
 

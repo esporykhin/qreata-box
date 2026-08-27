@@ -44,6 +44,13 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
     <string>Qreata</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>en</string>
+        <string>ru</string>
+    </array>
     <key>CFBundleShortVersionString</key>
     <string>0.1.0</string>
     <key>LSMinimumSystemVersion</key>
@@ -70,6 +77,44 @@ PLIST
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 mkdir -p "$RESOURCES_DIR"
 cp "Resources/Qreata.icns" "$RESOURCES_DIR/Qreata.icns"
+
+# SwiftPM keeps QreataApp's localized strings in a generated resource bundle.
+# The hand-built .app must carry that bundle inside the signed app resources.
+RESOURCE_BUNDLE="$BIN_PATH/QreataKit_QreataApp.bundle"
+if [ ! -d "$RESOURCE_BUNDLE" ]; then
+    echo "error: SwiftPM resource bundle not found: $RESOURCE_BUNDLE" >&2
+    exit 1
+fi
+PACKAGED_RESOURCE_BUNDLE="$RESOURCES_DIR/QreataKit_QreataApp.bundle"
+cp -R "$RESOURCE_BUNDLE" "$PACKAGED_RESOURCE_BUNDLE"
+
+# Usage descriptions belong to the main application bundle, so AppKit/macOS
+# can localize permission prompts before SwiftPM resources are loaded.
+for locale in en ru; do
+    locale_dir="$RESOURCES_DIR/${locale}.lproj"
+    source_strings="Sources/QreataApp/Resources/${locale}.lproj/InfoPlist.strings"
+    if [ ! -f "$source_strings" ]; then
+        echo "error: missing main-bundle localization: $source_strings" >&2
+        exit 1
+    fi
+    mkdir -p "$locale_dir"
+    cp "$source_strings" "$locale_dir/InfoPlist.strings"
+done
+
+for locale in en ru; do
+    packaged_strings="$RESOURCES_DIR/${locale}.lproj/InfoPlist.strings"
+    if [ ! -s "$packaged_strings" ]; then
+        echo "error: packaged localization is missing or empty: $packaged_strings" >&2
+        exit 1
+    fi
+done
+for locale in en ru; do
+    packaged_strings="$PACKAGED_RESOURCE_BUNDLE/${locale}.lproj/Localizable.strings"
+    if [ ! -s "$packaged_strings" ]; then
+        echo "error: packaged SwiftPM localization is missing or empty: $packaged_strings" >&2
+        exit 1
+    fi
+done
 
 if [ -d "Vendor/Models" ]; then
     mkdir -p "$RESOURCES_DIR/Models"

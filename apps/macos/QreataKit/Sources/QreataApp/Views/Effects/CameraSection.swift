@@ -21,9 +21,9 @@ struct CameraSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-            Theme.sectionHeader("Камера", icon: "person.crop.circle")
+            Theme.sectionHeader(QreataL10n.tr("effects.camera"), icon: "person.crop.circle")
 
-            Toggle("Включить", isOn: cameraEnabledBinding)
+            Toggle(QreataL10n.tr("effects.enable"), isOn: cameraEnabledBinding)
 
             if let camera = viewModel.state.cameraLayer, camera.enabled {
                 // Root cause of Defect 2's clipping: this picker used to render its
@@ -35,41 +35,33 @@ struct CameraSection: View {
                 // same-length abbreviation as "Скругл." fixes it without losing meaning
                 // (a shape picker's own segment icons/labels are self-explanatory next
                 // to the "Форма" section header two lines up).
-                Picker("Форма", selection: cameraShapeBinding) {
-                    Text("Кружок").tag(CameraShape.circle)
-                    Text("Скругл.").tag(CameraShape.rounded)
-                    Text("Прямоуг.").tag(CameraShape.square)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                QreataSegmentedPicker(selection: cameraShapeBinding, options: [
+                    (.circle, QreataL10n.tr("effects.circle")), (.rounded, QreataL10n.tr("effects.rounded")), (.square, QreataL10n.tr("effects.rectangle"))
+                ])
 
                 HStack {
-                    Text("Размер")
-                    Slider(value: cameraSizeBinding, in: 5...50, step: 1)
+                    Text(QreataL10n.tr("effects.size"))
+                    QreataSlider(value: cameraSizeBinding, in: 5...50, step: 1)
                     Text("\(Int(camera.size))")
                         .monospacedDigit()
                         .frame(width: 30, alignment: .trailing)
                 }
 
-                Text("Перетащите кружочек на превью")
+                Text(QreataL10n.tr("effects.dragCameraHint"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                Button("Скрыть на этом участке", action: hideCameraOnCurrentSegment)
+                Button(QreataL10n.tr("effects.hideCameraOnSegment"), action: hideCameraOnCurrentSegment)
                     .buttonStyle(.qreataSecondary)
                     .disabled(currentSegmentRange == nil)
 
                 Divider()
 
-                Text("Фон").font(.caption).foregroundStyle(.secondary)
+                Text(QreataL10n.tr("effects.background")).font(.caption).foregroundStyle(.secondary)
 
-                Picker("", selection: backgroundKindBinding) {
-                    Text("Нет").tag(BackgroundKind.none)
-                    Text("Размытие").tag(BackgroundKind.blur)
-                    Text("Цвет").tag(BackgroundKind.color)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                QreataSegmentedPicker(selection: backgroundKindBinding, options: [
+                    (.none, QreataL10n.tr("effects.none")), (.blur, QreataL10n.tr("effects.blur")), (.color, QreataL10n.tr("effects.color"))
+                ])
 
                 switch backgroundKindBinding.wrappedValue {
                 case .none: EmptyView()
@@ -83,8 +75,8 @@ struct CameraSection: View {
 
     private var blurBackgroundControls: some View {
         HStack {
-            Text("Интенсивность")
-            Slider(value: blurIntensityBinding, in: 0.3...1.0, step: 0.05)
+            Text(QreataL10n.tr("effects.intensity"))
+            QreataSlider(value: blurIntensityBinding, in: 0.3...1.0, step: 0.05)
             Text(String(format: "%.2f", blurIntensityBinding.wrappedValue))
                 .monospacedDigit()
                 .frame(width: 36, alignment: .trailing)
@@ -121,6 +113,7 @@ struct CameraSection: View {
                 )
         }
         .buttonStyle(.plain)
+        .pointingCursor()
     }
 
     /// The color swatch/`ColorPicker` currently shown for `.color` — the layer's stored

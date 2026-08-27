@@ -45,6 +45,17 @@ final class EditStateCodableTests: XCTestCase {
         XCTAssertNil(state.cursorLayer)
     }
 
+    func testOldCursorLayerWithoutAutoZoomDecodesDisabled() throws {
+        let json = """
+        {"enabled":true,"size":1.2,"clickHighlight":true}
+        """.data(using: .utf8)!
+
+        let layer = try JSONDecoder().decode(CursorLayer.self, from: json)
+
+        XCTAssertFalse(layer.autoZoomOnClicks)
+        XCTAssertEqual(layer.size, 1.2)
+    }
+
     func testRoundTripPreservesState() throws {
         var state = EditState.initial(duration: 10, now: "2026-08-09T10:00:00.000Z")
         state.cameraLayer = CameraLayer(

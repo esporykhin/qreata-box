@@ -34,16 +34,12 @@ struct BackgroundSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-            Theme.sectionHeader("Фон", icon: "paintpalette")
+            Theme.sectionHeader(QreataL10n.tr("effects.background"), icon: "paintpalette")
 
-            Picker("", selection: backgroundTypeBinding) {
-                Text("Цвет").tag(BackgroundType.solid)
-                Text("Градиент").tag(BackgroundType.gradient)
-                Text("Размытие").tag(BackgroundType.blur)
-                Text("Изображение").tag(BackgroundType.image)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            QreataSegmentedPicker(selection: backgroundTypeBinding, options: [
+                (.solid, QreataL10n.tr("effects.color")), (.gradient, QreataL10n.tr("effects.gradient")),
+                (.blur, QreataL10n.tr("effects.blur")), (.image, QreataL10n.tr("effects.photo"))
+            ], columns: 2)
 
             switch viewModel.state.background.type {
             case .solid: solidBackgroundControls
@@ -71,7 +67,7 @@ struct BackgroundSection: View {
                     }
                 }
             }
-            ColorPicker("Свой цвет", selection: Binding(
+            ColorPicker(QreataL10n.tr("effects.customColor"), selection: Binding(
                 get: { Color(hex: viewModel.state.background.color ?? "#000000") },
                 set: { color in
                     let hex = color.hexString
@@ -89,8 +85,8 @@ struct BackgroundSection: View {
                 }
             }
             HStack {
-                Text("Угол")
-                Slider(value: angleBinding, in: 0...360, step: 1)
+                Text(QreataL10n.tr("effects.angle"))
+                QreataSlider(value: angleBinding, in: 0...360, step: 1)
                 Text("\(Int(viewModel.state.background.gradientAngle ?? 135))°")
                     .monospacedDigit()
                     .frame(width: 40, alignment: .trailing)
@@ -108,8 +104,8 @@ struct BackgroundSection: View {
     private var blurBackgroundControls: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Сила размытия")
-                Slider(value: blurBinding, in: 5...50, step: 1)
+                Text(QreataL10n.tr("effects.blurStrength"))
+                QreataSlider(value: blurBinding, in: 5...50, step: 1)
                 Text("\(Int(viewModel.state.background.blurAmount ?? 20))")
                     .monospacedDigit()
                     .frame(width: 30, alignment: .trailing)
@@ -129,7 +125,7 @@ struct BackgroundSection: View {
             get: { viewModel.state.background.imageUrl ?? "" },
             set: { url in updateBackground { $0.imageUrl = url } }
         ))
-        .textFieldStyle(.roundedBorder)
+        .qreataField()
     }
 
     private func colorSwatch(_ hex: String, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -143,6 +139,7 @@ struct BackgroundSection: View {
                 )
         }
         .buttonStyle(.plain)
+        .pointingCursor()
     }
 
     private func gradientSwatch(_ preset: (from: String, to: String)) -> some View {
@@ -164,6 +161,7 @@ struct BackgroundSection: View {
                 )
         }
         .buttonStyle(.plain)
+        .pointingCursor()
     }
 
     private func updateBackground(_ mutate: (inout BackgroundState) -> Void) {

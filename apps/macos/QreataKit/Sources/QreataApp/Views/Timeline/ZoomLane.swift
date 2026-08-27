@@ -161,9 +161,7 @@ struct ZoomLane: View {
         }
         .frame(width: Self.zoomEdgeHitWidth)
         .contentShape(Rectangle())
-        .onHover { hovering in
-            if hovering { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-        }
+        .horizontalResizeCursor()
         .gesture(
             DragGesture(minimumDistance: 0, coordinateSpace: .named(TimelineView.trackCoordinateSpace))
                 .onChanged { value in
@@ -205,7 +203,7 @@ struct ZoomLane: View {
     }
 
     private func formatZoomDuration(_ seconds: Double) -> String {
-        String(format: "%.1fс", seconds)
+        QreataL10n.format("timeline.seconds", seconds)
     }
 
     /// Tap-or-drag-to-seek layer spanning this row's full width, doubling as both "empty

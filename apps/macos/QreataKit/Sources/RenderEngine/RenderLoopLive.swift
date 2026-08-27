@@ -37,14 +37,33 @@ public enum RenderLoopLive {
                                outputURL: URL,
                                progress: @escaping (Double) -> Void,
                                isCancelled: @escaping () -> Bool) async throws {
+        try await render(plan: plan, state: state, background: background,
+                         screenAsset: AVURLAsset(url: screenURL),
+                         cameraAsset: cameraURL.map { AVURLAsset(url: $0) },
+                         cursorTimeline: cursorTimeline, outputURL: outputURL,
+                         progress: progress, isCancelled: isCancelled)
+    }
+
+    /// Asset-based entry point used by the exporter for a session-positioned chunk
+    /// composition.  Kept alongside the URL overload so existing callers and legacy
+    /// projects retain their exact behavior.
+    public static func render(plan: RenderPlan,
+                               state: EditState,
+                               background: BackgroundSpec,
+                               screenAsset: AVAsset,
+                               cameraAsset: AVAsset?,
+                               cursorTimeline: CursorTimeline = CursorTimeline(events: []),
+                               outputURL: URL,
+                               progress: @escaping (Double) -> Void,
+                               isCancelled: @escaping () -> Bool) async throws {
         try? FileManager.default.removeItem(at: outputURL)
 
         let writerContext = try makeWriterContext(plan: plan, outputURL: outputURL)
         let ciContext = makeCIContext()
         let backgroundImage = BackgroundImageLive.makeImage(spec: background, width: plan.width, height: plan.height)
 
-        var screenCursor = SegmentFrameCursor(url: screenURL, ranges: plan.screenRanges)
-        var cameraCursor = cameraURL.map { SegmentFrameCursor(url: $0, ranges: plan.cameraRanges) }
+        var screenCursor = SegmentFrameCursor(asset: screenAsset, ranges: plan.screenRanges)
+        var cameraCursor = cameraAsset.map { SegmentFrameCursor(asset: $0, ranges: plan.cameraRanges) }
         var maskCache = MaskCache()
         let segmentation = PersonSegmentationLive()
 
@@ -232,9 +251,9 @@ private struct SegmentFrameCursor {
     private var pendingPixelBuffer: CVPixelBuffer?
     private var pendingPTS: Double?
 
-    init(url: URL, ranges: [SegmentReadRange]) {
+    init(asset: AVAsset, ranges: [SegmentReadRange]) {
         self.readers = ranges.compactMap { range in
-            range.fileEnd > range.fileStart ? SegmentReader(url: url, range: range) : nil
+            range.fileEnd > range.fileStart ? SegmentReader(asset: asset, range: range) : nil
         }
     }
 
@@ -278,12 +297,12 @@ private final class SegmentReader {
     private var output: AVAssetReaderTrackOutput?
     private var started = false
 
-    init(url: URL, range: SegmentReadRange) {
-        self.url = url
+    init(asset: AVAsset, range: SegmentReadRange) {
+        self.asset = asset
         self.range = range
     }
 
-    private let url: URL
+    private let asset: AVAsset
     private let range: SegmentReadRange
 
     /// Returns the next `(presentationTimeSeconds, pixelBuffer)` pair, or `nil` once this
@@ -304,7 +323,6 @@ private final class SegmentReader {
     }
 
     private func setUp() async {
-        let asset = AVURLAsset(url: url)
         guard let track = try? await asset.loadTracks(withMediaType: .video).first else { return }
 
         guard let assetReader = try? AVAssetReader(asset: asset) else { return }
@@ -587,11 +605,8 @@ enum CursorOverlayRenderer {
         var result = composed
 
         if clickHighlight {
-            let window = TimeRange(start: sourceTime - CursorClickHighlight.duration, end: sourceTime)
-            for click in timeline.clicks(in: window) {
-                let elapsed = sourceTime - click.t
-                guard let ring = CursorClickHighlight.state(elapsedSinceClick: elapsed, size: size) else { continue }
-                let pixel = pixelPoint(x: click.x, y: click.y, outputWidth: outputWidth, outputHeight: outputHeight)
+            for ring in timeline.clickHighlights(at: sourceTime, size: size) {
+                let pixel = pixelPoint(x: ring.x, y: ring.y, outputWidth: outputWidth, outputHeight: outputHeight)
                 let highlight = highlightImage(radius: CGFloat(ring.radius), alpha: CGFloat(ring.alpha), atPixel: pixel)
                 result = highlight.composited(over: result)
             }

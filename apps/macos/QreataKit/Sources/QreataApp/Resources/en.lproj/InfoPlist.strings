@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "Qreata records video from the camera for the author bubble overlay.";
+"NSMicrophoneUsageDescription" = "Qreata records microphone audio for the voice track in your video.";
+"NSScreenCaptureDescription" = "Qreata records your screen to create a video.";

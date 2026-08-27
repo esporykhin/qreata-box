@@ -58,10 +58,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             SessionHandleLive(configuration: configuration,
                               cameraID: vm.selectedCameraID,
                               micID: vm.selectedMicID,
-                              displayID: vm.selectedDisplayID,
+                              captureTarget: vm.captureTarget,
+                              capturePrivacyPolicy: vm.capturePrivacyPolicy,
                               cameraPreviewPresenter: vm.cameraPreviewPresenter,
                               cameraFrameSink: vm.cameraFrameSink)
-        }, projectDirectory: settings.effectiveRecordingsDirectory)
+        }, projectDirectory: settings.effectiveRecordingsDirectory, settings: settings)
         vm.cameraPreviewPresenter = { session in
             previewController.present(session: session)
         }
@@ -122,6 +123,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }, onDirectoryChange: onDirectoryChange)
         }
         mainWindowController = mainController
+
+        // Recovery is started before the first library refresh. The window can appear
+        // immediately, while AVAsset probes run off the main actor; when they finish the
+        // library refreshes in place and shows a recovered/interrupted badge. A corrupt
+        // package is isolated by RecoveryCoordinator and logged, so startup never blocks
+        // on one damaged take.
+        let recoveryDirectory = settings.effectiveRecordingsDirectory
+        Task.detached(priority: .userInitiated) {
+            let result = await RecoveryCoordinator().scan(in: recoveryDirectory)
+            for diagnostic in result.diagnostics {
+                FileLog.log("startup recovery \(diagnostic.kind.rawValue): \(diagnostic.projectURL.path) — \(diagnostic.detail)")
+            }
+            NotificationCenter.default.post(name: .qreataRecoveryDidFinish, object: nil)
+        }
 
         // Stopping a recording always returns to the main window, on the editor screen for
         // the project that was just recorded — replaces the old `EditorWindowManager.open`
@@ -280,13 +295,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainMenu.addItem(appMenuItem)
         let appMenu = NSMenu()
         appMenuItem.submenu = appMenu
-        appMenu.addItem(withTitle: "О программе Qreata", action: #selector(AppMenuTarget.showAbout),
+        appMenu.addItem(withTitle: QreataL10n.tr("about.appMenu"), action: #selector(AppMenuTarget.showAbout),
                          keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Настройки…", action: #selector(AppMenuTarget.showSettings),
+        appMenu.addItem(withTitle: QreataL10n.tr("settings.menu"), action: #selector(AppMenuTarget.showSettings),
                          keyEquivalent: ",")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Выход", action: #selector(NSApplication.terminate(_:)),
+        appMenu.addItem(withTitle: QreataL10n.tr("launcher.quit"), action: #selector(NSApplication.terminate(_:)),
                          keyEquivalent: "q")
 
         let editMenuItem = NSMenuItem()

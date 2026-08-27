@@ -22,9 +22,9 @@ public enum LauncherSelfViewShape: String, CaseIterable, Codable, Equatable {
     /// User-facing label for the "Вид" chip row.
     public var label: String {
         switch self {
-        case .circle: "Круг"
-        case .square: "Квадрат"
-        case .rectangle: "Прямоуг."
+        case .circle: QreataL10n.tr("launcher.circle")
+        case .square: QreataL10n.tr("launcher.square")
+        case .rectangle: QreataL10n.tr("launcher.rectangle")
         }
     }
 

@@ -14,12 +14,17 @@ import Foundation
 public enum AudioMixBuilderLive {
 
     public static func buildComposition(insertions: [AudioInsertion], screenURL: URL, micURL: URL?) async throws -> AVMutableComposition {
+        try await buildComposition(insertions: insertions, screenAsset: AVURLAsset(url: screenURL),
+                                   micAsset: micURL.map { AVURLAsset(url: $0) })
+    }
+
+    /// Asset-based form used for session-positioned chunk compositions.  The URL overload
+    /// remains the v1 compatibility surface.
+    public static func buildComposition(insertions: [AudioInsertion], screenAsset: AVAsset,
+                                        micAsset: AVAsset?) async throws -> AVMutableComposition {
         let composition = AVMutableComposition()
         let screenTrack = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
         let micTrack = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
-
-        let screenAsset = AVURLAsset(url: screenURL)
-        let micAsset = micURL.map { AVURLAsset(url: $0) }
 
         let screenSourceTrack = try await firstAudioTrack(of: screenAsset)
         var micSourceTrack: AVAssetTrack?
@@ -50,7 +55,7 @@ public enum AudioMixBuilderLive {
         return composition
     }
 
-    private static func firstAudioTrack(of asset: AVURLAsset) async throws -> AVAssetTrack? {
+    private static func firstAudioTrack(of asset: AVAsset) async throws -> AVAssetTrack? {
         let tracks = try await asset.loadTracks(withMediaType: .audio)
         return tracks.first
     }

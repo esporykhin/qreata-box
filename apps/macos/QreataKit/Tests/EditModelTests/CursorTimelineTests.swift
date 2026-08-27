@@ -25,6 +25,37 @@ final class CursorTimelineTests: XCTestCase {
         XCTAssertEqual(timeline.clicks(in: TimeRange(start: 0, end: 1)).count, 0)
     }
 
+    func testRecordedClickCapabilityIgnoresMovementOnlyTimeline() {
+        XCTAssertTrue(timeline.hasRecordedClicks)
+        XCTAssertFalse(CursorTimeline(events: [
+            CursorEvent(t: 0, x: 0.1, y: 0.2, type: .move),
+            CursorEvent(t: 1, x: 0.8, y: 0.7, type: .move)
+        ]).hasRecordedClicks)
+    }
+
+    func testClickHighlightsExposeOnlyCurrentlyVisibleDownEvents() throws {
+        let highlights = timeline.clickHighlights(at: 2.5, size: 2)
+        let highlight = try XCTUnwrap(highlights.first)
+
+        XCTAssertEqual(highlights.count, 1)
+        XCTAssertEqual(highlight.x, 1)
+        XCTAssertEqual(highlight.y, 0.5)
+        XCTAssertEqual(highlight.radius, 40, accuracy: 0.001)
+        XCTAssertEqual(highlight.alpha, 0.5, accuracy: 0.001)
+
+        // The common model output expires the same way for every renderer.
+        XCTAssertTrue(timeline.clickHighlights(at: 2.86, size: 2).isEmpty)
+    }
+
+    func testClickHighlightsIgnoreMouseUpEvents() {
+        let timeline = CursorTimeline(events: [
+            CursorEvent(t: 1, x: 0.4, y: 0.6, type: .move),
+            CursorEvent(t: 1.1, x: 0.4, y: 0.6, type: .up)
+        ])
+
+        XCTAssertTrue(timeline.clickHighlights(at: 1.1, size: 1).isEmpty)
+    }
+
     func testJSONFormat() throws {
         let data = try JSONEncoder().encode(timeline)
         let decoded = try JSONDecoder().decode(CursorTimeline.self, from: data)

@@ -148,6 +148,23 @@ final class AudioMixPlanTests: XCTestCase {
         XCTAssertEqual(insertions, [])
     }
 
+    /// A modern screen chunk is video-only.  If SCK audio never produced a sealed chunk,
+    /// using the legacy `screen.mp4` fallback would create a fictitious/duplicate audio
+    /// lane instead of the intentional silence represented by the missing track.
+    func test_modernVideoOnlyScreenWithoutSystemAudioDoesNotFallBackToLegacyScreenAudio() {
+        let screen = MediaChunkDescriptor(relativePath: "screen.mp4", sequence: 0,
+                                          sessionStart: 0, sessionEnd: 2, mediaDuration: 2,
+                                          state: .sealed)
+        var manifest = ProjectManifest.standard(duration: 2, width: 1920, height: 1080, fps: 30,
+                                                hasCamera: false, hasMic: false, hasCursor: false, now: "now")
+        manifest.mediaTracks = [MediaTrackDescriptor(role: .screen, chunks: [screen])]
+        let plan = RenderPlan(state: editState(segments: [EditSegment(id: "s", start: 0, end: 2)]),
+                              manifest: manifest)
+
+        XCTAssertFalse(plan.usesLegacyEmbeddedScreenAudio)
+        XCTAssertEqual(AudioMixPlanner.insertions(plan: plan), [])
+    }
+
     // MARK: - helpers
 
     private func editState(segments: [EditSegment]) -> EditState {

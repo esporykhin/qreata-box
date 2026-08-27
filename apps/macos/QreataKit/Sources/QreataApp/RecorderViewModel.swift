@@ -58,11 +58,16 @@ public protocol SessionHandle: AnyObject {
     /// (below) is `nil` — only `SessionHandleLive` overrides it; fakes in tests don't need
     /// to simulate it unless a test specifically exercises the warning path.
     var lastRecordingWarning: String? { get }
+    /// Called at most once per health ticker (500 ms in the live handle).  Fakes use the
+    /// default no-op; keeping the callback at the session boundary avoids exposing recorder
+    /// queues to SwiftUI.
+    func setHealthSnapshotHandler(_ handler: @escaping (CaptureHealthSnapshot) -> Void)
 }
 
 public extension SessionHandle {
     func updateCameraBackground(_ effect: CameraBackgroundEffect?) {}
     var lastRecordingWarning: String? { nil }
+    func setHealthSnapshotHandler(_ handler: @escaping (CaptureHealthSnapshot) -> Void) {}
 }
 
 /// Which of the launcher panel's three inline-accordion settings sections (if any) is
@@ -123,8 +128,22 @@ public final class RecorderViewModel: ObservableObject {
     @Published public var launcherSize: LauncherSelfViewSize = RecorderViewModel.loadLauncherSize() {
         didSet { UserDefaults.standard.set(launcherSize.rawValue, forKey: Self.launcherSizeDefaultsKey) }
     }
-    /// `nil` means the main display.
-    @Published public var selectedDisplayID: CGDirectDisplayID?
+    /// Exact source identity persisted through `AppSettings`. Unlike the old display ID,
+    /// it can represent a window, an application, or an area without lossy conversions.
+    @Published public var captureTarget: CaptureTarget? {
+        didSet { settings.captureTarget = captureTarget }
+    }
+    @Published public var capturePrivacyPolicy: CapturePrivacyPolicy {
+        didSet { settings.capturePrivacyPolicy = capturePrivacyPolicy }
+    }
+    /// Compatibility convenience for display-only callers. Setting it makes the choice
+    /// explicit; a missing explicit display consequently fails instead of falling back.
+    @Published public var selectedDisplayID: CGDirectDisplayID? {
+        didSet {
+            guard let selectedDisplayID else { return }
+            captureTarget = .display(CaptureDisplayTarget(displayID: selectedDisplayID))
+        }
+    }
     @Published public private(set) var lastProjectURL: URL?
     /// Set alongside `phase = .error(...)`; `nil` whenever `phase` isn't `.error`.
     @Published public private(set) var lastErrorKind: RecordingErrorKind?
@@ -137,6 +156,9 @@ public final class RecorderViewModel: ObservableObject {
     @Published public private(set) var lastRecordingWarning: String?
     /// Mirrors the active session's pause state; always `false` outside `.recording`.
     @Published public private(set) var isPaused = false
+    /// Current recording-health state, updated by the live session every 500 ms. `nil`
+    /// outside recording so stale warnings never leak into the next take.
+    @Published public private(set) var captureHealth: CaptureHealthSnapshot?
 
     /// Shows/hides the floating camera preview bubble. Injected rather than called
     /// directly so the view model stays testable without AppKit; `QreataApp` wires the
@@ -198,6 +220,7 @@ public final class RecorderViewModel: ObservableObject {
     public var preRecordingRollback: (() async -> Void)?
 
     private let sessionFactory: (RecordingConfiguration) throws -> SessionHandle
+    private let settings: AppSettings
     /// Where the NEXT recording will land. Settable so the settings window can repoint it
     /// after the user picks a new "Папка записей" — `AppDelegate` is the only writer, and
     /// only from that settings sheet. Never mutate this while `phase == .recording`:
@@ -238,9 +261,19 @@ public final class RecorderViewModel: ObservableObject {
 
     public init(sessionFactory: @escaping (RecordingConfiguration) throws -> SessionHandle,
                 projectDirectory: URL = RecorderViewModel.defaultProjectDirectory,
+                settings: AppSettings = AppSettings(),
                 now: @escaping () -> Date = Date.init) {
         self.sessionFactory = sessionFactory
         self.projectDirectory = projectDirectory
+        self.settings = settings
+        let storedCaptureTarget = settings.captureTarget
+        self.captureTarget = storedCaptureTarget
+        self.capturePrivacyPolicy = settings.capturePrivacyPolicy
+        if case let .display(target) = storedCaptureTarget {
+            self.selectedDisplayID = target.displayID
+        } else {
+            self.selectedDisplayID = nil
+        }
         self.now = now
     }
 
@@ -265,6 +298,7 @@ public final class RecorderViewModel: ObservableObject {
         }
 
         phase = .preparing
+        captureHealth = nil
         // Recording is allowed to take over the camera, but the idle preview is not. In
         // particular, do not let the preview restart when this recording returns to idle.
         cameraPreviewEnabled = false
@@ -279,7 +313,9 @@ public final class RecorderViewModel: ObservableObject {
                                                     // layer to apply it to.
                                                     cameraBackground: cameraEnabled ? cameraBackground : nil,
                                                     cursorEnabled: cursorEnabled,
-                                                    cameraShape: launcherShape.cameraShape)
+                                                    cameraShape: launcherShape.cameraShape,
+                                                    captureTarget: captureTarget,
+                                                    capturePrivacyPolicy: capturePrivacyPolicy)
         let projectDirectory = self.projectDirectory
         do {
             try FileManager.default.createDirectory(at: projectDirectory,
@@ -293,9 +329,13 @@ public final class RecorderViewModel: ObservableObject {
             // `DisplayInfo`, an async system call the view model must not depend on to stay
             // testable); this placeholder only exists to satisfy the protocol shape.
             try await handle.start(projectURL: projectURL, dimensions: Dimensions(width: 0, height: 0))
+            handle.setHealthSnapshotHandler { [weak self] snapshot in
+                self?.captureHealth = snapshot
+            }
             session = handle
             lastErrorKind = nil
             lastRecordingWarning = nil
+            captureHealth = nil
             isPaused = false
             phase = .recording(started: now())
             recordingHUDPresenter?(true)
@@ -319,6 +359,7 @@ public final class RecorderViewModel: ObservableObject {
     public func stopRecording() async -> URL? {
         guard let session else { return nil }
         self.session = nil
+        captureHealth = nil
         cameraPreviewEnabled = false
         // IMPORTANT: must run before `session.stop()` below, not after. The preview bubble's
         // `AVCaptureVideoPreviewLayer` shares the camera's `AVCaptureSession`; hiding it here
@@ -352,6 +393,7 @@ public final class RecorderViewModel: ObservableObject {
             return
         }
         self.session = nil
+        captureHealth = nil
         cameraPreviewEnabled = false
         // Same ordering requirement as `stopRecording()` above — detach the preview layer
         // before awaiting the session's own teardown.
@@ -396,6 +438,31 @@ public final class RecorderViewModel: ObservableObject {
     /// on this keep reading correctly across a pause/resume instead of just counting up.
     public func currentElapsed() -> Double {
         session?.elapsed() ?? 0
+    }
+
+    /// Compact, localized, actionable health notice for the floating recorder controls.
+    /// The underlying monitor already deduplicates transitions; this projection never
+    /// invents another warning stream or exposes diagnostic English to the user.
+    public var activeCaptureHealthMessage: String? {
+        guard !isPaused else { return nil }
+        guard let issue = captureHealth?.issues.first else { return nil }
+        let trackName: String = switch issue.track {
+        case .screen: QreataL10n.tr("capture.health.track.screen")
+        case .camera: QreataL10n.tr("capture.health.track.camera")
+        case .microphone: QreataL10n.tr("capture.health.track.microphone")
+        case .systemAudio: QreataL10n.tr("capture.health.track.systemAudio")
+        case nil: ""
+        }
+        switch issue.localizationKey {
+        case "capture.disk.critical": return QreataL10n.tr("capture.health.disk.critical")
+        case "capture.disk.warning": return QreataL10n.tr("capture.health.disk.warning")
+        case "capture.track.stale": return QreataL10n.format("capture.health.track.stale", trackName)
+        case "capture.track.disconnected": return QreataL10n.format("capture.health.track.disconnected", trackName)
+        case "capture.track.failed": return QreataL10n.format("capture.health.track.failed", trackName)
+        case "capture.track.drops.critical", "capture.track.drops.degraded":
+            return QreataL10n.format("capture.health.track.drops", trackName)
+        default: return QreataL10n.tr("capture.health.warning")
+        }
     }
 
     /// Sets `cameraBackground` — used both before recording (`LauncherIdleView`'s in-app
@@ -454,18 +521,27 @@ public final class RecorderViewModel: ObservableObject {
     }
 
     private func errorMessage(for error: Error) -> String {
+        if let sourceError = error as? CaptureTargetError {
+            return CaptureTargetErrorMessage.text(sourceError)
+        }
         guard let recordingError = error as? RecordingError else {
-            return "Не удалось начать запись: \(error.localizedDescription)"
+            return QreataL10n.format("recording.startFailed", error.localizedDescription)
         }
         switch recordingError {
+        case .captureTarget(let sourceError):
+            return CaptureTargetErrorMessage.text(sourceError)
         case .permissionDenied("screen"):
-            return "Нет разрешения на запись экрана. Включите Qreata в Настройках → Конфиденциальность → Запись экрана и перезапустите приложение."
+            return QreataL10n.tr("recording.screenPermission")
+        case .permissionDenied("accessibility"):
+            return QreataL10n.tr("recording.accessibilityPermission")
         case .permissionDenied(let what):
-            return "Нет разрешения на запись. Проверьте настройки конфиденциальности. (\(what))"
+            return QreataL10n.format("recording.permissionFailed", what)
         case .deviceUnavailable(let what):
-            return "Устройство недоступно: \(what)."
+            return QreataL10n.format("recording.deviceUnavailable", what)
         case .writerFailed(let what):
-            return "Ошибка записи: \(what)."
+            return QreataL10n.format("recording.failed", what)
+        case .diskSpace:
+            return QreataL10n.tr("recording.insufficientDisk")
         }
     }
 }

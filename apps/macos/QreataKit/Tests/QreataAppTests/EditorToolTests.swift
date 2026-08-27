@@ -22,7 +22,7 @@ final class EditorToolTests: XCTestCase {
     func testTitlesAreTheExpectedRussianStrings() {
         XCTAssertEqual(EditorTool.cut.title, "Обрезка")
         XCTAssertEqual(EditorTool.layout.title, "Макет")
-        XCTAssertEqual(EditorTool.zoom.title, "Zoom")
+        XCTAssertEqual(EditorTool.zoom.title, "Зум")
         XCTAssertEqual(EditorTool.style.title, "Стиль")
         XCTAssertEqual(EditorTool.cursor.title, "Курсор")
         XCTAssertEqual(EditorTool.audio.title, "Аудио")

@@ -21,6 +21,12 @@ public struct TrackLeadIns: Equatable {
                                 trackStart: manifest.micStartHostTime)
     }
 
+    public init(screen: Double, camera: Double, mic: Double) {
+        self.screen = screen
+        self.camera = camera
+        self.mic = mic
+    }
+
     private static func leadIn(sessionStart: Double?, trackStart: Double?) -> Double {
         guard let sessionStart, let trackStart else { return 0 }
         return sessionStart - trackStart
@@ -59,6 +65,13 @@ public struct RenderPlan: Equatable {
     public let screenRanges: [SegmentReadRange]
     public let cameraRanges: [SegmentReadRange]
     public let micRanges: [SegmentReadRange]
+    /// Ranges for a separately captured system-audio chunk track.  Empty means the
+    /// legacy screen asset remains the system-audio source.
+    public let systemAudioRanges: [SegmentReadRange]
+    /// Only pre-chunk projects have audio embedded in `screen.mp4`.  A modern video-only
+    /// screen timeline with no sealed system-audio chunks is intentionally silent, not a
+    /// request to fall back and duplicate/nonexistent audio from the screen asset.
+    public let usesLegacyEmbeddedScreenAudio: Bool
     /// Per-track lead-ins used to derive `screenRanges`/`cameraRanges`/`micRanges` from
     /// `manifest`. Exposed so a consumer sampling a *source* time (as opposed to the
     /// already-shifted-and-clamped ranges above) — e.g. `RenderLoopLive` turning a frame's
@@ -72,6 +85,11 @@ public struct RenderPlan: Equatable {
     /// timeline (`AudioMixPlanner`) must advance by, regardless of how much of any one
     /// track's content survived the clamp for that segment.
     public let segmentDurations: [Double]
+    /// Full source-track topology in session time.  It is empty for legacy single-file
+    /// tracks; for chunked tracks it includes explicit `.gap` slices.  The live exporter
+    /// consumes the same `TrackTimeResolver` through `MediaAssetBuilderLive`, while the
+    /// editor's player uses it through `ScreenPlaybackAssetBuilder`.
+    public let chunkTimelineSlices: [MediaTrackRole: [TrackTimelineSlice]]
 
     public init(state: EditState, manifest: ProjectManifest) {
         let width = Self.evenDown(manifest.width)
@@ -94,15 +112,37 @@ public struct RenderPlan: Equatable {
 
         self.segmentDurations = segments.map { $0.end - $0.start }
 
-        let leadIns = TrackLeadIns(manifest: manifest)
+        var leadIns = TrackLeadIns(manifest: manifest)
+        // A chunk descriptor is already in session time, unlike legacy source-file time.
+        // Its virtual AVComposition is placed directly at `sessionStart`, so applying
+        // host-time lead-ins again would shift it twice.
+        if manifest.hasChunkTimeline(for: .screen) {
+            leadIns = TrackLeadIns(screen: 0, camera: leadIns.camera, mic: leadIns.mic)
+        }
+        if manifest.hasChunkTimeline(for: .camera) {
+            leadIns = TrackLeadIns(screen: leadIns.screen, camera: 0, mic: leadIns.mic)
+        }
+        if manifest.hasChunkTimeline(for: .microphone) {
+            leadIns = TrackLeadIns(screen: leadIns.screen, camera: leadIns.camera, mic: 0)
+        }
         self.leadIns = leadIns
         self.screenRanges = Self.readRanges(segments: segments, leadIn: leadIns.screen)
-        self.cameraRanges = manifest.cameraFile != nil
+        self.cameraRanges = (manifest.cameraFile != nil || manifest.hasChunkTimeline(for: .camera))
             ? Self.readRanges(segments: segments, leadIn: leadIns.camera)
             : []
-        self.micRanges = manifest.micFile != nil
+        self.micRanges = (manifest.micFile != nil || manifest.hasChunkTimeline(for: .microphone))
             ? Self.readRanges(segments: segments, leadIn: leadIns.mic)
             : []
+        self.systemAudioRanges = manifest.hasChunkTimeline(for: .systemAudio)
+            ? Self.readRanges(segments: segments, leadIn: 0)
+            : []
+        self.usesLegacyEmbeddedScreenAudio = !manifest.hasChunkTimeline(for: .screen)
+            && !manifest.hasChunkTimeline(for: .systemAudio)
+        self.chunkTimelineSlices = Dictionary(uniqueKeysWithValues: MediaTrackRole.allCases.compactMap { role in
+            guard manifest.hasChunkTimeline(for: role) else { return nil }
+            return (role, TrackTimeResolver(manifest: manifest, role: role)
+                .slices(in: 0..<max(0, manifest.durationSeconds)))
+        })
     }
 
     /// Maps each edited segment to its file-time read range on a track with the given

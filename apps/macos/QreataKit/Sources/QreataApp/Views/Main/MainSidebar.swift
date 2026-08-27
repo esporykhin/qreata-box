@@ -12,7 +12,7 @@ enum SidebarItem: CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .recordings: return "Мои записи"
+        case .recordings: return QreataL10n.tr("library.myRecordings")
         }
     }
 
@@ -128,13 +128,13 @@ struct MainSidebar: View {
 
     private var footer: some View {
         VStack(spacing: 2) {
-            footerRow(title: "Аккаунты", isActive: isScreenActive(.accounts)) {
+            footerRow(title: QreataL10n.tr("sidebar.accounts"), isActive: isScreenActive(.accounts)) {
                 model.openSettingsAccountsTab()
             }
-            footerRow(title: "Настройки", isActive: isScreenActive(.settings)) {
+            footerRow(title: QreataL10n.tr("settings.title"), isActive: isScreenActive(.settings)) {
                 model.openSettings()
             }
-            footerRow(title: "О программе", isActive: isScreenActive(.about)) {
+            footerRow(title: QreataL10n.tr("sidebar.about"), isActive: isScreenActive(.about)) {
                 model.go(to: .about)
             }
             licenseRow
@@ -166,7 +166,7 @@ struct MainSidebar: View {
         case .licensed:
             HStack(spacing: 6) {
                 dot(Theme.Light.ok)
-                Text("Лицензия активна")
+                Text(QreataL10n.tr("settings.licenseActive"))
                     .font(.system(size: 12, weight: .regular))
                     .foregroundStyle(Theme.Light.textMuted)
             }
@@ -174,9 +174,9 @@ struct MainSidebar: View {
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
         case .trial:
-            licenseButtonRow(color: Theme.amber, text: licenseController.trialBadgeText ?? "Триал")
+            licenseButtonRow(color: Theme.amber, text: licenseController.trialBadgeText ?? QreataL10n.tr("settings.trial"))
         case .expired:
-            licenseButtonRow(color: Theme.Light.danger, text: "Триал истёк")
+            licenseButtonRow(color: Theme.Light.danger, text: QreataL10n.tr("settings.trialExpired"))
         }
     }
 

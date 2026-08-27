@@ -37,11 +37,11 @@ struct RecordingCardView: View {
             thumbnail = await RecordingThumbnails.generate(for: entry.url)
         }
         .contextMenu {
-            Button("Открыть в редакторе", action: onOpen)
-            Button("Переименовать", action: startRenaming)
-            Button("Показать в Finder", action: onRevealInFinder)
+            Button(QreataL10n.tr("library.openInEditor"), action: onOpen)
+            Button(QreataL10n.tr("library.rename"), action: startRenaming)
+            Button(QreataL10n.tr("library.showInFinder"), action: onRevealInFinder)
             Divider()
-            Button("Переместить в корзину", role: .destructive, action: onDelete)
+            Button(QreataL10n.tr("library.moveToTrash"), role: .destructive, action: onDelete)
         }
     }
 
@@ -81,6 +81,24 @@ struct RecordingCardView: View {
                     }
                 }
             }
+
+            if let badge = entry.recoveryBadge {
+                VStack {
+                    HStack {
+                        Text(badge)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(entry.recoveryState == .recovered
+                                                       ? Theme.accent
+                                                       : Color.orange.opacity(0.9)))
+                        Spacer()
+                    }
+                    Spacer()
+                }
+                .padding(7)
+            }
         }
         .aspectRatio(16.0 / 10.0, contentMode: .fit)
         .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
@@ -91,7 +109,7 @@ struct RecordingCardView: View {
     @ViewBuilder
     private var titleView: some View {
         if isRenaming {
-            TextField("Название", text: $draftTitle)
+            TextField(QreataL10n.tr("library.name"), text: $draftTitle)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13, weight: .medium))
                 .focused($titleFieldFocused)

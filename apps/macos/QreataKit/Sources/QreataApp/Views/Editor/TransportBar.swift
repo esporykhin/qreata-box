@@ -51,7 +51,7 @@ struct TransportBar: View {
                     .frame(width: 14, height: 14)
             }
             .buttonStyle(.qreataCircularSecondary)
-            .help("В начало")
+            .help(QreataL10n.tr("transport.toStart"))
 
             Button {
                 if player.isPlaying {
@@ -66,7 +66,7 @@ struct TransportBar: View {
             }
             .buttonStyle(.qreataCircularAccent)
             .keyboardShortcut(.space, modifiers: [])
-            .help(player.isPlaying ? "Пауза" : "Воспроизвести")
+            .help(player.isPlaying ? QreataL10n.tr("editor.pause") : QreataL10n.tr("editor.play"))
 
             Button {
                 player.seek(toEdited: viewModel.editedDuration)
@@ -76,7 +76,7 @@ struct TransportBar: View {
                     .frame(width: 14, height: 14)
             }
             .buttonStyle(.qreataCircularSecondary)
-            .help("В конец")
+            .help(QreataL10n.tr("transport.toEnd"))
         }
     }
 
@@ -110,7 +110,7 @@ struct TransportBar: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .help("Скорость воспроизведения")
+        .help(QreataL10n.tr("transport.speed"))
         .pointingCursor()
     }
 
@@ -138,8 +138,8 @@ struct TransportBar: View {
 
     private var splitDeleteControls: some View {
         HStack(spacing: Theme.Spacing.sm) {
-            toolbarTextButton("Разделить", action: viewModel.splitAtPlayhead)
-            toolbarTextButton("Удалить", action: deleteSelectedSegment)
+            toolbarTextButton(QreataL10n.tr("transport.split"), action: viewModel.splitAtPlayhead)
+            toolbarTextButton(QreataL10n.tr("transport.delete"), action: deleteSelectedSegment)
                 .disabled(!canDeleteSelectedSegment)
         }
     }
@@ -147,16 +147,8 @@ struct TransportBar: View {
     /// Compact toolbar action — smaller footprint than `SecondaryButtonStyle`, which is
     /// sized for full-width menu-bar/record-setup buttons rather than an inline toolbar.
     private func toolbarTextButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 11, weight: .medium))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-        }
-        .buttonStyle(.plain)
-        .background(.quaternary)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
-        .pointingCursor()
+        Button(title, action: action)
+            .buttonStyle(.qreataCompact)
     }
 
     private var canDeleteSelectedSegment: Bool {

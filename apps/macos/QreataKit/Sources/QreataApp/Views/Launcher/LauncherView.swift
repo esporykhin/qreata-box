@@ -73,7 +73,7 @@ public struct LauncherView: View {
                                   onClose: onClose,
                                   onShowLibrary: onShowLibrary)
             case .preparing:
-                Text("Подготовка…")
+                Text(QreataL10n.tr("launcher.preparing"))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(Theme.Spacing.md)
@@ -113,13 +113,13 @@ public struct LauncherView: View {
                 .foregroundStyle(Theme.Launcher.danger)
 
             if viewModel.lastErrorKind == .permission {
-                Button("Открыть настройки") {
+                Button(QreataL10n.tr("launcher.openSettings")) {
                     PermissionsServiceLive().openSettings(for: .screen)
                 }
                 .buttonStyle(.launcherSecondary)
             }
 
-            Button("Записать") {
+            Button(QreataL10n.tr("launcher.record")) {
                 Task { await viewModel.startRecording() }
             }
             .buttonStyle(.launcherPrimary)

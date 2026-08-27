@@ -62,6 +62,7 @@ final class ProjectManifestTests: XCTestCase {
         XCTAssertNil(decoded.micStartHostTime)
         XCTAssertNil(decoded.sessionStartHostTime)
         XCTAssertNil(decoded.screenContinuations)
+        XCTAssertNil(decoded.mediaTracks)
     }
 
     /// `screenContinuations` (the fix for a mid-recording screen restart, see

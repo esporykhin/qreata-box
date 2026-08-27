@@ -15,9 +15,25 @@ final class SelfPreviewLifecycleTests: XCTestCase {
         var lifecycle = SelfPreviewLifecycle()
         let start = lifecycle.beginStart()
 
-        lifecycle.releaseForRecording()
+        XCTAssertTrue(lifecycle.releaseForRecording())
 
         XCTAssertFalse(lifecycle.shouldTearDown(completedStartGeneration: start))
+    }
+
+    func testRepeatedRecordingHandoffDoesNotClaimRecordingFrameHandler() {
+        var lifecycle = SelfPreviewLifecycle()
+        _ = lifecycle.beginStart()
+
+        XCTAssertTrue(lifecycle.releaseForRecording())
+        XCTAssertFalse(lifecycle.releaseForRecording())
+    }
+
+    func testLateStopAfterRecordingHandoffDoesNotOwnHubTeardown() {
+        var lifecycle = SelfPreviewLifecycle()
+        _ = lifecycle.beginStart()
+        _ = lifecycle.releaseForRecording()
+
+        XCTAssertFalse(lifecycle.stop())
     }
 
     func testCurrentPreviewStartNeverTearsDownItsOwnSession() {

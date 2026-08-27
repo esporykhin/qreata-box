@@ -38,7 +38,7 @@ final class LicenseControllerTests: XCTestCase {
 
         XCTAssertEqual(controller.state, .trial(daysLeft: 7))
         XCTAssertTrue(controller.isActionAllowed)
-        XCTAssertEqual(controller.trialBadgeText, "Триал: 7 дн.")
+        XCTAssertEqual(controller.trialBadgeText, "Триал: осталось 7 дн.")
     }
 
     func testExpiredTrialBlocksActionsAndShowsExpiredBadge() {

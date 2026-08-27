@@ -183,11 +183,29 @@ public struct CursorLayer: Codable, Equatable {
     public var enabled: Bool
     public var size: Double
     public var clickHighlight: Bool
+    /// When enabled, the editor maintains automatically-generated zoom regions around
+    /// recorded mouse-down events. Kept on the cursor layer because it is a cursor-driven
+    /// presentation choice, even though the generated regions live in `zoomRegions`.
+    public var autoZoomOnClicks: Bool
 
-    public init(enabled: Bool = true, size: Double = 1.0, clickHighlight: Bool = true) {
+    public init(enabled: Bool = true, size: Double = 1.0, clickHighlight: Bool = true,
+                autoZoomOnClicks: Bool = false) {
         self.enabled = enabled
         self.size = size
         self.clickHighlight = clickHighlight
+        self.autoZoomOnClicks = autoZoomOnClicks
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled, size, clickHighlight, autoZoomOnClicks
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        size = try container.decodeIfPresent(Double.self, forKey: .size) ?? 1
+        clickHighlight = try container.decodeIfPresent(Bool.self, forKey: .clickHighlight) ?? true
+        autoZoomOnClicks = try container.decodeIfPresent(Bool.self, forKey: .autoZoomOnClicks) ?? false
     }
 }
 

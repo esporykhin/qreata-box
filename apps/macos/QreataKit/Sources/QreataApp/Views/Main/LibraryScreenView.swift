@@ -45,15 +45,19 @@ struct LibraryScreenView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             reload()
         }
-        .confirmationDialog("Удалить запись?", isPresented: deletionIsPresented,
+        .onReceive(NotificationCenter.default.publisher(for: .qreataRecoveryDidFinish)
+            .receive(on: RunLoop.main)) { _ in
+                reload()
+            }
+        .confirmationDialog(QreataL10n.tr("library.deleteQuestion"), isPresented: deletionIsPresented,
                             titleVisibility: .visible) {
-            Button("Переместить в корзину", role: .destructive) {
+            Button(QreataL10n.tr("library.moveToTrash"), role: .destructive) {
                 deletePendingEntry()
             }
         } message: {
-            Text("\(pendingDeletion?.title ?? "Эту запись") можно будет восстановить из корзины Finder.")
+            Text(QreataL10n.format("library.restoreHint", pendingDeletion?.title ?? QreataL10n.tr("library.thisRecording")))
         }
-        .alert("Не удалось удалить запись", isPresented: errorIsPresented) {
+        .alert(QreataL10n.tr("library.deleteError"), isPresented: errorIsPresented) {
             Button("OK", role: .cancel) { errorMessage = nil }
         } message: {
             Text(errorMessage ?? "")
@@ -61,7 +65,7 @@ struct LibraryScreenView: View {
     }
 
     private var header: some View {
-        Text("Мои записи")
+        Text(QreataL10n.tr("library.myRecordings"))
             .font(.system(size: 20, weight: .semibold))
             .foregroundStyle(Theme.Light.textPrimary)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -74,7 +78,7 @@ struct LibraryScreenView: View {
         HStack(spacing: Theme.Spacing.sm) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
-            TextField("Поиск", text: $query)
+            TextField(QreataL10n.tr("library.search"), text: $query)
                 .textFieldStyle(.plain)
                 .focused($searchFieldFocused)
         }
@@ -97,7 +101,7 @@ struct LibraryScreenView: View {
             emptyLibraryState
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if visibleEntries.isEmpty {
-            Text("Ничего не нашлось")
+            Text(QreataL10n.tr("library.noResults"))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -117,12 +121,12 @@ struct LibraryScreenView: View {
             Image(systemName: "video.badge.plus")
                 .font(.system(size: 40))
                 .foregroundStyle(.secondary)
-            Text("Записей пока нет")
+            Text(QreataL10n.tr("library.noRecordings"))
                 .font(.system(size: 15, weight: .medium))
-            Text("Нажмите, чтобы записать первое видео")
+            Text(QreataL10n.tr("library.recordFirstHint"))
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
-            Button("Записать первое видео", action: onRecordNew)
+            Button(QreataL10n.tr("library.recordFirst"), action: onRecordNew)
                 .buttonStyle(.qreataRecord)
                 .fixedSize()
                 .padding(.top, Theme.Spacing.sm)

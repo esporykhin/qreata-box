@@ -218,4 +218,29 @@ final class RecordingsLibraryTests: XCTestCase {
         XCTAssertEqual(RecordingsLibrary.formattedFileSize(1_500_000), "1,5 МБ")
         XCTAssertEqual(RecordingsLibrary.formattedFileSize(2_400_000_000), "2,4 ГБ")
     }
+
+    func testEntryReportsRecoveredJournalState() throws {
+        let project = dir.appendingPathComponent("20260818-100000.qreataproj")
+        var journal = RecordingJournal.initial(dimensions: Dimensions(width: 1920, height: 1080),
+                                               fps: 30, hasCamera: false, hasMic: false, now: "now")
+        journal.lifecycle = .recovered
+        try store.beginRecording(at: project, journal: journal)
+        try store.saveManifest(ProjectManifest.standard(duration: 2, width: 1920, height: 1080, fps: 30,
+                                                        hasCamera: false, hasMic: false, hasCursor: true,
+                                                        now: "now"), to: project)
+
+        let entry = try XCTUnwrap(RecordingsLibrary.allEntries(in: dir).first)
+        XCTAssertEqual(entry.recoveryState, .recovered)
+        XCTAssertEqual(entry.recoveryBadge, "Восстановлено")
+    }
+
+    func testEntryReportsCorruptJournalAsInterrupted() throws {
+        let project = dir.appendingPathComponent("20260818-100001.qreataproj")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        try Data("{bad json".utf8).write(to: project.appendingPathComponent("recording.json"))
+
+        let entry = try XCTUnwrap(RecordingsLibrary.allEntries(in: dir).first)
+        XCTAssertEqual(entry.recoveryState, .interrupted)
+        XCTAssertEqual(entry.recoveryBadge, "Прервано")
+    }
 }
