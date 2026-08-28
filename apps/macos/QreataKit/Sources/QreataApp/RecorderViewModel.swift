@@ -421,15 +421,12 @@ public final class RecorderViewModel: ObservableObject {
         isPaused = session.isPaused
     }
 
-    /// Discards the current recording and immediately starts a fresh one with the same
-    /// settings — the launcher panel's "Перезапустить" control. Just `cancelRecording()`
-    /// followed by `startRecording()`; every setting (`preset`, `cameraEnabled`,
-    /// `cameraBackground`, etc.) is a `@Published` property already carried on `self`, so
-    /// nothing extra needs to be threaded through. A no-op (falls straight through to
-    /// `startRecording()`, which itself no-ops outside idle/error) when nothing is
-    /// currently recording.
+    /// Finalizes the current take and immediately starts a fresh one with the same
+    /// settings. Restart must never call `cancel()`: the previous take remains available
+    /// if the new attempt fails or the app crashes. With no active session this simply
+    /// starts a recording.
     public func restartRecording() async {
-        await cancelRecording()
+        if session != nil, await stopRecording() == nil { return }
         await startRecording()
     }
 
@@ -499,7 +496,8 @@ public final class RecorderViewModel: ObservableObject {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd-HHmmss"
         formatter.timeZone = TimeZone.current
-        return "\(formatter.string(from: now())).qreataproj"
+        let suffix = UUID().uuidString.prefix(8).lowercased()
+        return "\(formatter.string(from: now()))-\(suffix).qreataproj"
     }
 
     /// Sets `lastErrorKind` and `phase` together so they can never disagree about whether

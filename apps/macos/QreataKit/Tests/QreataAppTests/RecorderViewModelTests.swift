@@ -188,7 +188,7 @@ final class RecorderViewModelTests: XCTestCase {
         XCTAssertEqual(sut.phase, .idle)
     }
 
-    func test_restartRecording_whileRecording_cancelsThenStartsFreshSessionWithSameSettings() async {
+    func test_restartRecording_whileRecording_finalizesThenStartsFreshSessionWithSameSettings() async {
         let tempDir = makeTempDirectory()
         var createdFakes: [FakeSessionHandle] = []
         let sut = RecorderViewModel(sessionFactory: { _ in
@@ -207,8 +207,11 @@ final class RecorderViewModelTests: XCTestCase {
             return XCTFail("expected .recording after restart, got \(sut.phase)")
         }
         XCTAssertEqual(createdFakes.count, 2)
-        XCTAssertTrue(createdFakes[0].cancelCalled)
+        XCTAssertFalse(createdFakes[0].cancelCalled)
+        XCTAssertEqual(sut.lastProjectURL, createdFakes[0].stopURL)
         XCTAssertEqual(sut.preset, .p4k)
+        XCTAssertNotEqual(createdFakes[0].startedProjectURL, createdFakes[1].startedProjectURL,
+                          "rapid restart must never reuse a project package")
 
         try? FileManager.default.removeItem(at: tempDir)
     }

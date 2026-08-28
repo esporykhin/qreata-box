@@ -208,7 +208,9 @@ public enum RecordingsLibrary {
     }()
 
     private static func date(fromProjectName name: String) -> Date? {
-        nameFormatter.date(from: name)
+        // Collision-proof names append a short UUID after the sortable timestamp.
+        // Legacy names are exactly 15 characters and continue to parse unchanged.
+        nameFormatter.date(from: String(name.prefix(15)))
     }
 
     private static let titleFormatter: DateFormatter = {

@@ -149,6 +149,15 @@ final class RecordingsLibraryTests: XCTestCase {
         XCTAssertTrue(entries.first?.title.contains("14:03") ?? false)
     }
 
+    func test_uuidSuffixedProjectNameStillUsesTimestampForTitle() throws {
+        _ = try makeProject(name: "20260812-140300-a1b2c3d4")
+
+        let entry = try XCTUnwrap(RecordingsLibrary.entries(in: dir).first)
+
+        XCTAssertTrue(entry.title.contains("12"))
+        XCTAssertTrue(entry.title.contains("14:03"))
+    }
+
     func test_nonEncodedFolderName_fallsBackToFilesystemDate_andStillListed() throws {
         let url = dir.appendingPathComponent("MyRecording.qreataproj")
         let manifest = ProjectManifest.standard(duration: 5, width: 1920, height: 1080, fps: 30,
