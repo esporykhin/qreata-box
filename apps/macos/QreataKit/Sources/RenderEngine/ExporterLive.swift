@@ -77,6 +77,7 @@ public final class Exporter {
         try Task.checkCancellation()
         let audioURL = tempDirectory.appendingPathComponent("audio.m4a")
         try await mixAudio(insertions: insertions, screenAsset: separateSystemAudioAsset ?? screenAsset, micAsset: micAsset,
+                            settings: AudioMixState.effective(request.state.audioMix),
                             outputURL: audioURL, stageRange: audioRange, progress: progress)
 
         try Task.checkCancellation()
@@ -109,15 +110,18 @@ public final class Exporter {
         return timeline
     }
 
-    private func mixAudio(insertions: [AudioInsertion], screenAsset: AVAsset, micAsset: AVAsset?, outputURL: URL,
+    private func mixAudio(insertions: [AudioInsertion], screenAsset: AVAsset, micAsset: AVAsset?,
+                           settings: AudioMixState, outputURL: URL,
                            stageRange: ClosedRange<Double>, progress: @escaping (Double) -> Void) async throws {
-        let composition = try await AudioMixBuilderLive.buildComposition(insertions: insertions,
-                                                                          screenAsset: screenAsset,
-                                                                          micAsset: micAsset)
+        let build = try await AudioMixBuilderLive.build(insertions: insertions,
+                                                        screenAsset: screenAsset,
+                                                        micAsset: micAsset,
+                                                        settings: settings)
 
-        guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetAppleM4A) else {
+        guard let session = AVAssetExportSession(asset: build.composition, presetName: AVAssetExportPresetAppleM4A) else {
             throw RenderError.writerFailed("could not create audio export session")
         }
+        session.audioMix = build.audioMix
 
         progress(ProgressMap.stage(0, into: stageRange))
         try await session.export(to: outputURL, as: .m4a)

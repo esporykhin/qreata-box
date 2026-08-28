@@ -509,6 +509,28 @@ final class EditorViewModelTests: XCTestCase {
         XCTAssertTrue(vm.effectiveCursorLayer.enabled)
     }
 
+    func testAudioMixDefaultsNeutralAndIsUndoable() throws {
+        let vm = try makeVM()
+        XCTAssertEqual(vm.effectiveAudioMix, AudioMixState())
+
+        vm.setAudioMix(AudioMixState(systemGain: 0.5, microphoneGain: 1.5,
+                                    systemMuted: true, microphoneMuted: false))
+        XCTAssertEqual(vm.state.audioMix?.systemGain, 0.5)
+        XCTAssertTrue(vm.effectiveAudioMix.systemMuted)
+        XCTAssertTrue(vm.isDirty)
+
+        vm.undo()
+        XCTAssertNil(vm.state.audioMix)
+        XCTAssertEqual(vm.effectiveAudioMix, AudioMixState())
+    }
+
+    func testAudioMixClampsBeforePersisting() throws {
+        let vm = try makeVM()
+        vm.setAudioMix(AudioMixState(systemGain: -1, microphoneGain: 8))
+        XCTAssertEqual(vm.state.audioMix?.systemGain, 0)
+        XCTAssertEqual(vm.state.audioMix?.microphoneGain, 2)
+    }
+
     func testCursorTimelineLoadsFromCursorJSON() throws {
         try store.create(at: dir, manifest: makeManifest())
         let timeline = CursorTimeline(events: [CursorEvent(t: 0, x: 0.25, y: 0.75, type: .move)])

@@ -13,6 +13,11 @@
 "editor.undo" = "Отменить";
 "editor.redo" = "Повторить";
 "effects.audio" = "Аудио";
+"effects.systemAudio" = "Системный звук";
+"effects.microphone" = "Микрофон";
+"effects.mute" = "Выкл.";
+"effects.volume" = "Громкость";
+"effects.trackNotRecorded" = "Дорожка не записана";
 "effects.microphoneRecorded" = "Микрофон записан вместе с видео";
 "effects.noMicrophoneTrack" = "В этом проекте нет дорожки микрофона";
 "effects.manualCutHint" = "Для точечной обрезки: «Разделить» на плейхеде создаёт границу, «Удалить» убирает выделенный сегмент — обе кнопки на панели воспроизведения под превью.";

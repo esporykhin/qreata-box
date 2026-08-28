@@ -209,6 +209,32 @@ public struct CursorLayer: Codable, Equatable {
     }
 }
 
+/// Non-destructive editor controls for the two independently recorded audio sources.
+/// Values are linear AVFoundation gains: `1` is the recorded level, `0` is silence and
+/// `2` provides up to +6 dB of make-up gain. The optional field on `EditState` keeps old
+/// project files source-compatible; `effective(_:)` supplies neutral defaults.
+public struct AudioMixState: Codable, Equatable {
+    public var systemGain: Double
+    public var microphoneGain: Double
+    public var systemMuted: Bool
+    public var microphoneMuted: Bool
+
+    public init(systemGain: Double = 1, microphoneGain: Double = 1,
+                systemMuted: Bool = false, microphoneMuted: Bool = false) {
+        self.systemGain = systemGain
+        self.microphoneGain = microphoneGain
+        self.systemMuted = systemMuted
+        self.microphoneMuted = microphoneMuted
+    }
+
+    public static func effective(_ stored: AudioMixState?) -> AudioMixState {
+        var value = stored ?? AudioMixState()
+        value.systemGain = min(max(value.systemGain.isFinite ? value.systemGain : 1, 0), 2)
+        value.microphoneGain = min(max(value.microphoneGain.isFinite ? value.microphoneGain : 1, 0), 2)
+        return value
+    }
+}
+
 public struct EditState: Codable, Equatable {
     public var version: Int
     public var segments: [EditSegment]
@@ -222,12 +248,15 @@ public struct EditState: Codable, Equatable {
     /// `init(from:)` (no custom `CodingKeys`/decoder needed here, unlike `CameraLayer`,
     /// since `CursorLayer` has no similarly-tricky nested tagged-union field).
     public var cursorLayer: CursorLayer?
+    /// `nil` in projects created before independent audio controls were introduced.
+    public var audioMix: AudioMixState?
     public var updatedAt: String
 
     public init(version: Int, segments: [EditSegment], zoomRegions: [ZoomRegion],
                 background: BackgroundState, videoPadding: Double,
                 videoBorderRadius: Double, cameraLayer: CameraLayer? = nil,
                 cursorLayer: CursorLayer? = nil,
+                audioMix: AudioMixState? = nil,
                 updatedAt: String) {
         self.version = version
         self.segments = segments
@@ -237,6 +266,7 @@ public struct EditState: Codable, Equatable {
         self.videoBorderRadius = videoBorderRadius
         self.cameraLayer = cameraLayer
         self.cursorLayer = cursorLayer
+        self.audioMix = audioMix
         self.updatedAt = updatedAt
     }
 }
@@ -263,6 +293,7 @@ extension EditState {
             videoBorderRadius: 0,
             cameraLayer: cameraLayer,
             cursorLayer: cursorLayer,
+            audioMix: nil,
             updatedAt: now)
     }
 }

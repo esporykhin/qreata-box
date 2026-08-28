@@ -266,6 +266,18 @@ public final class EditorViewModel: ObservableObject {
         CursorLayerLogic.effective(state.cursorLayer)
     }
 
+    // MARK: - Audio mix
+
+    public var effectiveAudioMix: AudioMixState {
+        AudioMixState.effective(state.audioMix)
+    }
+
+    public func setAudioMix(_ mix: AudioMixState) {
+        var next = state
+        next.audioMix = AudioMixState.effective(mix)
+        commit(next)
+    }
+
     // MARK: - Undo / redo
 
     public var canUndo: Bool { history.canUndo }

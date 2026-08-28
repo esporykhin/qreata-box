@@ -1,4 +1,5 @@
 import AVFoundation
+import EditModel
 import Foundation
 
 /// Applies an `AudioMixPlanner`-produced plan to a real `AVMutableComposition`. Thin by
@@ -13,6 +14,11 @@ import Foundation
 ///   `Recorder`) if it turns out to matter in practice.
 public enum AudioMixBuilderLive {
 
+    public struct Build {
+        public let composition: AVMutableComposition
+        public let audioMix: AVMutableAudioMix
+    }
+
     public static func buildComposition(insertions: [AudioInsertion], screenURL: URL, micURL: URL?) async throws -> AVMutableComposition {
         try await buildComposition(insertions: insertions, screenAsset: AVURLAsset(url: screenURL),
                                    micAsset: micURL.map { AVURLAsset(url: $0) })
@@ -22,6 +28,15 @@ public enum AudioMixBuilderLive {
     /// remains the v1 compatibility surface.
     public static func buildComposition(insertions: [AudioInsertion], screenAsset: AVAsset,
                                         micAsset: AVAsset?) async throws -> AVMutableComposition {
+        try await build(insertions: insertions, screenAsset: screenAsset, micAsset: micAsset,
+                        settings: AudioMixState()).composition
+    }
+
+    /// Builds both the timeline composition and its per-track volume automation. Keeping
+    /// the parameters attached to the exact destination tracks avoids relying on track
+    /// ordering later in `ExporterLive`.
+    public static func build(insertions: [AudioInsertion], screenAsset: AVAsset,
+                             micAsset: AVAsset?, settings: AudioMixState) async throws -> Build {
         let composition = AVMutableComposition()
         let screenTrack = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
         let micTrack = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
@@ -52,7 +67,24 @@ public enum AudioMixBuilderLive {
             try destinationTrack.insertTimeRange(range, of: sourceTrack, at: at)
         }
 
-        return composition
+        let effective = AudioMixState.effective(settings)
+        let parameters = [
+            volumeParameters(track: screenTrack,
+                             volume: effective.systemMuted ? 0 : Float(effective.systemGain)),
+            volumeParameters(track: micTrack,
+                             volume: effective.microphoneMuted ? 0 : Float(effective.microphoneGain))
+        ].compactMap { $0 }
+        let audioMix = AVMutableAudioMix()
+        audioMix.inputParameters = parameters
+        return Build(composition: composition, audioMix: audioMix)
+    }
+
+    private static func volumeParameters(track: AVMutableCompositionTrack?,
+                                         volume: Float) -> AVMutableAudioMixInputParameters? {
+        guard let track else { return nil }
+        let parameters = AVMutableAudioMixInputParameters(track: track)
+        parameters.setVolume(volume, at: .zero)
+        return parameters
     }
 
     private static func firstAudioTrack(of asset: AVAsset) async throws -> AVAssetTrack? {

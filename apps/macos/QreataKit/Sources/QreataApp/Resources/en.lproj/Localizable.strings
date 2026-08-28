@@ -12,6 +12,11 @@
 "editor.undo" = "Undo";
 "editor.redo" = "Redo";
 "effects.audio" = "Audio";
+"effects.systemAudio" = "System audio";
+"effects.microphone" = "Microphone";
+"effects.mute" = "Mute";
+"effects.volume" = "Volume";
+"effects.trackNotRecorded" = "This track was not recorded";
 "effects.microphoneRecorded" = "Microphone was recorded with the video";
 "effects.noMicrophoneTrack" = "This project has no microphone track";
 "effects.manualCutHint" = "For precise trimming: Split at the playhead creates a boundary, and Delete removes the selected segment. Both buttons are below the preview.";

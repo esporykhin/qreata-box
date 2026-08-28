@@ -19,6 +19,7 @@ final class EditStateCodableTests: XCTestCase {
         XCTAssertEqual(state.background.type, .gradient)
         XCTAssertNil(state.cameraLayer) // web-JSON без cameraLayer валиден
         XCTAssertNil(state.cursorLayer) // старый JSON без cursorLayer тоже валиден
+        XCTAssertNil(state.audioMix) // и до появления независимого микса
     }
 
     // MARK: - CursorLayer
@@ -72,6 +73,26 @@ final class EditStateCodableTests: XCTestCase {
         XCTAssertEqual(state.segments[0].start, 0)
         XCTAssertEqual(state.segments[0].end, 42)
         XCTAssertEqual(state.version, 1)
+        XCTAssertEqual(AudioMixState.effective(state.audioMix), AudioMixState())
+    }
+
+    // MARK: - AudioMixState
+
+    func testAudioMixRoundTripsAndOldProjectsKeepNeutralDefaults() throws {
+        var state = EditState.initial(duration: 10, now: "t")
+        state.audioMix = AudioMixState(systemGain: 0.4, microphoneGain: 1.6,
+                                       systemMuted: true, microphoneMuted: false)
+
+        let decoded = try JSONDecoder().decode(EditState.self, from: JSONEncoder().encode(state))
+
+        XCTAssertEqual(decoded.audioMix, state.audioMix)
+        XCTAssertEqual(AudioMixState.effective(decoded.audioMix).microphoneGain, 1.6)
+    }
+
+    func testAudioMixEffectiveClampsMalformedGains() {
+        let value = AudioMixState.effective(AudioMixState(systemGain: -4, microphoneGain: 99))
+        XCTAssertEqual(value.systemGain, 0)
+        XCTAssertEqual(value.microphoneGain, 2)
     }
 
     // MARK: - CameraBackgroundEffect

@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import EditModel
 import Foundation
 import Recorder
@@ -85,6 +86,7 @@ public final class PlayerController: ObservableObject {
     /// wrong value, instead of staying stuck with the pre-probe estimate.
     @Published public private(set) var micLeadIn: Double
     private var timeObserverToken: Any?
+    private var audioMixCancellable: AnyCancellable?
     /// Fires once a second while `isPlaying`, logging screen/camera rate + camera
     /// position — diagnostics for the camera-bubble-stays-static bug (see `play()`'s doc
     /// comment). Started in `play()`, stopped in `pause()`/`deinit`.
@@ -160,6 +162,8 @@ public final class PlayerController: ObservableObject {
             self.micPlayer = nil
         }
 
+        applyAudioMix(viewModel.effectiveAudioMix)
+
         if let cameraURL {
             // Fire-and-forget: logs whether AVFoundation itself considers the recorded
             // camera file playable at all, and probes its actual duration — needed by
@@ -195,6 +199,21 @@ public final class PlayerController: ObservableObject {
                 self?.handleTick(fileTime: time.seconds)
             }
         }
+        audioMixCancellable = viewModel.$state
+            .map(\.audioMix)
+            .removeDuplicates()
+            .sink { [weak self] stored in
+                self?.applyAudioMix(AudioMixState.effective(stored))
+            }
+    }
+
+    /// Applies the same non-destructive track mix used by export. The screen player owns
+    /// legacy embedded audio or the separately composed system-audio timeline; the mic
+    /// player remains independent, so neither control changes the source files.
+    public func applyAudioMix(_ mix: AudioMixState) {
+        let value = AudioMixState.effective(mix)
+        screenPlayer.volume = value.systemMuted ? 0 : Float(value.systemGain)
+        micPlayer?.volume = value.microphoneMuted ? 0 : Float(value.microphoneGain)
     }
 
     deinit {

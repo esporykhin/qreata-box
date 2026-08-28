@@ -65,21 +65,87 @@ struct EffectsPanelView: View {
             .padding(.horizontal, Theme.Spacing.xs)
     }
 
-    /// `.audio` v1 placeholder: reports whether the project has a mic track — volume
-    /// controls aren't editable yet per the brief.
+    /// Independent, non-destructive system/microphone controls. Both bindings update the
+    /// live players immediately and persist through the same undoable EditState used by
+    /// export, so preview and the resulting file cannot silently diverge.
     private var audioInfo: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
             Theme.sectionHeader(QreataL10n.tr("effects.audio"), icon: "waveform")
-            if viewModel.manifest.micFile != nil {
-                Text(QreataL10n.tr("effects.microphoneRecorded"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
-                Text(QreataL10n.tr("effects.noMicrophoneTrack"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            audioTrack(title: QreataL10n.tr("effects.systemAudio"), icon: "speaker.wave.2.fill",
+                       available: hasSystemAudio, muted: systemMutedBinding, gain: systemGainBinding)
+            Theme.Light.separator
+            audioTrack(title: QreataL10n.tr("effects.microphone"), icon: "mic.fill",
+                       available: hasMicrophone, muted: microphoneMutedBinding, gain: microphoneGainBinding)
         }
         .qreataSectionCard()
+    }
+
+    private func audioTrack(title: String, icon: String, available: Bool,
+                            muted: Binding<Bool>, gain: Binding<Double>) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            HStack(spacing: Theme.Spacing.sm) {
+                Image(systemName: icon)
+                    .foregroundStyle(available ? Theme.Light.accent : Theme.Light.textMuted)
+                    .frame(width: 20)
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer()
+                Toggle(QreataL10n.tr("effects.mute"), isOn: muted)
+                    .fixedSize()
+            }
+            if available {
+                HStack(spacing: Theme.Spacing.sm) {
+                    Text(QreataL10n.tr("effects.volume"))
+                        .font(.caption)
+                        .foregroundStyle(Theme.Light.textMuted)
+                    QreataSlider(value: gain, in: 0...2, step: 0.05)
+                    Text("\(Int((gain.wrappedValue * 100).rounded()))%")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(Theme.Light.textMuted)
+                        .frame(width: 44, alignment: .trailing)
+                }
+            } else {
+                Text(QreataL10n.tr("effects.trackNotRecorded"))
+                    .font(.caption)
+                    .foregroundStyle(Theme.Light.textMuted)
+            }
+        }
+        .disabled(!available)
+    }
+
+    private var hasSystemAudio: Bool {
+        viewModel.manifest.hasChunkTimeline(for: .systemAudio)
+            || !viewModel.manifest.hasChunkTimeline(for: .screen)
+    }
+
+    private var hasMicrophone: Bool {
+        viewModel.manifest.micFile != nil || viewModel.manifest.hasChunkTimeline(for: .microphone)
+    }
+
+    private var systemMutedBinding: Binding<Bool> {
+        audioBinding(\.systemMuted)
+    }
+
+    private var microphoneMutedBinding: Binding<Bool> {
+        audioBinding(\.microphoneMuted)
+    }
+
+    private var systemGainBinding: Binding<Double> {
+        audioBinding(\.systemGain)
+    }
+
+    private var microphoneGainBinding: Binding<Double> {
+        audioBinding(\.microphoneGain)
+    }
+
+    private func audioBinding<Value>(_ keyPath: WritableKeyPath<AudioMixState, Value>) -> Binding<Value> {
+        Binding(
+            get: { viewModel.effectiveAudioMix[keyPath: keyPath] },
+            set: { value in
+                var mix = viewModel.effectiveAudioMix
+                mix[keyPath: keyPath] = value
+                viewModel.setAudioMix(mix)
+            }
+        )
     }
 }
