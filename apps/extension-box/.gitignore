@@ -1,6 +1,0 @@
-node_modules/
-dist/
-*.crx
-*.pem
-*.zip
-.DS_Store
