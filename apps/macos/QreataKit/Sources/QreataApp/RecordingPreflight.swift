@@ -7,6 +7,7 @@ enum RecordingPreflightCheck: String, CaseIterable, Identifiable, Sendable {
     case microphonePermission
     case captureSource
     case diskSpace
+    case focusMode
 
     var id: String { rawValue }
 }
@@ -38,6 +39,7 @@ enum RecordingPreflightEvaluator {
                          catalog: CaptureSourceCatalog,
                          permissionState: (PermissionKind) -> PermissionState,
                          ownApplicationBundleIdentifier: String?,
+                         includeFocusReminder: Bool = true,
                          availableBytes: (URL) -> Int64? = CaptureDiskSafety.availableImportantUsageBytes) -> RecordingPreflightReport {
         var items: [RecordingPreflightItem] = []
         items.append(permissionItem(.screen, required: true, state: permissionState(.screen)))
@@ -81,6 +83,10 @@ enum RecordingPreflightEvaluator {
                                permission: nil, sourceError: nil, disk: estimate))
         } catch {
             items.append(.init(check: .diskSpace, status: .warning,
+                               permission: nil, sourceError: nil, disk: nil))
+        }
+        if includeFocusReminder {
+            items.append(.init(check: .focusMode, status: .warning,
                                permission: nil, sourceError: nil, disk: nil))
         }
         return RecordingPreflightReport(items: items)

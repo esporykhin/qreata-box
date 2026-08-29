@@ -52,6 +52,14 @@
 "settings.language" = "Language";
 "settings.languageSystem" = "System";
 "settings.off" = "Off";
+"settings.on" = "On";
+"settings.privacy" = "Recording privacy";
+"settings.focusReminder" = "Focus reminder before recording";
+"settings.focusReminderHint" = "Shows a non-blocking reminder so notifications do not appear in the take.";
+"settings.excludedApps" = "Never show these apps";
+"settings.excludedAppsHint" = "Excluded apps stay hidden in display and area recordings. Qreata itself is always hidden.";
+"settings.noCaptureApps" = "Grant Screen Recording access to choose running applications.";
+"settings.excludeAppAccessibility" = "Exclude %@ from recordings";
 "settings.seconds" = "%d sec";
 "settings.license" = "License";
 "settings.status" = "Status";
@@ -80,6 +88,10 @@
 "preflight.diskUnknown" = "Free space could not be determined; recording can continue";
 "preflight.allow" = "Allow";
 "preflight.retry" = "Check again";
+"preflight.focus" = "Notifications";
+"preflight.focusHint" = "Enable a Focus mode to keep notifications out of the recording.";
+"preflight.openFocus" = "Focus…";
+"preflight.disableFocusReminder" = "Don't remind";
 "launcher.preparing" = "Preparing…";
 "launcher.recording" = "Recording…";
 "launcher.error" = "Error";

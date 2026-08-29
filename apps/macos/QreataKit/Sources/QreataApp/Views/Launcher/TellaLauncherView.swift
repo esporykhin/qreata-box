@@ -329,7 +329,8 @@ struct TellaLauncherView: View {
             destination: viewModel.projectsDirectory,
             catalog: sourceCatalog,
             permissionState: { permissions.state(of: $0) },
-            ownApplicationBundleIdentifier: Bundle.main.bundleIdentifier
+            ownApplicationBundleIdentifier: Bundle.main.bundleIdentifier,
+            includeFocusReminder: AppSettings().focusReminderEnabled
         )
     }
 
@@ -407,6 +408,20 @@ struct TellaLauncherView: View {
                 }
                 .buttonStyle(.qreataSecondary)
                 .fixedSize()
+            } else if item.check == .focusMode {
+                VStack(alignment: .trailing, spacing: 4) {
+                    Button(QreataL10n.tr("preflight.openFocus"), action: openFocusSettings)
+                        .buttonStyle(.qreataSecondary)
+                    Button(QreataL10n.tr("preflight.disableFocusReminder")) {
+                        AppSettings().focusReminderEnabled = false
+                        Task { await refreshPreflight() }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(Theme.Light.textMuted)
+                    .pointingCursor()
+                }
+                .fixedSize()
             }
         }
         .padding(.horizontal, 10)
@@ -422,6 +437,7 @@ struct TellaLauncherView: View {
         case .microphonePermission: QreataL10n.tr("launcher.microphone")
         case .captureSource: QreataL10n.tr("preflight.source")
         case .diskSpace: QreataL10n.tr("preflight.disk")
+        case .focusMode: QreataL10n.tr("preflight.focus")
         }
     }
 
@@ -433,6 +449,7 @@ struct TellaLauncherView: View {
             }
             return QreataL10n.tr("preflight.diskUnknown")
         }
+        if item.check == .focusMode { return QreataL10n.tr("preflight.focusHint") }
         switch item.status {
         case .ready: return QreataL10n.tr("preflight.ready")
         case .warning: return QreataL10n.tr("preflight.warning")
@@ -454,6 +471,11 @@ struct TellaLauncherView: View {
         case .warning: Color(hex: "#D97706")
         case .blocked: Theme.Light.danger
         }
+    }
+
+    private func openFocusSettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.Focus-Settings.extension") else { return }
+        NSWorkspace.shared.open(url)
     }
 
     private var isPreparing: Bool {

@@ -68,7 +68,19 @@ final class RecordingPreflightTests: XCTestCase {
             catalog: catalog,
             permissionState: permissions,
             ownApplicationBundleIdentifier: "ru.qreata.studio",
+            includeFocusReminder: false,
             availableBytes: { _ in freeBytes }
         )
+    }
+
+    func testFocusReminderWarnsWithoutBlockingRecording() {
+        let report = RecordingPreflightEvaluator.evaluate(
+            configuration: configuration(), destination: destination, catalog: catalog,
+            permissionState: { _ in .granted }, ownApplicationBundleIdentifier: "ru.qreata.studio",
+            includeFocusReminder: true, availableBytes: { _ in 100 * 1024 * 1024 * 1024 }
+        )
+
+        XCTAssertTrue(report.canRecord)
+        XCTAssertEqual(report.items.first(where: { $0.check == .focusMode })?.status, .warning)
     }
 }

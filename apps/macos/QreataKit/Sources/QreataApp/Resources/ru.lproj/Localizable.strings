@@ -53,6 +53,14 @@
 "settings.language" = "Язык";
 "settings.languageSystem" = "Как в системе";
 "settings.off" = "Выкл";
+"settings.on" = "Вкл";
+"settings.privacy" = "Конфиденциальность записи";
+"settings.focusReminder" = "Напоминать о фокусировании перед записью";
+"settings.focusReminderHint" = "Неблокирующее напоминание, чтобы уведомления не попали в дубль.";
+"settings.excludedApps" = "Никогда не показывать эти приложения";
+"settings.excludedAppsHint" = "Исключённые приложения скрыты при записи экрана и области. Сама Qreata скрывается всегда.";
+"settings.noCaptureApps" = "Разрешите запись экрана, чтобы выбрать запущенные приложения.";
+"settings.excludeAppAccessibility" = "Исключить %@ из записи";
 "settings.seconds" = "%d сек";
 "settings.license" = "Лицензия";
 "settings.status" = "Статус";
@@ -81,6 +89,10 @@
 "preflight.diskUnknown" = "Не удалось определить свободное место; запись можно продолжить";
 "preflight.allow" = "Разрешить";
 "preflight.retry" = "Проверить снова";
+"preflight.focus" = "Уведомления";
+"preflight.focusHint" = "Включите режим фокусирования, чтобы уведомления не попали в запись.";
+"preflight.openFocus" = "Фокус…";
+"preflight.disableFocusReminder" = "Не напоминать";
 "launcher.preparing" = "Подготовка…";
 "launcher.recording" = "Запись…";
 "launcher.error" = "Ошибка";

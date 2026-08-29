@@ -115,12 +115,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // the main window is never re-shown, so this never steals focus.
             windowModel?.bumpLibraryRefresh()
         }
+        let onPrivacyChange: (CapturePrivacyPolicy) -> Void = { [weak vm] policy in
+            vm?.capturePrivacyPolicy = policy
+        }
         let mainController = MainWindowController(model: windowModel) {
             MainWindowView(model: windowModel, recorderViewModel: vm, licenseController: license,
                            driveController: drive,
                            settings: self.settings, directoryProvider: { [weak vm] in
                 vm?.projectsDirectory ?? RecorderViewModel.defaultProjectDirectory
-            }, onDirectoryChange: onDirectoryChange)
+            }, onDirectoryChange: onDirectoryChange, onPrivacyChange: onPrivacyChange)
         }
         mainWindowController = mainController
 

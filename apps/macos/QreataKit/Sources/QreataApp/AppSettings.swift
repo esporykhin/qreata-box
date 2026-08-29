@@ -11,6 +11,7 @@ public final class AppSettings {
         static let captureTarget = "settings.captureTarget.v1"
         static let capturePrivacyPolicy = "settings.capturePrivacyPolicy.v1"
         static let appLanguage = "settings.appLanguage.v1"
+        static let focusReminderEnabled = "settings.focusReminderEnabled.v1"
     }
 
     /// Countdown values the "Отсчёт перед записью" picker offers. Anything else stored
@@ -72,6 +73,16 @@ public final class AppSettings {
         set {
             defaults.set(newValue.rawValue, forKey: Key.appLanguage)
         }
+    }
+
+    /// A non-blocking preflight reminder to enable a Focus mode before recording. The
+    /// default is on, but unlike `bool(forKey:)` an absent key must not read as false.
+    public var focusReminderEnabled: Bool {
+        get {
+            defaults.object(forKey: Key.focusReminderEnabled) == nil
+                ? true : defaults.bool(forKey: Key.focusReminderEnabled)
+        }
+        set { defaults.set(newValue, forKey: Key.focusReminderEnabled) }
     }
 
     /// The directory recordings actually land in: `recordingsDirectory` if the user set

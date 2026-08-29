@@ -1,4 +1,5 @@
 import Licensing
+import Recorder
 import SwiftUI
 
 /// Root view of the single main window: `MainTopBar` over a screen container that
@@ -19,6 +20,7 @@ struct MainWindowView: View {
     let settings: AppSettings
     let directoryProvider: () -> URL
     var onDirectoryChange: (URL?) -> Void = { _ in }
+    var onPrivacyChange: (CapturePrivacyPolicy) -> Void = { _ in }
     @State private var languageRefreshToken = UUID()
 
     var body: some View {
@@ -79,6 +81,7 @@ struct MainWindowView: View {
         case .settings:
             SettingsScreenView(settings: settings, licenseController: licenseController,
                                onDirectoryChange: onDirectoryChange,
+                               onPrivacyChange: onPrivacyChange,
                                onOpenLicenseSheet: { model.sheet = .license })
         case .accounts:
             AccountsScreenView(driveController: driveController)

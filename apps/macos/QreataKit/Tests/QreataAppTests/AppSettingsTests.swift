@@ -92,4 +92,15 @@ final class AppSettingsTests: XCTestCase {
         settings.appLanguage = .russian
         XCTAssertEqual(settings.appLanguage, .russian)
     }
+
+    func testFocusReminderDefaultsOnAndRoundTrips() {
+        let settings = AppSettings(defaults: defaults)
+        XCTAssertTrue(settings.focusReminderEnabled)
+
+        settings.focusReminderEnabled = false
+        XCTAssertFalse(settings.focusReminderEnabled)
+
+        settings.focusReminderEnabled = true
+        XCTAssertTrue(settings.focusReminderEnabled)
+    }
 }
