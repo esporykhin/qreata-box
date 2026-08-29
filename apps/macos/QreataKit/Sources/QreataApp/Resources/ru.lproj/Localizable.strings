@@ -70,6 +70,17 @@
 "sidebar.accounts" = "Аккаунты";
 "sidebar.about" = "О программе";
 "launcher.ready" = "Готово к записи";
+"preflight.title" = "Всё готово к записи?";
+"preflight.screen" = "Запись экрана";
+"preflight.source" = "Источник записи";
+"preflight.disk" = "Место на диске";
+"preflight.ready" = "Готово";
+"preflight.warning" = "Рекомендуется проверить";
+"preflight.permissionMissing" = "Для включённой дорожки нужно разрешение";
+"preflight.diskFree" = "Доступно: %@";
+"preflight.diskUnknown" = "Не удалось определить свободное место; запись можно продолжить";
+"preflight.allow" = "Разрешить";
+"preflight.retry" = "Проверить снова";
 "launcher.preparing" = "Подготовка…";
 "launcher.recording" = "Запись…";
 "launcher.error" = "Ошибка";
@@ -237,6 +248,9 @@
 "capture.health.track.camera" = "Камера";
 "capture.health.track.microphone" = "Микрофон";
 "capture.health.track.systemAudio" = "Системный звук";
+"capture.health.diskRemaining" = "Оценка оставшегося времени записи";
+"capture.health.audioHelp" = "%1$@ — уровень %2$d%%";
+"capture.health.videoHelp" = "%1$@ — пропущено семплов %2$@%%";
 "capture.health.track.stale" = "Нет данных от источника «%@» — проверьте подключение.";
 "capture.health.track.disconnected" = "%@ отключён — проверьте источник.";
 "capture.health.track.failed" = "%@ завершился с ошибкой — остановите запись и попробуйте снова.";

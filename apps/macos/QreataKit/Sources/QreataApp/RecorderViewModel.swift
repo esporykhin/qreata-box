@@ -305,17 +305,7 @@ public final class RecorderViewModel: ObservableObject {
         // Total "Записать"-to-live latency (perf fix target: < 1.5s with camera+mic on —
         // see `CameraSessionHubLive`'s doc comment for the warm-start fix this measures).
         let clickedAt = CACurrentMediaTime()
-        let configuration = RecordingConfiguration(preset: preset, fps: 30,
-                                                    captureCamera: cameraEnabled,
-                                                    captureMic: micEnabled,
-                                                    // Only meaningful with a camera track — no point carrying an
-                                                    // effect selection into a project that will have no camera
-                                                    // layer to apply it to.
-                                                    cameraBackground: cameraEnabled ? cameraBackground : nil,
-                                                    cursorEnabled: cursorEnabled,
-                                                    cameraShape: launcherShape.cameraShape,
-                                                    captureTarget: captureTarget,
-                                                    capturePrivacyPolicy: capturePrivacyPolicy)
+        let configuration = currentRecordingConfiguration
         let projectDirectory = self.projectDirectory
         do {
             try FileManager.default.createDirectory(at: projectDirectory,
@@ -352,6 +342,20 @@ public final class RecorderViewModel: ObservableObject {
             await preRecordingRollback?()
             fail(with: error)
         }
+    }
+
+    /// Single source of truth shared by preflight and the real session start. Keeping this
+    /// public/read-only prevents the UI from validating one set of toggles and recording a
+    /// subtly different configuration a moment later.
+    public var currentRecordingConfiguration: RecordingConfiguration {
+        RecordingConfiguration(preset: preset, fps: 30,
+                               captureCamera: cameraEnabled,
+                               captureMic: micEnabled,
+                               cameraBackground: cameraEnabled ? cameraBackground : nil,
+                               cursorEnabled: cursorEnabled,
+                               cameraShape: launcherShape.cameraShape,
+                               captureTarget: captureTarget,
+                               capturePrivacyPolicy: capturePrivacyPolicy)
     }
 
     /// Stops the active session and returns the finished project's URL. Returns `nil`

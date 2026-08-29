@@ -1113,6 +1113,22 @@ private struct RecordingPillView: View {
                 }
             }
 
+            if let health = viewModel.captureHealth {
+                HStack(spacing: 8) {
+                    ForEach(health.tracks, id: \.track) { track in
+                        RecordingTrackHealthView(snapshot: track)
+                    }
+                    if let remaining = health.disk.estimatedSecondsRemaining {
+                        Label(compactRemaining(remaining), systemImage: "internaldrive")
+                            .font(.system(size: 9, weight: .medium, design: .monospaced))
+                            .foregroundStyle(health.disk.status == .healthy
+                                             ? Color.white.opacity(0.62) : Color(hex: "#FBBF24"))
+                            .help(QreataL10n.tr("capture.health.diskRemaining"))
+                    }
+                }
+                .accessibilityElement(children: .contain)
+            }
+
             if let warning = viewModel.activeCaptureHealthMessage {
                 Label(warning, systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 10, weight: .medium))
@@ -1126,7 +1142,7 @@ private struct RecordingPillView: View {
         // that radius), 1px hairline border at white 10%.
         .foregroundStyle(Color.white.opacity(0.92))
         .padding(.horizontal, 10)
-        .padding(.vertical, viewModel.activeCaptureHealthMessage == nil ? 0 : 4)
+        .padding(.vertical, viewModel.captureHealth == nil && viewModel.activeCaptureHealthMessage == nil ? 0 : 5)
         .frame(minHeight: 40)
         .fixedSize()
         .background(
@@ -1176,6 +1192,13 @@ private struct RecordingPillView: View {
         return String(format: "%02d:%02d", total / 60, total % 60)
     }
 
+    private func compactRemaining(_ seconds: Double) -> String {
+        guard seconds.isFinite else { return "—" }
+        let minutes = max(0, Int(seconds / 60))
+        if minutes >= 60 { return "\(minutes / 60)h" }
+        return "\(minutes)m"
+    }
+
     private var backgroundLabelText: String {
         switch viewModel.cameraBackground {
         case .none: QreataL10n.tr("effects.none")
@@ -1194,6 +1217,77 @@ private struct RecordingPillView: View {
         }
     }
 
+}
+
+/// One live recorder track in the HUD. Video tracks show a status dot; audio tracks add
+/// a four-step level meter sourced from the actual encoded sample callbacks. Tooltips
+/// expose dropped-sample rate without turning the compact HUD into a diagnostics table.
+private struct RecordingTrackHealthView: View {
+    let snapshot: TrackHealthSnapshot
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(statusColor)
+                .frame(width: 6, height: 6)
+            Image(systemName: icon)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.78))
+            if snapshot.track == .microphone || snapshot.track == .systemAudio {
+                HStack(alignment: .bottom, spacing: 1) {
+                    ForEach(0..<4, id: \.self) { index in
+                        Capsule()
+                            .fill(index < activeBars ? statusColor : Color.white.opacity(0.14))
+                            .frame(width: 2.5, height: CGFloat(4 + index * 2))
+                    }
+                }
+                .frame(height: 10, alignment: .bottom)
+            }
+        }
+        .help(helpText)
+        .accessibilityLabel(helpText)
+    }
+
+    private var activeBars: Int {
+        Int(ceil(min(max(snapshot.audioLevel ?? 0, 0), 1) * 4))
+    }
+
+    private var icon: String {
+        switch snapshot.track {
+        case .screen: "display"
+        case .camera: "video.fill"
+        case .microphone: "mic.fill"
+        case .systemAudio: "speaker.wave.2.fill"
+        }
+    }
+
+    private var trackName: String {
+        switch snapshot.track {
+        case .screen: QreataL10n.tr("capture.health.track.screen")
+        case .camera: QreataL10n.tr("capture.health.track.camera")
+        case .microphone: QreataL10n.tr("capture.health.track.microphone")
+        case .systemAudio: QreataL10n.tr("capture.health.track.systemAudio")
+        }
+    }
+
+    private var statusColor: Color {
+        switch snapshot.status {
+        case .healthy: Color(hex: "#34D399")
+        case .starting, .recovering: Color(hex: "#60A5FA")
+        case .degraded: Color(hex: "#FBBF24")
+        case .critical, .stale, .disconnected, .failed: Color(hex: "#FB7185")
+        case .stopped: Color.white.opacity(0.28)
+        }
+    }
+
+    private var helpText: String {
+        let percent = Int(((snapshot.audioLevel ?? 0) * 100).rounded())
+        if snapshot.track == .microphone || snapshot.track == .systemAudio {
+            return QreataL10n.format("capture.health.audioHelp", trackName, percent)
+        }
+        return QreataL10n.format("capture.health.videoHelp", trackName,
+                                 String(format: "%.1f", snapshot.droppedSampleRate * 100))
+    }
 }
 
 /// The bubble's background picker — flat light card per Theme.Launcher's web canon (`#F7F3EE`

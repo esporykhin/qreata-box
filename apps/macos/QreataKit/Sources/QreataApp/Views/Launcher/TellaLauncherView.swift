@@ -22,6 +22,7 @@ struct TellaLauncherView: View {
     @State private var showAdvancedMenu = false
     @State private var countdownRemaining: Int?
     @State private var countdownTask: Task<Void, Never>?
+    @State private var preflightReport: RecordingPreflightReport?
     let onShowLibrary: () -> Void
 
     var body: some View {
@@ -51,6 +52,10 @@ struct TellaLauncherView: View {
             if let countdownRemaining {
                 countdownOverlay(remaining: countdownRemaining)
             }
+
+            if let preflightReport {
+                preflightOverlay(preflightReport)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
@@ -68,6 +73,7 @@ struct TellaLauncherView: View {
         }
         .onChange(of: viewModel.captureTarget) { _, _ in
             syncPickerModeWithCurrentTarget()
+            preflightReport = nil
         }
         .onExitCommand(perform: handleExitCommand)
     }
@@ -287,7 +293,7 @@ struct TellaLauncherView: View {
 
     private var recordButton: some View {
         Button {
-            beginRecordingWithCountdown()
+            Task { await refreshPreflight() }
         } label: {
             ZStack {
                 Circle()
@@ -308,6 +314,146 @@ struct TellaLauncherView: View {
         .keyboardShortcut(.defaultAction)
         .help(isPreparing ? QreataL10n.tr("launcher.preparing") : QreataL10n.tr("launcher.record"))
         .accessibilityLabel(isPreparing ? QreataL10n.tr("launcher.preparing") : QreataL10n.tr("launcher.record"))
+    }
+
+    // MARK: - Recording preflight
+
+    private func refreshPreflight() async {
+        if PermissionsServiceLive().state(of: .screen) == .granted,
+           let refreshed = try? await CaptureSourceCatalog.loadFromSystem() {
+            sourceCatalog = refreshed
+        }
+        let permissions = PermissionsServiceLive()
+        preflightReport = RecordingPreflightEvaluator.evaluate(
+            configuration: viewModel.currentRecordingConfiguration,
+            destination: viewModel.projectsDirectory,
+            catalog: sourceCatalog,
+            permissionState: { permissions.state(of: $0) },
+            ownApplicationBundleIdentifier: Bundle.main.bundleIdentifier
+        )
+    }
+
+    private func preflightOverlay(_ report: RecordingPreflightReport) -> some View {
+        ZStack {
+            Color.black.opacity(0.56)
+                .ignoresSafeArea()
+                .onTapGesture { preflightReport = nil }
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text(QreataL10n.tr("preflight.title"))
+                        .font(.system(size: 17, weight: .bold))
+                    Spacer()
+                    Button { preflightReport = nil } label: {
+                        Image(systemName: "xmark")
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .pointingCursor()
+                }
+
+                VStack(spacing: 6) {
+                    ForEach(report.items) { item in
+                        preflightRow(item)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Button(QreataL10n.tr("preflight.retry")) {
+                        Task { await refreshPreflight() }
+                    }
+                    .buttonStyle(.qreataSecondary)
+                    Spacer()
+                    Button(QreataL10n.tr("launcher.record")) {
+                        preflightReport = nil
+                        beginRecordingWithCountdown()
+                    }
+                    .buttonStyle(.qreataPrimary)
+                    .disabled(!report.canRecord)
+                }
+            }
+            .foregroundStyle(Theme.Light.textPrimary)
+            .padding(16)
+            .frame(width: 330)
+            .background(Theme.Light.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Theme.Light.line, lineWidth: 1))
+            .shadow(color: .black.opacity(0.25), radius: 18, y: 8)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func preflightRow(_ item: RecordingPreflightItem) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: preflightIcon(item.status))
+                .foregroundStyle(preflightColor(item.status))
+                .frame(width: 18)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(preflightTitle(item.check))
+                    .font(.system(size: 12, weight: .semibold))
+                Text(preflightDetail(item))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Theme.Light.textMuted)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 6)
+            if item.status == .blocked, let permission = item.permission {
+                Button(QreataL10n.tr("preflight.allow")) {
+                    Task {
+                        _ = await PermissionsServiceLive().request(permission)
+                        await refreshPreflight()
+                    }
+                }
+                .buttonStyle(.qreataSecondary)
+                .fixedSize()
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(minHeight: 48)
+        .background(Theme.Light.background)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func preflightTitle(_ check: RecordingPreflightCheck) -> String {
+        switch check {
+        case .screenPermission: QreataL10n.tr("preflight.screen")
+        case .cameraPermission: QreataL10n.tr("launcher.camera")
+        case .microphonePermission: QreataL10n.tr("launcher.microphone")
+        case .captureSource: QreataL10n.tr("preflight.source")
+        case .diskSpace: QreataL10n.tr("preflight.disk")
+        }
+    }
+
+    private func preflightDetail(_ item: RecordingPreflightItem) -> String {
+        if let sourceError = item.sourceError { return CaptureTargetErrorMessage.text(sourceError) }
+        if item.check == .diskSpace {
+            if let bytes = item.disk?.freeBytes {
+                return QreataL10n.format("preflight.diskFree", ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+            }
+            return QreataL10n.tr("preflight.diskUnknown")
+        }
+        switch item.status {
+        case .ready: return QreataL10n.tr("preflight.ready")
+        case .warning: return QreataL10n.tr("preflight.warning")
+        case .blocked: return QreataL10n.tr("preflight.permissionMissing")
+        }
+    }
+
+    private func preflightIcon(_ status: RecordingPreflightStatus) -> String {
+        switch status {
+        case .ready: "checkmark.circle.fill"
+        case .warning: "exclamationmark.triangle.fill"
+        case .blocked: "xmark.circle.fill"
+        }
+    }
+
+    private func preflightColor(_ status: RecordingPreflightStatus) -> Color {
+        switch status {
+        case .ready: Color(hex: "#16A34A")
+        case .warning: Color(hex: "#D97706")
+        case .blocked: Theme.Light.danger
+        }
     }
 
     private var isPreparing: Bool {
@@ -755,6 +901,8 @@ struct TellaLauncherView: View {
     private func handleExitCommand() {
         if countdownRemaining != nil {
             cancelCountdown()
+        } else if preflightReport != nil {
+            preflightReport = nil
         } else if openBottomMenu != nil {
             openBottomMenu = nil
         } else if showAdvancedMenu {

@@ -6,8 +6,8 @@ import SwiftUI
 /// `RecordScreenView`, which embeds it in the single main window's `.record` screen
 /// (see `MainWindowView`). Two top-level screens, mutually exclusive:
 ///
-/// 1. `PermissionsOnboardingView` — shown until every onboarding permission (camera,
-///    microphone, screen recording) has been granted at least once (see
+/// 1. `PermissionsOnboardingView` — shown until screen recording has been granted once;
+///    camera and microphone remain optional capabilities (see
 ///    `OnboardingViewModel.shouldShowOnboarding`), then never again.
 /// 2. The recorder screen — full-bleed camera preview + record button + bottom bar
 ///    (`TellaLauncherView`) while idle, or a compact error state. Never recording-state

@@ -5,7 +5,7 @@ import Foundation
 @MainActor
 public final class OnboardingViewModel: ObservableObject {
     @Published public private(set) var states: [PermissionKind: PermissionState] = [:]
-    /// Once every `onboardingKinds` permission has been observed granted, the first-run
+    /// Once the required screen permission has been observed granted, the first-run
     /// permissions screen is never shown again (`shouldShowOnboarding`) — even if a
     /// permission is later revoked in System Settings. Persisted so this holds across
     /// launches, not just within one run. `private(set)` + `@Published` so
@@ -27,15 +27,16 @@ public final class OnboardingViewModel: ObservableObject {
         self.hasCompletedOnce = defaults.bool(forKey: Self.completedDefaultsKey)
     }
 
-    /// Reads current OS state for every permission kind, and latches
-    /// `hasCompletedOnce` the first time every onboarding card is granted.
+    /// Reads current OS state for every permission kind, and latches completion as soon
+    /// as screen recording is available. Camera and microphone remain optional: their
+    /// prompts belong to the corresponding recorder toggles, not the app entrance gate.
     public func refresh() {
         var next: [PermissionKind: PermissionState] = [:]
         for kind in PermissionKind.allCases {
             next[kind] = permissions.state(of: kind)
         }
         states = next
-        if !hasCompletedOnce, Self.onboardingKinds.allSatisfy({ next[$0] == .granted }) {
+        if !hasCompletedOnce, next[.screen] == .granted {
             hasCompletedOnce = true
             defaults.set(true, forKey: Self.completedDefaultsKey)
         }
@@ -47,8 +48,8 @@ public final class OnboardingViewModel: ObservableObject {
         Self.onboardingKinds.allSatisfy { states[$0] == .granted }
     }
 
-    /// The launcher's top-level state machine: show the permissions screen instead of
-    /// the recorder until onboarding has completed once, then never again.
+    /// The launcher's top-level state machine: screen capture is the only mandatory
+    /// capability. Optional camera/mic denial never blocks screen-only recording.
     public var shouldShowOnboarding: Bool {
         !hasCompletedOnce
     }

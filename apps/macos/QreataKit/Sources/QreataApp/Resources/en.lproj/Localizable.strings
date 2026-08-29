@@ -69,6 +69,17 @@
 "sidebar.accounts" = "Accounts";
 "sidebar.about" = "About";
 "launcher.ready" = "Ready to record";
+"preflight.title" = "Ready to record?";
+"preflight.screen" = "Screen recording";
+"preflight.source" = "Capture source";
+"preflight.disk" = "Storage";
+"preflight.ready" = "Ready";
+"preflight.warning" = "Check recommended";
+"preflight.permissionMissing" = "Permission is required for the enabled track";
+"preflight.diskFree" = "%@ available";
+"preflight.diskUnknown" = "Free space could not be determined; recording can continue";
+"preflight.allow" = "Allow";
+"preflight.retry" = "Check again";
 "launcher.preparing" = "Preparing…";
 "launcher.recording" = "Recording…";
 "launcher.error" = "Error";
@@ -236,6 +247,9 @@
 "capture.health.track.camera" = "Camera";
 "capture.health.track.microphone" = "Microphone";
 "capture.health.track.systemAudio" = "System audio";
+"capture.health.diskRemaining" = "Estimated recording time remaining";
+"capture.health.audioHelp" = "%1$@ — level %2$d%%";
+"capture.health.videoHelp" = "%1$@ — dropped samples %2$@%%";
 "capture.health.track.stale" = "%@ has stopped delivering data — check the source.";
 "capture.health.track.disconnected" = "%@ disconnected — check the source.";
 "capture.health.track.failed" = "%@ failed — stop and retry the recording.";
