@@ -41,7 +41,13 @@ public enum LayoutMath {
                                 width: max(0, width - 2 * inset),
                                 height: max(0, height - 2 * inset))
 
-        let cornerRadius = CGFloat(state.videoBorderRadius) / 48 * minDim * 0.05
+        // The editor's 0...48 control is semantic, not a raw pixel value. At 48 the
+        // rounded rectangle must reach its geometric maximum (a capsule for landscape
+        // video, a circle for square video). Resolve against the *inset video rect*, not
+        // the outer canvas, so heavy padding cannot produce a radius larger than the
+        // content itself. Clamp persisted/tampered values at this boundary as well.
+        let radiusFraction = min(1, max(0, CGFloat(state.videoBorderRadius) / 48))
+        let cornerRadius = radiusFraction * max(0, min(videoRect.width, videoRect.height)) / 2
 
         let transform = ZoomInterpolation.transform(at: t, regions: state.zoomRegions)
         let zoomScale = CGFloat(transform.scale)

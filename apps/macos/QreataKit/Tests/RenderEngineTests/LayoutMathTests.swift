@@ -40,13 +40,32 @@ final class LayoutMathTests: XCTestCase {
 
     // MARK: - Corner radius
 
-    func test_borderRadius48_on1000x1000_is5PercentOfMinDim() {
+    func test_borderRadius48_on1000x1000_reachesGeometricMaximum() {
         let state = editState(videoBorderRadius: 48)
 
         let layout = LayoutMath.frameLayout(atSource: 0, state: state, outputWidth: 1000, outputHeight: 1000)
 
-        // 48/48 * 1000 * 0.05 = 50
-        XCTAssertEqual(layout.cornerRadius, 50, accuracy: 0.0001)
+        XCTAssertEqual(layout.cornerRadius, 500, accuracy: 0.0001)
+    }
+
+    func test_borderRadius48_usesInsetVideoRectRatherThanOuterCanvas() {
+        let state = editState(videoPadding: 100, videoBorderRadius: 48)
+
+        let layout = LayoutMath.frameLayout(atSource: 0, state: state,
+                                             outputWidth: 1920, outputHeight: 1080)
+
+        XCTAssertEqual(layout.videoRect, CGRect(x: 270, y: 270, width: 1380, height: 540))
+        XCTAssertEqual(layout.cornerRadius, 270, accuracy: 0.0001)
+    }
+
+    func test_borderRadiusIsClampedToSemanticRange() {
+        let oversized = LayoutMath.frameLayout(atSource: 0,
+            state: editState(videoBorderRadius: 9_999), outputWidth: 1600, outputHeight: 900)
+        let negative = LayoutMath.frameLayout(atSource: 0,
+            state: editState(videoBorderRadius: -10), outputWidth: 1600, outputHeight: 900)
+
+        XCTAssertEqual(oversized.cornerRadius, 450, accuracy: 0.0001)
+        XCTAssertEqual(negative.cornerRadius, 0, accuracy: 0.0001)
     }
 
     // MARK: - Zoom

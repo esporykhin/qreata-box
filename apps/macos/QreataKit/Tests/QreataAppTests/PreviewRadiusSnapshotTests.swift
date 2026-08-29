@@ -66,7 +66,7 @@ final class PreviewRadiusSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(layout.cornerRadius, 5, "test fixture should exercise a clearly-visible radius")
 
         // Sample 1pt inside the video rect's own top-left corner — close enough to the
-        // corner that a radius=46 clip (~9.6pt here) cuts it away entirely (distance from
+        // corner that a radius=46 near-max clip cuts it away entirely (distance from
         // the rounded corner's circle center, computed below, exceeds its radius), while
         // a radius=0 clip leaves it untouched: sharp clip => the video's own color;
         // rounded clip => clipped away, background color shows through instead.
