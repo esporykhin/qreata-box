@@ -41,6 +41,13 @@ docs/                  macOS product specifications and research
 scripts/               documentation tooling
 ```
 
+## Product documentation
+
+- [Roadmap and implementation checklist](docs/MACOS_PRODUCT_ROADMAP_RU.md) — canonical
+  status of completed, partial and planned macOS features.
+- [macOS screen recorder user research](docs/research/MACOS_SCREEN_RECORDER_USER_RESEARCH_RU.md) —
+  user problems, competitive analysis and rationale behind roadmap priorities.
+
 ## License
 
 - Personal and noncommercial use: [LICENSE](LICENSE)
