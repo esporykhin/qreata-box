@@ -145,6 +145,10 @@ public final class RecorderViewModel: ObservableObject {
         }
     }
     @Published public private(set) var lastProjectURL: URL?
+    /// Non-nil while the record screen was opened from an existing editor via
+    /// "Add clip". Capture still writes into a fresh crash-recoverable package; only a
+    /// successfully finalized take is merged into this project by `stopRecording()`.
+    @Published public private(set) var appendTargetProjectURL: URL?
     /// Set alongside `phase = .error(...)`; `nil` whenever `phase` isn't `.error`.
     @Published public private(set) var lastErrorKind: RecordingErrorKind?
     /// Set after a successful `stopRecording()` when the recording finished with a non-fatal
@@ -220,6 +224,7 @@ public final class RecorderViewModel: ObservableObject {
     public var preRecordingRollback: (() async -> Void)?
 
     private let sessionFactory: (RecordingConfiguration) throws -> SessionHandle
+    private let appendProject: (URL, URL) async throws -> URL
     private let settings: AppSettings
     /// Where the NEXT recording will land. Settable so the settings window can repoint it
     /// after the user picks a new "Папка записей" — `AppDelegate` is the only writer, and
@@ -262,8 +267,13 @@ public final class RecorderViewModel: ObservableObject {
     public init(sessionFactory: @escaping (RecordingConfiguration) throws -> SessionHandle,
                 projectDirectory: URL = RecorderViewModel.defaultProjectDirectory,
                 settings: AppSettings = AppSettings(),
+                appendProject: @escaping (URL, URL) async throws -> URL = { source, target in
+                    try await ProjectClipAppender().append(sourceProjectURL: source,
+                                                           to: target)
+                },
                 now: @escaping () -> Date = Date.init) {
         self.sessionFactory = sessionFactory
+        self.appendProject = appendProject
         self.projectDirectory = projectDirectory
         self.settings = settings
         let storedCaptureTarget = settings.captureTarget
@@ -275,6 +285,19 @@ public final class RecorderViewModel: ObservableObject {
             self.selectedDisplayID = nil
         }
         self.now = now
+    }
+
+    /// Arms the next recording as an additional clip in `projectURL`. It is deliberately
+    /// preparation-only: the user still sees the normal source/device/preflight screen.
+    public func prepareToAppendClip(to projectURL: URL) {
+        guard case .idle = phase else { return }
+        appendTargetProjectURL = projectURL
+    }
+
+    /// Cancels the editor-to-recorder handoff before capture starts.
+    public func cancelAppendPreparation() {
+        guard session == nil else { return }
+        appendTargetProjectURL = nil
     }
 
     /// Creates `~/Movies/Qreata/<yyyyMMdd-HHmmss>.qreataproj`, starts the session, and
@@ -373,7 +396,28 @@ public final class RecorderViewModel: ObservableObject {
         cameraPreviewPresenter?(nil)
         recordingHUDPresenter?(false)
         do {
-            let url = try await session.stop()
+            let capturedURL = try await session.stop()
+            let url: URL
+            if let target = appendTargetProjectURL {
+                do {
+                    url = try await appendProject(capturedURL, target)
+                } catch {
+                    // Never discard a successfully finalized take merely because the
+                    // merge failed. Open it as a standalone project and tell the user
+                    // exactly what happened; the original project remains untouched.
+                    appendTargetProjectURL = nil
+                    lastProjectURL = capturedURL
+                    lastErrorKind = nil
+                    lastRecordingWarning = QreataL10n.tr("recording.appendFailedSavedSeparately")
+                    isPaused = false
+                    phase = .idle
+                    FileLog.log("RecorderViewModel.stopRecording: append failed, preserved standalone take: \(error)")
+                    return capturedURL
+                }
+            } else {
+                url = capturedURL
+            }
+            appendTargetProjectURL = nil
             lastProjectURL = url
             lastErrorKind = nil
             lastRecordingWarning = session.lastRecordingWarning
@@ -393,6 +437,7 @@ public final class RecorderViewModel: ObservableObject {
     public func cancelRecording() async {
         guard let session else {
             cameraPreviewEnabled = false
+            appendTargetProjectURL = nil
             phase = .idle
             return
         }
@@ -404,6 +449,7 @@ public final class RecorderViewModel: ObservableObject {
         cameraPreviewPresenter?(nil)
         recordingHUDPresenter?(false)
         await session.cancel()
+        appendTargetProjectURL = nil
         lastErrorKind = nil
         lastRecordingWarning = nil
         isPaused = false

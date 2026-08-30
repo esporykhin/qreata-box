@@ -1,8 +1,44 @@
 import XCTest
 @testable import RenderEngine
 import EditModel
+import AVFoundation
 
 final class AudioMixPlanTests: XCTestCase {
+
+    // MARK: - Builder contract
+
+    /// The builder must always expose two independently addressable composition lanes,
+    /// even when the source assets are empty in a unit test. This protects the export
+    /// contract from regressing to a single pre-mixed track.
+    func test_builderCreatesIndependentSystemAndMicMixParameters() async throws {
+        let build = try await AudioMixBuilderLive.build(
+            insertions: [],
+            screenAsset: AVMutableComposition(),
+            micAsset: AVMutableComposition(),
+            settings: AudioMixState())
+
+        XCTAssertEqual(build.audioMix.inputParameters.count, 2)
+        let ids = Set(build.audioMix.inputParameters.map(\.trackID))
+        XCTAssertEqual(ids.count, 2)
+        XCTAssertEqual(build.composition.tracks(withMediaType: .audio).count, 2)
+    }
+
+    /// Settings are applied to the composition's two lanes independently. The exact
+    /// volume-ramp values are AVFoundation plumbing; the public contract here is that
+    /// both lanes remain present for mute/gain processing and do not collapse together.
+    func test_builderKeepsBothLanesForIndependentMuteAndGainSettings() async throws {
+        let settings = AudioMixState(systemGain: 0.25, microphoneGain: 1.75,
+                                      systemMuted: true, microphoneMuted: false)
+        let build = try await AudioMixBuilderLive.build(
+            insertions: [],
+            screenAsset: AVMutableComposition(),
+            micAsset: AVMutableComposition(),
+            settings: settings)
+
+        XCTAssertEqual(build.audioMix.inputParameters.count, 2)
+        XCTAssertEqual(build.composition.tracks(withMediaType: .audio).count, 2)
+        XCTAssertEqual(AudioMixState.effective(settings), settings)
+    }
 
     // MARK: - Positions stitch together
 

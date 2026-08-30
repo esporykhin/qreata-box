@@ -115,18 +115,22 @@ public final class PlayerController: ObservableObject {
     private static let scrubTolerance = CMTime(value: 1, timescale: 15)
 
     public init(viewModel: EditorViewModel, screenURL: URL, screenAsset: AVAsset? = nil,
-                screenLeadInOverride: Double? = nil, cameraURL: URL?, micURL: URL? = nil,
+                screenLeadInOverride: Double? = nil, cameraURL: URL?, cameraAsset: AVAsset? = nil,
+                micURL: URL? = nil,
                 screenStartHostTime: Double?, cameraStartHostTime: Double?,
                 micStartHostTime: Double? = nil, sessionStartHostTime: Double? = nil) {
         self.viewModel = viewModel
         self.screenLeadIn = screenLeadInOverride
             ?? Self.leadIn(sessionStart: sessionStartHostTime, trackStart: screenStartHostTime)
-        self.cameraLeadIn = Self.leadIn(sessionStart: sessionStartHostTime, trackStart: cameraStartHostTime)
-        self.micLeadIn = MicLeadInRecovery.leadIn(manifest: viewModel.manifest)
+        self.cameraLeadIn = viewModel.manifest.hasChunkTimeline(for: .camera) ? 0
+            : Self.leadIn(sessionStart: sessionStartHostTime, trackStart: cameraStartHostTime)
+        self.micLeadIn = viewModel.manifest.hasChunkTimeline(for: .microphone) ? 0
+            : MicLeadInRecovery.leadIn(manifest: viewModel.manifest)
         self.screenPlayer = AVPlayer(playerItem: AVPlayerItem(asset: screenAsset ?? AVURLAsset(url: screenURL)))
 
-        if let cameraURL {
-            let camera = AVPlayer(url: cameraURL)
+        if cameraAsset != nil || cameraURL != nil {
+            let resolvedCameraAsset = cameraAsset ?? AVURLAsset(url: cameraURL!)
+            let camera = AVPlayer(playerItem: AVPlayerItem(asset: resolvedCameraAsset))
             camera.isMuted = true
             // A known `AVPlayer` gotcha: with this left at its default (`true`), the
             // player can sit in `.waitingToPlayAtSpecifiedRate` (rate 0) indefinitely after
@@ -164,7 +168,7 @@ public final class PlayerController: ObservableObject {
 
         applyAudioMix(viewModel.effectiveAudioMix)
 
-        if let cameraURL {
+        if cameraAsset != nil || cameraURL != nil {
             // Fire-and-forget: logs whether AVFoundation itself considers the recorded
             // camera file playable at all, and probes its actual duration — needed by
             // `TrackPlaybackClamp` (see `play()`'s doc comment) to detect a track whose
@@ -173,10 +177,10 @@ public final class PlayerController: ObservableObject {
             // i.e. "not exhausted" — old behavior) for any seek/play that races ahead of
             // this completing.
             Task { @MainActor [weak self] in
-                let asset = AVURLAsset(url: cameraURL)
+                let asset = cameraAsset ?? AVURLAsset(url: cameraURL!)
                 let playable = (try? await asset.load(.isPlayable)) ?? false
                 let duration = (try? await asset.load(.duration).seconds).flatMap { $0.isFinite ? $0 : nil }
-                FileLog.log("PlayerController.init: camera asset isPlayable=\(playable) duration=\(duration.map { String($0) } ?? "unknown") url=\(cameraURL.lastPathComponent)")
+                FileLog.log("PlayerController.init: camera asset isPlayable=\(playable) duration=\(duration.map { String($0) } ?? "unknown")")
                 self?.cameraDuration = duration
             }
         }
@@ -186,7 +190,7 @@ public final class PlayerController: ObservableObject {
                 let asset = AVURLAsset(url: micURL)
                 let duration = (try? await asset.load(.duration).seconds).flatMap { $0.isFinite ? $0 : nil }
                 self?.micDuration = duration
-                if let duration {
+                if let duration, !viewModel.manifest.hasChunkTimeline(for: .microphone) {
                     self?.micLeadIn = MicLeadInRecovery.leadIn(manifest: viewModel.manifest,
                                                               fileDuration: duration)
                 }

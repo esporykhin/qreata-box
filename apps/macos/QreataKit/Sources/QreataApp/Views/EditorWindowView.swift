@@ -90,7 +90,8 @@ public struct EditorWindowView: View {
         _selectedTool = State(initialValue: initialTool)
         _exportViewModel = StateObject(wrappedValue: ExportViewModel(editor: viewModel, exporter: Exporter()))
         _transcriptionViewModel = StateObject(wrappedValue: TranscriptionViewModel(
-            projectURL: viewModel.projectURL, manifest: viewModel.manifest))
+            projectURL: viewModel.projectURL, manifest: viewModel.manifest,
+            microphoneURL: viewModel.microphonePlaybackURL))
     }
 
     public var body: some View {
@@ -190,9 +191,11 @@ public struct EditorWindowView: View {
     // MARK: - Contextual panel (left rail's selected tool)
 
     private var availableTools: [EditorTool] {
-        EditorTool.available(hasCamera: viewModel.manifest.cameraFile != nil,
+        EditorTool.available(hasCamera: viewModel.manifest.cameraFile != nil
+                                || viewModel.manifest.hasChunkTimeline(for: .camera),
                               hasCursor: viewModel.manifest.cursorFile != nil,
-                              hasMic: viewModel.manifest.micFile != nil)
+                              hasMic: viewModel.manifest.micFile != nil
+                                || viewModel.manifest.hasChunkTimeline(for: .microphone))
     }
 
     private func contextualPanel(for tool: EditorTool) -> some View {

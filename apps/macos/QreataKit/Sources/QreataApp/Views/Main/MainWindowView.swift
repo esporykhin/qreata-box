@@ -74,10 +74,10 @@ struct MainWindowView: View {
                 onRecordNew: { startRecording() }
             )
         case .record:
-            RecordScreenView(viewModel: recorderViewModel, onShowLibrary: { model.go(to: .library) })
+            RecordScreenView(viewModel: recorderViewModel, onShowLibrary: { closeRecorder() })
         case .editor(let url):
             EditorScreenView(model: model, projectURL: url, licenseController: licenseController,
-                             driveController: driveController)
+                             driveController: driveController, recorderViewModel: recorderViewModel)
         case .settings:
             SettingsScreenView(settings: settings, licenseController: licenseController,
                                onDirectoryChange: onDirectoryChange,
@@ -99,6 +99,17 @@ struct MainWindowView: View {
             model.go(to: .record)
         } else {
             model.sheet = .license
+        }
+    }
+
+    /// Closing an append flow returns to the project it came from; closing an ordinary
+    /// new-recording flow returns to the library.
+    private func closeRecorder() {
+        if let target = recorderViewModel.appendTargetProjectURL {
+            recorderViewModel.cancelAppendPreparation()
+            model.go(to: .editor(target))
+        } else {
+            model.go(to: .library)
         }
     }
 

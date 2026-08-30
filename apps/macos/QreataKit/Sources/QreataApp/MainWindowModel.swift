@@ -64,6 +64,9 @@ public final class MainWindowModel: ObservableObject {
     /// Called instead of starting the export when `editorCheckExportAllowed()` fails —
     /// shows the blocked message in `EditorWindowView`'s export sheet.
     public var editorOnExportBlocked: () -> Void = {}
+    /// Starts the normal recorder flow with the current project as an append target.
+    /// Published editor context owns the concrete closure; the top bar only invokes it.
+    public var editorOnAddClip: () -> Void = {}
 
     /// DEBUG ONLY — set by `AppDelegate`'s `--panels-open` launch argument so
     /// `EditorScreenView` opens the next `.editor` navigation with a contextual panel

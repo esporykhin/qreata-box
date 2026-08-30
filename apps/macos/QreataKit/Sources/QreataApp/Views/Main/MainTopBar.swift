@@ -91,6 +91,16 @@ struct MainTopBar: View {
             .help(QreataL10n.tr("editor.redo"))
 
             Button {
+                model.editorOnAddClip()
+            } label: {
+                Label(QreataL10n.tr("editor.addClip"), systemImage: "plus.circle")
+            }
+            .buttonStyle(.qreataSecondary)
+            .fixedSize()
+            .disabled(isEditorExporting || model.editorViewModel == nil)
+            .help(QreataL10n.tr("editor.addClipHint"))
+
+            Button {
                 guard let exportViewModel = model.editorExportViewModel else { return }
                 if model.editorCheckExportAllowed() {
                     Task { await exportViewModel.start() }

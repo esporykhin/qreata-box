@@ -1,7 +1,7 @@
 # Qreata macOS — roadmap и статус реализации
 
-Обновлено: **30 августа 2026 года**. Статус сверён с веткой
-`feature/macos-transcription` после коммита `7a9a3a3`.
+Обновлено: **30 августа 2026 года**. Статус сверён с текущей веткой
+`feature/macos-transcription`; полный набор из 818 тестов проходит.
 
 Это канонический исполняемый roadmap продукта. Исходные пользовательские сигналы,
 аргументация приоритетов и конкурентный анализ находятся в
@@ -27,11 +27,9 @@ DOCX рядом с исследованием — архивный экспор�
    4K-сессия с отчётом по drift, dropped frames, памяти, температуре и восстановлению.
 2. **Вернуть и закончить экспорт исходных дорожек:** screen, camera, mic и system audio;
    текущий незавершённый вариант сохранён в `stash@{0}`, но не входит в продукт.
-3. **Закрыть audio control:** независимые gain/mute для mic и system audio, понятные meters
-   до старта и во время записи.
-4. **Сделать add-next-clip / multi-clip project:** продолжение записи в существующий проект,
-   а не создание нового изолированного дубля.
-5. После этого — **Replace Take**, главная дифференцирующая фича из
+3. **Доделать meters до старта:** отдельные понятные уровни mic и system audio вместо
+   только факта получения buffers.
+4. После этого — **Replace Take**, главная дифференцирующая фича из
    [исследования](./research/MACOS_SCREEN_RECORDER_USER_RESEARCH_RU.md#research-replace-take).
 
 ---
@@ -56,7 +54,8 @@ DOCX рядом с исследованием — архивный экспор�
   preview/export.
 - [x] ✅ Дорожки пишутся пятисекундными chunks; journal сохраняется атомарно; есть startup
   recovery и продолжения после смерти/hang ScreenCaptureKit stream.
-- [ ] 🟡 Pause/resume и restart есть; add-next-clip в существующий проект не реализован.
+- [x] ✅ Pause/resume и restart работают; «Добавить клип» пишет безопасный отдельный take,
+  после Stop транзакционно добавляет его в текущий проект и сохраняет первый клип при ошибке.
 
 Ключевая реализация: [Recorder](../apps/macos/QreataKit/Sources/Recorder),
 [SessionHandleLive](../apps/macos/QreataKit/Sources/QreataApp/SessionHandleLive.swift),
@@ -84,8 +83,11 @@ DOCX рядом с исследованием — архивный экспор�
 ### Минимальный editor и export
 
 - [x] ✅ Trim, split, delete и undo/redo работают на non-destructive segment model.
-- [ ] ⬜ Несколько независимо записанных клипов в одном проекте не поддерживаются.
-- [ ] ⬜ Независимые gain/mute для mic и system audio отсутствуют.
+- [x] ✅ Несколько независимо записанных клипов объединяются в одной session-time шкале;
+  screen/camera/mic/system audio, cursor, preview, waveform, transcription и export читают
+  общую chunk timeline. Несовместимый canvas отклоняется без изменения исходного проекта.
+- [x] ✅ Независимые gain/mute 0–200% для mic и system audio сохраняются в edit state,
+  применяются немедленно в preview и теми же параметрами в export.
 - [ ] 🟡 MP4/H.264 и quality presets есть; MOV и HEVC отсутствуют.
 - [ ] 🟡 Export имеет progress и выполняется асинхронно; полноценные background queue,
   ETA и восстановление export job после перезапуска не закрыты.

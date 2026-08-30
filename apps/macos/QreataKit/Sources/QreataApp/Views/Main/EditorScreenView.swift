@@ -1,5 +1,6 @@
 import Licensing
 import Recorder
+import RenderEngine
 import SwiftUI
 
 /// The main window's editor screen: loads the project at `projectURL` into an
@@ -21,6 +22,7 @@ struct EditorScreenView: View {
     let projectURL: URL
     @ObservedObject var licenseController: LicenseController
     @ObservedObject var driveController: GoogleDriveController
+    @ObservedObject var recorderViewModel: RecorderViewModel
 
     @State private var viewModel: EditorViewModel?
     @State private var player: PlayerController?
@@ -91,11 +93,14 @@ struct EditorScreenView: View {
             let screenPlayback = try await ScreenPlaybackAssetBuilder.build(projectURL: projectURL,
                                                                             manifest: manifest)
             let cameraURL = manifest.cameraFile.map { store.mediaURL(in: projectURL, file: $0) }
-            let micURL = manifest.micFile.map { store.mediaURL(in: projectURL, file: $0) }
+            let cameraAsset = try await MediaAssetBuilderLive.build(projectURL: projectURL, manifest: manifest,
+                                                                     role: .camera, legacyFile: manifest.cameraFile)
+            let micURL = try await MicrophoneTimelineMaterializer.url(projectURL: projectURL, manifest: manifest)
+            vm.microphonePlaybackURL = micURL
             let controller = PlayerController(viewModel: vm, screenURL: screenURL,
                                               screenAsset: screenPlayback.asset,
                                               screenLeadInOverride: screenPlayback.leadIn,
-                                              cameraURL: cameraURL, micURL: micURL,
+                                              cameraURL: cameraURL, cameraAsset: cameraAsset, micURL: micURL,
                                               screenStartHostTime: manifest.screenStartHostTime,
                                               cameraStartHostTime: manifest.cameraStartHostTime,
                                               micStartHostTime: manifest.micStartHostTime,
@@ -109,6 +114,7 @@ struct EditorScreenView: View {
             viewModel = vm
             player = controller
             installTeardown(viewModel: vm, player: controller)
+            installAddClipAction()
         } catch {
             loadErrorMessage = QreataL10n.format("editor.openFailed", error.localizedDescription)
         }
@@ -121,6 +127,18 @@ struct EditorScreenView: View {
         }
     }
 
+    private func installAddClipAction() {
+        model.editorOnAddClip = { [weak model, weak recorderViewModel] in
+            guard let model, let recorderViewModel else { return }
+            guard licenseController.gateAllowed() else {
+                model.sheet = .license
+                return
+            }
+            recorderViewModel.prepareToAppendClip(to: projectURL)
+            model.go(to: .record)
+        }
+    }
+
     /// Clears `model.editorTeardown` on disappear, once `model.go(to:)` has already run
     /// it while leaving `.editor` — a re-navigation into a different (or the same)
     /// project since then has already replaced the hook with its own, which must not be
@@ -130,5 +148,6 @@ struct EditorScreenView: View {
             return
         }
         model.editorTeardown = nil
+        model.editorOnAddClip = {}
     }
 }

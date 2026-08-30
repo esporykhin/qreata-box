@@ -7,6 +7,8 @@
 "editor.tool.audio" = "Аудио";
 "editor.backToLibrary" = "Библиотека";
 "editor.export" = "Экспорт";
+"editor.addClip" = "Добавить клип";
+"editor.addClipHint" = "Записать следующий клип и добавить его в этот проект";
 "editor.save" = "Сохранить";
 "editor.play" = "Воспроизвести";
 "editor.pause" = "Пауза";
@@ -78,6 +80,8 @@
 "sidebar.accounts" = "Аккаунты";
 "sidebar.about" = "О программе";
 "launcher.ready" = "Готово к записи";
+"launcher.readyToAddClip" = "Готово к записи следующего клипа";
+"recording.appendFailedSavedSeparately" = "Не удалось добавить клип в этот проект, но запись сохранена отдельно.";
 "preflight.title" = "Всё готово к записи?";
 "preflight.screen" = "Запись экрана";
 "preflight.source" = "Источник записи";

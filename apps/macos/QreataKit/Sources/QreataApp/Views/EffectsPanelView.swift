@@ -6,8 +6,8 @@ import Transcription
 /// depends on the selected `EditorTool` — `.layout` shows `VideoSection` +
 /// `BackgroundSection`, `.zoom` shows `ZoomSection`, `.style` shows `CameraSection`,
 /// `.cursor` shows `CursorSection`, `.cut` shows `CutSection` (one-click silence/filler-
-/// word cleanup) plus Разделить/Удалить hint text, `.audio` shows a mic info card
-/// (volume isn't editable yet). Replaces the old flat "Эффекты"/"Транскрипт" two-tab
+/// word cleanup) plus Разделить/Удалить hint text, `.audio` shows independent system/mic
+/// gain and mute controls. Replaces the old flat "Эффекты"/"Транскрипт" two-tab
 /// layout — transcription now lives in its own `ScriptPanelView` on the right, not a tab
 /// here. Thin content switch only; the "Экспорт" action lives in the top bar.
 struct EffectsPanelView: View {

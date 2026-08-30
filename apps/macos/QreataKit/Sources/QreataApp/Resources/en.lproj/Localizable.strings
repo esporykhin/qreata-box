@@ -6,6 +6,8 @@
 "editor.tool.audio" = "Audio";
 "editor.backToLibrary" = "Library";
 "editor.export" = "Export";
+"editor.addClip" = "Add clip";
+"editor.addClipHint" = "Record another clip and append it to this project";
 "editor.save" = "Save";
 "editor.play" = "Play";
 "editor.pause" = "Pause";
@@ -77,6 +79,8 @@
 "sidebar.accounts" = "Accounts";
 "sidebar.about" = "About";
 "launcher.ready" = "Ready to record";
+"launcher.readyToAddClip" = "Ready to add another clip";
+"recording.appendFailedSavedSeparately" = "The clip could not be added to this project, but the recording was saved separately.";
 "preflight.title" = "Ready to record?";
 "preflight.screen" = "Screen recording";
 "preflight.source" = "Capture source";

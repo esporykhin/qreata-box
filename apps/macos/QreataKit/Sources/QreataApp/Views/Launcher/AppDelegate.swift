@@ -153,7 +153,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // revokes the opt-in idle preview — a safety net alongside `LauncherView`'s own
         // `onDisappear`, which already does the same thing when its view is removed from
         // the hierarchy.
-        windowModel.recordTeardown = { [weak vm] in vm?.cameraPreviewEnabled = false }
+        windowModel.recordTeardown = { [weak vm] in
+            vm?.cameraPreviewEnabled = false
+            vm?.cancelAppendPreparation()
+        }
 
         // Shows the single main window on the library screen — used by both the status-item
         // context menu below and `RecordScreenView`'s close/"Мои записи" actions.

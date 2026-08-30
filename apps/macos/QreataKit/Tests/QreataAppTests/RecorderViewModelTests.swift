@@ -91,6 +91,57 @@ final class RecorderViewModelTests: XCTestCase {
         try? FileManager.default.removeItem(at: tempDir)
     }
 
+    func test_addClip_stopAppendsFinalizedTakeAndReturnsOriginalProject() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        let target = tempDir.appendingPathComponent("original.qreataproj")
+        var received: (URL, URL)?
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir,
+                                    appendProject: { source, destination in
+            received = (source, destination)
+            return destination
+        })
+        sut.prepareToAppendClip(to: target)
+
+        await sut.startRecording()
+        let result = await sut.stopRecording()
+
+        XCTAssertEqual(received?.0, fake.stopURL)
+        XCTAssertEqual(received?.1, target)
+        XCTAssertEqual(result, target)
+        XCTAssertEqual(sut.lastProjectURL, target)
+        XCTAssertNil(sut.appendTargetProjectURL)
+    }
+
+    func test_addClip_mergeFailurePreservesAndOpensStandaloneTake() async {
+        struct MergeError: Error {}
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir,
+                                    appendProject: { _, _ in throw MergeError() })
+        sut.prepareToAppendClip(to: tempDir.appendingPathComponent("original.qreataproj"))
+
+        await sut.startRecording()
+        let result = await sut.stopRecording()
+
+        XCTAssertEqual(result, fake.stopURL)
+        XCTAssertEqual(sut.lastProjectURL, fake.stopURL)
+        XCTAssertEqual(sut.phase, .idle)
+        XCTAssertNotNil(sut.lastRecordingWarning)
+        XCTAssertNil(sut.appendTargetProjectURL)
+    }
+
+    func test_cancelAppendPreparationClearsTargetWithoutStartingCapture() {
+        let tempDir = makeTempDirectory()
+        let sut = RecorderViewModel(sessionFactory: { _ in FakeSessionHandle() }, projectDirectory: tempDir)
+        sut.prepareToAppendClip(to: tempDir.appendingPathComponent("original.qreataproj"))
+
+        sut.cancelAppendPreparation()
+
+        XCTAssertNil(sut.appendTargetProjectURL)
+        XCTAssertEqual(sut.phase, .idle)
+    }
+
     func test_startRecording_whenScreenPermissionDenied_movesToErrorPhaseWithPermissionKindAndSettingsMessage() async {
         let tempDir = makeTempDirectory()
         let fake = FakeSessionHandle()

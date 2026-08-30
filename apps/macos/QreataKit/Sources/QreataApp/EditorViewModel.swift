@@ -31,6 +31,9 @@ public final class EditorViewModel: ObservableObject {
     /// The project's `.qreataproj` directory — exposed for `ExportViewModel`, which needs
     /// it to build an `ExportRequest` (source media files are resolved relative to it).
     public let projectURL: URL
+    /// URL materialized from the complete microphone chunk timeline for URL-only editor
+    /// consumers (waveform and transcription). Nil when no mic was recorded.
+    @Published public var microphonePlaybackURL: URL?
     /// Loaded once at init from `cursor.json` (via `ProjectStore.loadCursorTimeline`) —
     /// cursor events don't change after a recording finishes, so there's nothing to
     /// re-load later, unlike `state`. Falls back to an empty timeline (no cursor drawn)
@@ -57,6 +60,7 @@ public final class EditorViewModel: ObservableObject {
         self.idGenerator = idGenerator
         self.now = now
         self.manifest = try store.loadManifest(from: projectURL)
+        self.microphonePlaybackURL = self.manifest.micFile.map { projectURL.appendingPathComponent($0) }
         let loaded = try store.loadEditState(from: projectURL)
         self.state = loaded
         self.history = EditHistory(initial: loaded)

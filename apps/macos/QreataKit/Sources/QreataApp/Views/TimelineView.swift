@@ -146,7 +146,7 @@ public struct TimelineView: View {
     /// Whether `WaveformLane` should be mounted at all — only when the project actually
     /// has a mic track (no track, nothing to show a waveform for).
     private var hasMicTrack: Bool {
-        viewModel.manifest.micFile != nil
+        viewModel.manifest.micFile != nil || viewModel.manifest.hasChunkTimeline(for: .microphone)
     }
 
     /// Whether `WordTokenLane` should be mounted — only once transcription has actually
@@ -157,8 +157,7 @@ public struct TimelineView: View {
     }
 
     private var micURL: URL? {
-        guard let micFile = viewModel.manifest.micFile else { return nil }
-        return viewModel.projectURL.appendingPathComponent(micFile)
+        viewModel.microphonePlaybackURL
     }
 
     /// Total content height for one row of tracks — fixed regardless of `timelineScale`

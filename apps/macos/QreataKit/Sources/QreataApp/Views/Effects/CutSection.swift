@@ -48,8 +48,7 @@ struct CutSection: View {
     }
 
     private var micURL: URL? {
-        guard let micFile = viewModel.manifest.micFile else { return nil }
-        return viewModel.projectURL.appendingPathComponent(micFile)
+        viewModel.microphonePlaybackURL
     }
 
     // MARK: - Молчания

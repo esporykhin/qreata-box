@@ -24,21 +24,24 @@ public final class TranscriptionViewModel: ObservableObject {
     private let store: ProjectStore
     private let engine: TranscriptionEngine
     private let locale: String
+    private let microphoneURL: URL?
     private var runningTask: Task<Void, Never>?
 
     public init(projectURL: URL, manifest: ProjectManifest, store: ProjectStore = ProjectStore(),
-                engine: TranscriptionEngine = WhisperKitEngineLive(), locale: String = "ru-RU") {
+                engine: TranscriptionEngine = WhisperKitEngineLive(), locale: String = "ru-RU",
+                microphoneURL: URL? = nil) {
         self.projectURL = projectURL
         self.manifest = manifest
         self.store = store
         self.engine = engine
         self.locale = locale
+        self.microphoneURL = microphoneURL
     }
 
     /// Whether there's a mic track to transcribe at all — the panel shows "Нет дорожки
     /// микрофона" instead of a progress/transcript UI when this is `false`.
     public var hasMicTrack: Bool {
-        manifest.micFile != nil
+        manifest.micFile != nil || manifest.hasChunkTimeline(for: .microphone)
     }
 
     /// Loads a saved transcript if one exists; otherwise, when there's a mic track,
@@ -46,14 +49,18 @@ public final class TranscriptionViewModel: ObservableObject {
     /// safe to call from `onAppear` without guarding at the call site.
     public func start() {
         guard phase == .idle else { return }
-        guard hasMicTrack, let micFile = manifest.micFile else { return }
+        guard hasMicTrack else { return }
 
         if store.hasTranscript(at: projectURL), let saved = try? store.loadTranscript(from: projectURL) {
             phase = .done(loadedOrMigrated(saved))
             return
         }
 
-        let micURL = store.mediaURL(in: projectURL, file: micFile)
+        guard let micURL = microphoneURL
+            ?? manifest.micFile.map({ self.store.mediaURL(in: self.projectURL, file: $0) }) else {
+            phase = .failed("Не удалось подготовить дорожку микрофона")
+            return
+        }
         phase = .running(progress: 0)
 
         let engine = self.engine
