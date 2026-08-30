@@ -93,6 +93,15 @@
 "preflight.focusHint" = "Включите режим фокусирования, чтобы уведомления не попали в запись.";
 "preflight.openFocus" = "Фокус…";
 "preflight.disableFocusReminder" = "Не напоминать";
+"preflight.liveTitle" = "Активная проверка источников";
+"preflight.liveRunning" = "Проверяем живые кадры, аудиобуферы и запись файлов…";
+"preflight.liveScreen" = "Живой поток экрана";
+"preflight.liveCamera" = "Живой поток камеры";
+"preflight.liveMicrophone" = "Живой поток микрофона";
+"preflight.liveSystemAudio" = "Системный звук";
+"preflight.liveReceiving" = "Данные поступают, writer работает";
+"preflight.liveSilentSystemAudio" = "Данных пока нет: включите звук в приложении и проверьте снова";
+"preflight.liveNoData" = "Источник не передаёт данные — запись заблокирована";
 "launcher.preparing" = "Подготовка…";
 "launcher.recording" = "Запись…";
 "launcher.error" = "Ошибка";

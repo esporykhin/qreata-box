@@ -509,8 +509,29 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         // instance is about to be torn down by `cleanUpAfterStartFailure`, not `stop()`).
         guard wasMidRecording else { return }
         Task { [weak self] in
-            await self?.handleStreamDeathMidRecording()
+            await self?.handleStreamDeathMidRecording(stopCurrentStream: false)
         }
+    }
+
+    /// Runtime watchdog entry point for the failure mode where SCK stops delivering any
+    /// callback but never calls `didStopWithError`. The app requires multiple stale health
+    /// ticks before invoking this; the recorder still owns the bounded restart budget and
+    /// serializes this path with delegate-driven recovery.
+    public func recoverStalledStream() async {
+        guard reserveWatchdogRecovery() else { return }
+        reportHealth(.failed(.screen, message: "screen stream stalled"))
+        await handleStreamDeathMidRecording(stopCurrentStream: true)
+    }
+
+    private func reserveWatchdogRecovery() -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        let eligible = !isStopping && stream != nil && hasStartedMedia
+        if eligible {
+            _streamError = NSError(domain: "ru.qreata.studio.capture", code: 1001,
+                                   userInfo: [NSLocalizedDescriptionKey: "screen stream stalled"])
+        }
+        return eligible
     }
 
     /// The real incident this closes: SCK's delegate fired `didStopWithError` at ~380s into
@@ -522,7 +543,7 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     /// restart is attempted into a continuation file, so a transient stream death
     /// the incident log was macOS itself stopping the transmission) doesn't have to cost the
     /// rest of the recording at all.
-    private func handleStreamDeathMidRecording() async {
+    private func handleStreamDeathMidRecording(stopCurrentStream: Bool) async {
         guard let attempt = reserveRestartAttempt() else {
             FileLog.log("ScreenTrackRecorderLive.handleStreamDeathMidRecording: restart budget exhausted — giving up, screen stays partial from this death point")
             return
@@ -531,6 +552,11 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
             FileLog.log("ScreenTrackRecorderLive.handleStreamDeathMidRecording: no original output URL recorded, cannot restart")
             return
         }
+
+        // A delegate-reported stream is already dead. A watchdog-detected stall still owns
+        // a live SCStream object, so stop it with the existing bounded timeout before the
+        // writer and stream are replaced. Late callbacks are drained below.
+        if stopCurrentStream { await stopCaptureWithTimeout() }
 
         let activeAudioChunk = takeActiveSystemAudioChunkAfterOutputDrain()
         if let activeChunk = takeActiveChunkAfterOutputDrain() {
@@ -655,7 +681,16 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
 
     private func handleVideo(_ sampleBuffer: CMSampleBuffer) {
         guard isCompleteVideoFrame(sampleBuffer), !isPaused else {
-            if !isPaused { reportHealth(.dropped(.screen, count: 1)) }
+            if !isPaused {
+                if screenFrameStatus(sampleBuffer) == .idle {
+                    // An idle callback proves the SCK transport is alive even though there
+                    // is no new pixel content to append. Without this heartbeat a perfectly
+                    // static desktop looks identical to a hung stream to the watchdog.
+                    reportHealth(.heartbeat(.screen))
+                } else {
+                    reportHealth(.dropped(.screen, count: 1))
+                }
+            }
             return
         }
         lastCompleteVideoBuffer = sampleBuffer
@@ -1174,13 +1209,17 @@ private func makeAudioSettings(audioBitrate: Int) -> [String: Any] {
 /// still carry `.blank`/`.suspended`/`.idle`/`.stopped` content around display sleep, lock,
 /// or window/space transitions. Only `.complete` frames should reach the writer.
 private func isCompleteVideoFrame(_ sampleBuffer: CMSampleBuffer) -> Bool {
+    screenFrameStatus(sampleBuffer) == .complete
+}
+
+private func screenFrameStatus(_ sampleBuffer: CMSampleBuffer) -> SCFrameStatus? {
     guard let attachmentsArray = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
           let attachments = attachmentsArray.first,
           let statusRawValue = attachments[.status] as? Int,
           let status = SCFrameStatus(rawValue: statusRawValue) else {
-        return false
+        return nil
     }
-    return status == .complete
+    return status
 }
 
 /// Delegates to `isScreenPermissionError` (`DisplayInfo.swift`) so the two independent

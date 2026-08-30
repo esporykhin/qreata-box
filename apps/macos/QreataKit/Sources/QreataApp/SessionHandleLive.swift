@@ -49,7 +49,9 @@ public final class SessionHandleLive: SessionHandle {
     private var healthDestinationURL: URL?
     private var healthSnapshotHandler: ((CaptureHealthSnapshot) -> Void)?
     private var clickMonitor: Any?
+    private var screen: ScreenTrackRecorderLive?
     private var camera: CameraTrackRecorderLive?
+    private var screenStallWatchdog = ScreenStallWatchdog()
     /// Geometry of the exact display selected for this recording. `NSEvent.mouseLocation`
     /// is global desktop space, not necessarily the main display's space.
     private var cursorCaptureGeometry: CursorCaptureGeometry?
@@ -160,6 +162,8 @@ public final class SessionHandleLive: SessionHandle {
         let screen = ScreenTrackRecorderLive(captureSourceFactory: captureSourceFactory, configuration: configuration,
                                              dimensions: resolvedDimensions)
         screen.setHealthReporter(healthReporter)
+        self.screen = screen
+        screenStallWatchdog = ScreenStallWatchdog()
         FileLog.log("SessionHandleLive.start: screen track initialized")
 
         let camera = configuration.captureCamera ? CameraTrackRecorderLive(deviceID: cameraID) : nil
@@ -222,6 +226,7 @@ public final class SessionHandleLive: SessionHandle {
             releasePowerAssertion()
             logFailure("session.start", error)
             self.session = nil
+            self.screen = nil
             self.camera = nil
             self.liveHealth = nil
             self.healthDestinationURL = nil
@@ -263,6 +268,7 @@ public final class SessionHandleLive: SessionHandle {
             throw RecordingError.writerFailed("not started")
         }
         self.session = nil
+        screen = nil
         camera = nil
         do {
             let url = try await session.stop()
@@ -299,6 +305,7 @@ public final class SessionHandleLive: SessionHandle {
             return
         }
         self.session = nil
+        screen = nil
         camera = nil
         await session.cancel()
         liveHealth = nil
@@ -381,6 +388,10 @@ public final class SessionHandleLive: SessionHandle {
             guard let self, let liveHealth = self.liveHealth else { return }
             let free = self.healthDestinationURL.flatMap(CaptureDiskSafety.availableImportantUsageBytes)
             let snapshot = liveHealth.tick(freeBytes: free)
+            if self.screenStallWatchdog.observe(snapshot), let screen = self.screen {
+                FileLog.log("CaptureHealth: sustained screen stall detected; requesting bounded stream rebuild")
+                Task { await screen.recoverStalledStream() }
+            }
             if !snapshot.issueTransitions.isEmpty {
                 let transitions = snapshot.issueTransitions.map {
                     "\($0.kind.rawValue):\($0.issue.id)"

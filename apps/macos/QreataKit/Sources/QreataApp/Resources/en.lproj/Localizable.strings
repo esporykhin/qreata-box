@@ -92,6 +92,15 @@
 "preflight.focusHint" = "Enable a Focus mode to keep notifications out of the recording.";
 "preflight.openFocus" = "Focus…";
 "preflight.disableFocusReminder" = "Don't remind";
+"preflight.liveTitle" = "Active source check";
+"preflight.liveRunning" = "Checking live frames, audio buffers and file writers…";
+"preflight.liveScreen" = "Live screen stream";
+"preflight.liveCamera" = "Live camera stream";
+"preflight.liveMicrophone" = "Live microphone stream";
+"preflight.liveSystemAudio" = "System audio";
+"preflight.liveReceiving" = "Data is flowing and the writer is working";
+"preflight.liveSilentSystemAudio" = "No data yet: play audio in an app and check again";
+"preflight.liveNoData" = "The source is not delivering data — recording is blocked";
 "launcher.preparing" = "Preparing…";
 "launcher.recording" = "Recording…";
 "launcher.error" = "Error";

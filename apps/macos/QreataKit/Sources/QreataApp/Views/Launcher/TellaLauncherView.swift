@@ -23,6 +23,8 @@ struct TellaLauncherView: View {
     @State private var countdownRemaining: Int?
     @State private var countdownTask: Task<Void, Never>?
     @State private var preflightReport: RecordingPreflightReport?
+    @State private var activePreflightReport: ActivePreflightReport?
+    @State private var isActivePreflightRunning = false
     let onShowLibrary: () -> Void
 
     var body: some View {
@@ -74,6 +76,7 @@ struct TellaLauncherView: View {
         .onChange(of: viewModel.captureTarget) { _, _ in
             syncPickerModeWithCurrentTarget()
             preflightReport = nil
+            activePreflightReport = nil
         }
         .onExitCommand(perform: handleExitCommand)
     }
@@ -319,12 +322,13 @@ struct TellaLauncherView: View {
     // MARK: - Recording preflight
 
     private func refreshPreflight() async {
+        guard !isActivePreflightRunning else { return }
         if PermissionsServiceLive().state(of: .screen) == .granted,
            let refreshed = try? await CaptureSourceCatalog.loadFromSystem() {
             sourceCatalog = refreshed
         }
         let permissions = PermissionsServiceLive()
-        preflightReport = RecordingPreflightEvaluator.evaluate(
+        let report = RecordingPreflightEvaluator.evaluate(
             configuration: viewModel.currentRecordingConfiguration,
             destination: viewModel.projectsDirectory,
             catalog: sourceCatalog,
@@ -332,6 +336,22 @@ struct TellaLauncherView: View {
             ownApplicationBundleIdentifier: Bundle.main.bundleIdentifier,
             includeFocusReminder: AppSettings().focusReminderEnabled
         )
+        preflightReport = report
+        activePreflightReport = nil
+        guard report.canRecord else { return }
+
+        isActivePreflightRunning = true
+        let restorePreview = viewModel.cameraPreviewEnabled && viewModel.cameraEnabled
+        if restorePreview { selfPreview.releaseForRecording() }
+        activePreflightReport = await ActiveRecordingPreflightLive.run(
+            configuration: viewModel.currentRecordingConfiguration,
+            cameraID: viewModel.selectedCameraID,
+            micID: viewModel.selectedMicID
+        )
+        if restorePreview {
+            selfPreview.start(deviceID: viewModel.selectedCameraID, phase: viewModel.phase)
+        }
+        isActivePreflightRunning = false
     }
 
     private func preflightOverlay(_ report: RecordingPreflightReport) -> some View {
@@ -353,24 +373,30 @@ struct TellaLauncherView: View {
                     .pointingCursor()
                 }
 
-                VStack(spacing: 6) {
-                    ForEach(report.items) { item in
-                        preflightRow(item)
+                ScrollView {
+                    LazyVStack(spacing: 6) {
+                        ForEach(report.items) { item in
+                            preflightRow(item)
+                        }
+                        activePreflightSection
                     }
                 }
+                .frame(maxHeight: 280)
 
                 HStack(spacing: 8) {
                     Button(QreataL10n.tr("preflight.retry")) {
                         Task { await refreshPreflight() }
                     }
                     .buttonStyle(.qreataSecondary)
+                    .disabled(isActivePreflightRunning)
                     Spacer()
                     Button(QreataL10n.tr("launcher.record")) {
                         preflightReport = nil
                         beginRecordingWithCountdown()
                     }
                     .buttonStyle(.qreataPrimary)
-                    .disabled(!report.canRecord)
+                    .disabled(!report.canRecord || isActivePreflightRunning
+                              || activePreflightReport?.canRecord != true)
                 }
             }
             .foregroundStyle(Theme.Light.textPrimary)
@@ -383,6 +409,81 @@ struct TellaLauncherView: View {
             .shadow(color: .black.opacity(0.25), radius: 18, y: 8)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private var activePreflightSection: some View {
+        if isActivePreflightRunning {
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(QreataL10n.tr("preflight.liveTitle"))
+                        .font(.system(size: 12, weight: .semibold))
+                    Text(QreataL10n.tr("preflight.liveRunning"))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Theme.Light.textMuted)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .frame(minHeight: 48)
+            .background(Theme.Light.background)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        } else if let activePreflightReport {
+            ForEach(activePreflightReport.items) { item in
+                HStack(spacing: 10) {
+                    Image(systemName: activePreflightIcon(item.status))
+                        .foregroundStyle(activePreflightColor(item.status))
+                        .frame(width: 18)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(activePreflightTitle(item.track))
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(activePreflightDetail(item))
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Theme.Light.textMuted)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 6)
+                }
+                .padding(.horizontal, 10)
+                .frame(minHeight: 48)
+                .background(Theme.Light.background)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+        }
+    }
+
+    private func activePreflightTitle(_ track: CaptureTrack) -> String {
+        switch track {
+        case .screen: QreataL10n.tr("preflight.liveScreen")
+        case .camera: QreataL10n.tr("preflight.liveCamera")
+        case .microphone: QreataL10n.tr("preflight.liveMicrophone")
+        case .systemAudio: QreataL10n.tr("preflight.liveSystemAudio")
+        }
+    }
+
+    private func activePreflightDetail(_ item: ActivePreflightItem) -> String {
+        switch item.status {
+        case .ready: QreataL10n.tr("preflight.liveReceiving")
+        case .warning: QreataL10n.tr("preflight.liveSilentSystemAudio")
+        case .blocked: QreataL10n.tr("preflight.liveNoData")
+        }
+    }
+
+    private func activePreflightIcon(_ status: ActivePreflightStatus) -> String {
+        switch status {
+        case .ready: "checkmark.circle.fill"
+        case .warning: "exclamationmark.triangle.fill"
+        case .blocked: "xmark.circle.fill"
+        }
+    }
+
+    private func activePreflightColor(_ status: ActivePreflightStatus) -> Color {
+        switch status {
+        case .ready: Color(hex: "#16A34A")
+        case .warning: Color(hex: "#D97706")
+        case .blocked: Color(hex: "#DC2626")
+        }
     }
 
     private func preflightRow(_ item: RecordingPreflightItem) -> some View {
