@@ -17,7 +17,9 @@ struct LibraryScreenView: View {
 
     @State private var entries: [RecordingEntry] = []
     @State private var query: String = ""
-    @State private var pendingDeletion: RecordingEntry?
+    @State private var pendingDeletion: [RecordingEntry] = []
+    @State private var isSelecting = false
+    @State private var selectedEntryIDs: Set<RecordingEntry.ID> = []
     @State private var errorMessage: String?
     /// Entry ids that have already played their grid-entrance animation. Lives on this
     /// view (not the per-cell modifier), so a card that's unmounted/remounted by search
@@ -34,7 +36,17 @@ struct LibraryScreenView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            LibraryDashboardView(statistics: RecordingsLibraryModel.statistics(for: entries))
             searchField
+            if isSelecting {
+                LibrarySelectionToolbar(
+                    selectedCount: selectedEntryIDs.count,
+                    totalCount: entries.count,
+                    onSelectAll: { selectedEntryIDs = Set(entries.map(\.id)) },
+                    onClear: { selectedEntryIDs.removeAll() },
+                    onDelete: requestSelectedDeletion
+                )
+            }
             Divider().overlay(Theme.Light.line)
             gridOrEmptyState
         }
@@ -49,13 +61,16 @@ struct LibraryScreenView: View {
             .receive(on: RunLoop.main)) { _ in
                 reload()
             }
-        .confirmationDialog(QreataL10n.tr("library.deleteQuestion"), isPresented: deletionIsPresented,
+        .confirmationDialog(deletionTitle, isPresented: deletionIsPresented,
                             titleVisibility: .visible) {
+            Button(permanentDeletionLabel, role: .destructive) {
+                deletePendingEntries(permanently: true)
+            }
             Button(QreataL10n.tr("library.moveToTrash"), role: .destructive) {
-                deletePendingEntry()
+                deletePendingEntries(permanently: false)
             }
         } message: {
-            Text(QreataL10n.format("library.restoreHint", pendingDeletion?.title ?? QreataL10n.tr("library.thisRecording")))
+            Text(deletionMessage)
         }
         .alert(QreataL10n.tr("library.deleteError"), isPresented: errorIsPresented) {
             Button("OK", role: .cancel) { errorMessage = nil }
@@ -65,10 +80,19 @@ struct LibraryScreenView: View {
     }
 
     private var header: some View {
-        Text(QreataL10n.tr("library.myRecordings"))
-            .font(.system(size: 20, weight: .semibold))
-            .foregroundStyle(Theme.Light.textPrimary)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        HStack {
+            Text(QreataL10n.tr("library.myRecordings"))
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(Theme.Light.textPrimary)
+            Spacer()
+            if !entries.isEmpty {
+                Button(isSelecting ? QreataL10n.tr("library.done") : QreataL10n.tr("library.select")) {
+                    isSelecting.toggle()
+                    if !isSelecting { selectedEntryIDs.removeAll() }
+                }
+                .buttonStyle(.qreataCompact)
+            }
+        }
             .padding(.horizontal, Theme.Spacing.lg)
             .padding(.top, Theme.Spacing.lg)
             .padding(.bottom, Theme.Spacing.md)
@@ -143,7 +167,10 @@ struct LibraryScreenView: View {
             onOpen: { onOpen(entry.url) },
             onRename: { newName in rename(entry, to: newName) },
             onRevealInFinder: { NSWorkspace.shared.activateFileViewerSelecting([entry.url]) },
-            onDelete: { pendingDeletion = entry }
+            onDelete: { pendingDeletion = [entry] },
+            isSelecting: isSelecting,
+            isSelected: selectedEntryIDs.contains(entry.id),
+            onToggleSelection: { toggleSelection(entry.id) }
         )
         .modifier(GridEntranceModifier(
             index: index,
@@ -161,13 +188,14 @@ struct LibraryScreenView: View {
 
     private var deletionIsPresented: Binding<Bool> {
         Binding(
-            get: { pendingDeletion != nil },
-            set: { if !$0 { pendingDeletion = nil } }
+            get: { !pendingDeletion.isEmpty },
+            set: { if !$0 { pendingDeletion.removeAll() } }
         )
     }
 
     private func reload() {
         entries = RecordingsLibrary.allEntries(in: directoryProvider())
+        selectedEntryIDs.formIntersection(Set(entries.map(\.id)))
         animatedEntryIDs.removeAll()
     }
 
@@ -180,19 +208,58 @@ struct LibraryScreenView: View {
         }
     }
 
-    private func delete(_ entry: RecordingEntry) {
+    private func delete(_ entries: [RecordingEntry], permanently: Bool) {
         do {
-            try RecordingsLibrary.moveToTrash(entry.url)
+            for entry in entries {
+                if permanently {
+                    try RecordingsLibrary.deletePermanently(entry.url)
+                } else {
+                    try RecordingsLibrary.moveToTrash(entry.url)
+                }
+            }
             reload()
         } catch {
+            reload()
             errorMessage = error.localizedDescription
         }
     }
 
-    private func deletePendingEntry() {
-        guard let entry = pendingDeletion else { return }
-        pendingDeletion = nil
-        delete(entry)
+    private func requestSelectedDeletion() {
+        pendingDeletion = RecordingsLibraryModel.selectedEntries(in: entries, ids: selectedEntryIDs)
+    }
+
+    private func deletePendingEntries(permanently: Bool) {
+        let targets = pendingDeletion
+        pendingDeletion.removeAll()
+        selectedEntryIDs.removeAll()
+        isSelecting = false
+        delete(targets, permanently: permanently)
+    }
+
+    private func toggleSelection(_ id: RecordingEntry.ID) {
+        if selectedEntryIDs.contains(id) {
+            selectedEntryIDs.remove(id)
+        } else {
+            selectedEntryIDs.insert(id)
+        }
+    }
+
+    private var deletionTitle: String {
+        pendingDeletion.count == 1
+            ? QreataL10n.tr("library.deleteQuestion")
+            : QreataL10n.format("library.deleteManyQuestion", pendingDeletion.count)
+    }
+
+    private var pendingDeletionSize: Int64 {
+        pendingDeletion.compactMap(\.fileSizeBytes).reduce(0, +)
+    }
+
+    private var permanentDeletionLabel: String {
+        QreataL10n.format("library.deletePermanentlyAndFree", RecordingsLibrary.formattedFileSize(pendingDeletionSize))
+    }
+
+    private var deletionMessage: String {
+        QreataL10n.tr("library.permanentDeleteHint")
     }
 }
 

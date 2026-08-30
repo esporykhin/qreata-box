@@ -182,10 +182,19 @@ public enum RecordingsLibrary {
     /// Only project packages are accepted so a future caller cannot accidentally send an
     /// unrelated path to the Trash through this convenience API.
     public static func moveToTrash(_ projectURL: URL, fileManager: FileManager = .default) throws {
-        guard projectURL.pathExtension == "qreataproj" else {
-            throw CocoaError(.fileNoSuchFile)
-        }
+        try validateProjectURL(projectURL)
         try fileManager.trashItem(at: projectURL, resultingItemURL: nil)
+    }
+
+    /// Permanently deletes a project package and therefore releases its disk space
+    /// immediately. The UI always confirms this irreversible path separately from Trash.
+    public static func deletePermanently(_ projectURL: URL, fileManager: FileManager = .default) throws {
+        try validateProjectURL(projectURL)
+        try fileManager.removeItem(at: projectURL)
+    }
+
+    private static func validateProjectURL(_ projectURL: URL) throws {
+        guard projectURL.pathExtension == "qreataproj" else { throw CocoaError(.fileNoSuchFile) }
     }
 
     /// Newest-first sort key: the timestamp encoded in the folder name when it matches the
@@ -231,21 +240,20 @@ public enum RecordingsLibrary {
         return try? JSONDecoder().decode(ProjectManifest.self, from: data)
     }
 
-    /// Sums the on-disk size of every regular file directly inside the project package
-    /// (not recursively — a `.qreataproj` has no subdirectories today, but this stays
-    /// shallow on purpose so a future nested asset doesn't silently balloon the number).
+    /// Sums the on-disk size of every regular file inside the project package, including
+    /// nested project-owned assets such as imported background photos.
     /// `.totalFileAllocatedSizeKey` (actual disk blocks used) is preferred over
     /// `.fileSizeKey` (logical byte count) since it's what Finder shows; falls back to
     /// `.fileSizeKey` when the allocated-size key isn't available for a given file.
     private static func packageSize(at projectURL: URL, fileManager: FileManager) -> Int64? {
-        guard let items = try? fileManager.contentsOfDirectory(
+        guard let enumerator = fileManager.enumerator(
             at: projectURL,
             includingPropertiesForKeys: [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey],
-            options: [.skipsHiddenFiles]
+            options: [.skipsHiddenFiles, .skipsPackageDescendants]
         ) else { return nil }
 
         var total: Int64 = 0
-        for item in items {
+        for case let item as URL in enumerator {
             guard let values = try? item.resourceValues(forKeys: [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey]),
                   values.isRegularFile == true
             else { continue }

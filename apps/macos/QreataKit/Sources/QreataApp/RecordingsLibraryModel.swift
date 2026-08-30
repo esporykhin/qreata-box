@@ -4,6 +4,19 @@ import Foundation
 /// dependency, so it's unit-testable on its own and reusable if the grid ever needs to
 /// filter off the main thread.
 public enum RecordingsLibraryModel {
+    public static func statistics(for entries: [RecordingEntry]) -> LibraryStatistics {
+        LibraryStatistics(
+            recordingCount: entries.count,
+            totalSizeBytes: entries.compactMap(\.fileSizeBytes).reduce(0, +),
+            totalDurationSeconds: entries.compactMap(\.duration).reduce(0, +)
+        )
+    }
+
+    public static func selectedEntries(in entries: [RecordingEntry], ids: Set<RecordingEntry.ID>)
+        -> [RecordingEntry] {
+        entries.filter { ids.contains($0.id) }
+    }
+
     /// Returns the entries in `entries` whose `title` or `dateText` contains `query`, using
     /// a case- and diacritic-insensitive substring match against the recorder's Russian
     /// locale. A blank (or whitespace-only) `query` returns every entry unfiltered — an

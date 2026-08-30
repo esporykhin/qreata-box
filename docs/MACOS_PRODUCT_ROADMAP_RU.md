@@ -1,7 +1,7 @@
 # Qreata macOS — roadmap и статус реализации
 
-Обновлено: **30 августа 2026 года**. Статус сверён с текущей веткой
-`feature/macos-transcription`; полный набор из 818 тестов проходит.
+Обновлено: **31 августа 2026 года**. Статус сверён с текущей веткой
+`feature/macos-transcription`; полный набор из 830 тестов проходит.
 
 Это канонический исполняемый roadmap продукта. Исходные пользовательские сигналы,
 аргументация приоритетов и конкурентный анализ находятся в
@@ -164,7 +164,11 @@ DOCX рядом с исследованием — архивный экспор�
 
 - [x] ✅ Единый branded UI, sidebar/editor/library и hover cursors на интерактивных элементах.
 - [x] ✅ Русская и английская локализация с масштабируемыми string keys.
-- [x] ✅ Библиотека записей, thumbnails, поиск, rename и выбор папки записей.
+- [x] ✅ Библиотека записей, thumbnails, поиск, rename и выбор папки записей; компонентный
+  dashboard показывает количество, занятое место и общую длительность; доступны явное и
+  массовое удаление в Корзину либо безвозвратно с расчётом освобождаемого места.
+  Проверка: [агрегаты и выбор](../apps/macos/QreataKit/Tests/QreataAppTests/RecordingsLibraryModelTests.swift),
+  [размер и удаление](../apps/macos/QreataKit/Tests/QreataAppTests/RecordingsLibraryTests.swift).
 - [x] ✅ Локальное лицензирование и perpetual dev/license flow.
 - [x] ✅ Google Drive upload после export.
 - [x] ✅ Camera bubble, virtual background, pause/stop HUD.

@@ -121,6 +121,22 @@ final class RecordingsLibraryTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: notes.path))
     }
 
+    func testDeletePermanentlyRemovesProject() throws {
+        let project = try makeProject(name: "20260810-120000")
+
+        try RecordingsLibrary.deletePermanently(project)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project.path))
+    }
+
+    func testDeletePermanentlyRejectsNonProjectPath() throws {
+        let notes = dir.appendingPathComponent("notes.txt")
+        try "hello".write(to: notes, atomically: true, encoding: .utf8)
+
+        XCTAssertThrowsError(try RecordingsLibrary.deletePermanently(notes))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: notes.path))
+    }
+
     func test_readsDurationFromManifest() throws {
         _ = try makeProject(name: "20260810-140300", duration: 125)
 
@@ -220,6 +236,17 @@ final class RecordingsLibraryTests: XCTestCase {
         let entries = RecordingsLibrary.allEntries(in: dir)
         XCTAssertNotNil(entries.first?.fileSizeBytes)
         XCTAssertGreaterThanOrEqual(entries.first?.fileSizeBytes ?? 0, 2048)
+    }
+
+    func testEntrySizeIncludesNestedProjectAssets() throws {
+        let project = try makeProject(in: dir, named: "20260818-100002", duration: 12, displayName: nil)
+        let assets = project.appendingPathComponent("assets/backgrounds", isDirectory: true)
+        try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 4096).write(to: assets.appendingPathComponent("photo.png"))
+
+        let entry = try XCTUnwrap(RecordingsLibrary.allEntries(in: dir).first)
+
+        XCTAssertGreaterThanOrEqual(entry.fileSizeBytes ?? 0, 4096)
     }
 
     func testFormattedFileSize() {

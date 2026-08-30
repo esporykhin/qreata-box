@@ -10,6 +10,9 @@ struct RecordingCardView: View {
     let onRename: (String) -> Void
     let onRevealInFinder: () -> Void
     let onDelete: () -> Void
+    let isSelecting: Bool
+    let isSelected: Bool
+    let onToggleSelection: () -> Void
 
     @State private var thumbnail: CGImage?
     @State private var isRenaming = false
@@ -99,10 +102,37 @@ struct RecordingCardView: View {
                 }
                 .padding(7)
             }
+
+            VStack {
+                HStack {
+                    if isSelecting {
+                        Button(action: onToggleSelection) {
+                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 19, weight: .semibold))
+                                .foregroundStyle(isSelected ? Theme.accent : Theme.Light.textMuted)
+                                .frame(width: 30, height: 30)
+                                .background(Theme.Light.surface.opacity(0.94))
+                                .clipShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .pointingCursor()
+                    }
+                    Spacer()
+                    if isHovering && !isSelecting {
+                        Button(action: onDelete) {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.qreataDestructiveIcon)
+                        .help(QreataL10n.tr("library.deleteRecording"))
+                    }
+                }
+                Spacer()
+            }
+            .padding(7)
         }
         .aspectRatio(16.0 / 10.0, contentMode: .fit)
         .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
-        .onTapGesture(perform: onOpen)
+        .onTapGesture { isSelecting ? onToggleSelection() : onOpen() }
         .pointingCursor()
     }
 
