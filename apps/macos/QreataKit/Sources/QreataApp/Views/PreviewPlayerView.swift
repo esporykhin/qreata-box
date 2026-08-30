@@ -150,12 +150,16 @@ public struct PreviewPlayerView: View {
             // v1 placeholder: real backdrop blur lands in Plan 4's export renderer.
             Color(white: 0.08)
         case .image:
-            if let urlString = background.imageUrl, let url = URL(string: urlString) {
-                AsyncImage(url: url) { phase in
-                    if let image = phase.image {
-                        image.resizable().aspectRatio(contentMode: .fill)
-                    } else {
-                        Color.black
+            if let url = BackgroundImageReference.resolve(background.imageUrl, projectURL: viewModel.projectURL) {
+                if url.isFileURL, let image = NSImage(contentsOf: url) {
+                    Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+                } else {
+                    AsyncImage(url: url) { phase in
+                        if let image = phase.image {
+                            image.resizable().aspectRatio(contentMode: .fill)
+                        } else {
+                            Color.black
+                        }
                     }
                 }
             } else {

@@ -226,6 +226,13 @@
 "effects.intensity" = "Intensity";
 "effects.gradient" = "Gradient";
 "effects.photo" = "Photo";
+"effects.choosePhoto" = "Choose a photo from Mac…";
+"effects.selectPhoto" = "Choose";
+"effects.replacePhoto" = "Replace";
+"effects.removePhoto" = "Remove";
+"effects.photoStoredInProject" = "The photo will be saved inside this project.";
+"effects.photoImportFailed" = "Couldn't add photo";
+"effects.photoUnsupported" = "This file isn't a supported image.";
 "effects.customColor" = "Custom color";
 "effects.angle" = "Angle";
 "effects.blurStrength" = "Blur strength";

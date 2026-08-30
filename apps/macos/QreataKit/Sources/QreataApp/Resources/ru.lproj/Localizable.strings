@@ -227,6 +227,13 @@
 "effects.intensity" = "Интенсивность";
 "effects.gradient" = "Градиент";
 "effects.photo" = "Фото";
+"effects.choosePhoto" = "Выбрать фото с Mac…";
+"effects.selectPhoto" = "Выбрать";
+"effects.replacePhoto" = "Заменить";
+"effects.removePhoto" = "Удалить";
+"effects.photoStoredInProject" = "Фото сохранится внутри этого проекта.";
+"effects.photoImportFailed" = "Не удалось добавить фото";
+"effects.photoUnsupported" = "Этот файл не является поддерживаемым изображением.";
 "effects.customColor" = "Свой цвет";
 "effects.angle" = "Угол";
 "effects.blurStrength" = "Сила размытия";

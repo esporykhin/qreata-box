@@ -52,16 +52,10 @@ public enum BackgroundSpec: Equatable {
         case .blur:
             return .blurPlaceholder
         case .image:
-            guard let raw = state.imageUrl, !raw.isEmpty else {
+            guard let url = BackgroundImageReference.resolve(state.imageUrl, projectURL: projectURL) else {
                 return .solid(.darkDefault)
             }
-            if let url = URL(string: raw), url.scheme != nil {
-                return .image(url)
-            }
-            if raw.hasPrefix("/") {
-                return .image(URL(fileURLWithPath: raw))
-            }
-            return .image(projectURL.appendingPathComponent(raw))
+            return .image(url)
         }
     }
 

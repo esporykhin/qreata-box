@@ -1,12 +1,14 @@
 import AppKit
 import EditModel
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// "Фон" effects-panel card: solid color / gradient / blur / image background type
 /// picker plus its per-type controls. Split out of `EffectsPanelView` — bindings/actions
 /// moved verbatim, only wrapped in the new card styling.
 struct BackgroundSection: View {
     @ObservedObject var viewModel: EditorViewModel
+    @State private var photoError: String?
 
     /// Solid-color presets, verbatim from `apps/web/components/effects-panel.tsx`.
     private static let presetColors = [
@@ -49,6 +51,14 @@ struct BackgroundSection: View {
             }
         }
         .qreataSectionCard()
+        .alert(QreataL10n.tr("effects.photoImportFailed"), isPresented: Binding(
+            get: { photoError != nil },
+            set: { if !$0 { photoError = nil } }
+        )) {
+            Button(QreataL10n.tr("common.ok"), role: .cancel) { photoError = nil }
+        } message: {
+            Text(photoError ?? "")
+        }
     }
 
     private var backgroundTypeBinding: Binding<BackgroundType> {
@@ -121,11 +131,74 @@ struct BackgroundSection: View {
     }
 
     private var imageBackgroundControls: some View {
-        TextField("https://…", text: Binding(
-            get: { viewModel.state.background.imageUrl ?? "" },
-            set: { url in updateBackground { $0.imageUrl = url } }
-        ))
-        .qreataField()
+        VStack(alignment: .leading, spacing: 10) {
+            if let imageURL = BackgroundImageReference.resolve(
+                viewModel.state.background.imageUrl, projectURL: viewModel.projectURL
+            ), imageURL.isFileURL, let image = NSImage(contentsOf: imageURL) {
+                Image(nsImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(maxWidth: .infinity, minHeight: 92, maxHeight: 92)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+                    .overlay(alignment: .bottomLeading) {
+                        Text(imageURL.deletingPathExtension().lastPathComponent)
+                            .font(.system(size: 11, weight: .medium))
+                            .lineLimit(1)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(.black.opacity(0.62))
+                            .clipShape(Capsule())
+                            .padding(8)
+                    }
+
+                HStack(spacing: 8) {
+                    Button(QreataL10n.tr("effects.replacePhoto"), action: choosePhoto)
+                        .buttonStyle(.qreataSecondary)
+                    Button(QreataL10n.tr("effects.removePhoto"), action: removePhoto)
+                        .buttonStyle(.qreataSecondary)
+                }
+            } else {
+                Button(action: choosePhoto) {
+                    Label(QreataL10n.tr("effects.choosePhoto"), systemImage: "photo.badge.plus")
+                }
+                .buttonStyle(.qreataPrimary)
+
+                Text(QreataL10n.tr("effects.photoStoredInProject"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.Light.textMuted)
+            }
+        }
+    }
+
+    private func choosePhoto() {
+        let panel = NSOpenPanel()
+        panel.title = QreataL10n.tr("effects.choosePhoto")
+        panel.prompt = QreataL10n.tr("effects.selectPhoto")
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+
+        guard panel.runModal() == .OK, let sourceURL = panel.url else { return }
+        do {
+            let previous = viewModel.state.background.imageUrl
+            let reference = try BackgroundPhotoStore.importPhoto(from: sourceURL, into: viewModel.projectURL)
+            updateBackground { $0.imageUrl = reference }
+            try? BackgroundPhotoStore.removeManagedPhoto(previous, from: viewModel.projectURL)
+        } catch {
+            photoError = error.localizedDescription
+        }
+    }
+
+    private func removePhoto() {
+        let previous = viewModel.state.background.imageUrl
+        updateBackground { $0.imageUrl = nil }
+        do {
+            try BackgroundPhotoStore.removeManagedPhoto(previous, from: viewModel.projectURL)
+        } catch {
+            photoError = error.localizedDescription
+        }
     }
 
     private func colorSwatch(_ hex: String, selected: Bool, action: @escaping () -> Void) -> some View {
