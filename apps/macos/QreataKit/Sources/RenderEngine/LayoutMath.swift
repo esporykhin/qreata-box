@@ -41,13 +41,16 @@ public enum LayoutMath {
                                 width: max(0, width - 2 * inset),
                                 height: max(0, height - 2 * inset))
 
-        // The editor's 0...48 control is semantic, not a raw pixel value. At 48 the
-        // rounded rectangle must reach its geometric maximum (a capsule for landscape
-        // video, a circle for square video). Resolve against the *inset video rect*, not
-        // the outer canvas, so heavy padding cannot produce a radius larger than the
-        // content itself. Clamp persisted/tampered values at this boundary as well.
-        let radiusFraction = min(1, max(0, CGFloat(state.videoBorderRadius) / 48))
-        let cornerRadius = radiusFraction * max(0, min(videoRect.width, videoRect.height)) / 2
+        // The 0...48 control is a design radius, not a percentage of the frame. Its value
+        // is expressed at a 1080p reference: 36 means roughly 36 output pixels on a 1080p
+        // video, scales to 72 at 4K, and scales down by the same factor in the editor
+        // preview. The previous geometric mapping made 48 equal half the frame height,
+        // turning landscape video into a capsule. Resolve against the inset content so
+        // padding keeps the same visual proportion, and clamp persisted/tampered values.
+        let designRadius = min(48, max(0, CGFloat(state.videoBorderRadius)))
+        let contentScale = max(0, min(videoRect.width, videoRect.height)) / 1080
+        let cornerRadius = min(designRadius * contentScale,
+                               max(0, min(videoRect.width, videoRect.height)) / 2)
 
         let transform = ZoomInterpolation.transform(at: t, regions: state.zoomRegions)
         let zoomScale = CGFloat(transform.scale)
