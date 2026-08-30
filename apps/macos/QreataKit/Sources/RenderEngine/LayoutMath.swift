@@ -30,6 +30,10 @@ public struct FrameLayout: Equatable {
 /// output pixels rather than SwiftUI view points. Padding/corner-radius pixel canon is
 /// fixed here (Plan 4) and the live preview will be reconciled to it in Plan 5.
 public enum LayoutMath {
+    /// At the end of the 0...48 UI range the corner consumes 12% of the inset video's
+    /// short side: clearly visible, but still less than one quarter of capsule geometry.
+    private static let maximumCornerRadiusFraction: CGFloat = 0.12
+
     public static func frameLayout(atSource t: Double, state: EditState,
                                     outputWidth: Int, outputHeight: Int) -> FrameLayout {
         let width = CGFloat(outputWidth)
@@ -41,16 +45,14 @@ public enum LayoutMath {
                                 width: max(0, width - 2 * inset),
                                 height: max(0, height - 2 * inset))
 
-        // The 0...48 control is a design radius, not a percentage of the frame. Its value
-        // is expressed at a 1080p reference: 36 means roughly 36 output pixels on a 1080p
-        // video, scales to 72 at 4K, and scales down by the same factor in the editor
-        // preview. The previous geometric mapping made 48 equal half the frame height,
-        // turning landscape video into a capsule. Resolve against the inset content so
-        // padding keeps the same visual proportion, and clamp persisted/tampered values.
+        // This must remain proportional because the same geometry drives a point-sized
+        // editor preview and pixel-sized 720p/1080p/4K exports. The two previous mappings
+        // were both wrong at opposite extremes: 48 -> 50% produced a capsule, while
+        // 48 -> 4.44% was barely visible. At the maximum, 12% produces an unmistakable
+        // rounded card while staying far away from the 50% capsule limit.
         let designRadius = min(48, max(0, CGFloat(state.videoBorderRadius)))
-        let contentScale = max(0, min(videoRect.width, videoRect.height)) / 1080
-        let cornerRadius = min(designRadius * contentScale,
-                               max(0, min(videoRect.width, videoRect.height)) / 2)
+        let radiusFraction = designRadius / 48 * Self.maximumCornerRadiusFraction
+        let cornerRadius = radiusFraction * max(0, min(videoRect.width, videoRect.height))
 
         let transform = ZoomInterpolation.transform(at: t, regions: state.zoomRegions)
         let zoomScale = CGFloat(transform.scale)
