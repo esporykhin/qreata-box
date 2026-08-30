@@ -30,9 +30,10 @@ public struct FrameLayout: Equatable {
 /// output pixels rather than SwiftUI view points. Padding/corner-radius pixel canon is
 /// fixed here (Plan 4) and the live preview will be reconciled to it in Plan 5.
 public enum LayoutMath {
-    /// At the end of the 0...48 UI range the corner consumes 12% of the inset video's
-    /// short side: clearly visible, but still less than one quarter of capsule geometry.
-    private static let maximumCornerRadiusFraction: CGFloat = 0.12
+    /// At the end of the 0...48 UI range the corner consumes 8% of the inset video's
+    /// short side. With a continuous curve this reads like a macOS window/card rather
+    /// than cutting a conspicuous quarter-circle out of the recording.
+    private static let maximumCornerRadiusFraction: CGFloat = 0.08
 
     public static func frameLayout(atSource t: Double, state: EditState,
                                     outputWidth: Int, outputHeight: Int) -> FrameLayout {
@@ -48,8 +49,8 @@ public enum LayoutMath {
         // This must remain proportional because the same geometry drives a point-sized
         // editor preview and pixel-sized 720p/1080p/4K exports. The two previous mappings
         // were both wrong at opposite extremes: 48 -> 50% produced a capsule, while
-        // 48 -> 4.44% was barely visible. At the maximum, 12% produces an unmistakable
-        // rounded card while staying far away from the 50% capsule limit.
+        // 48 -> 4.44% was barely visible. At the maximum, 8% stays visible while leaving
+        // enough straight edge for a conventional macOS-window silhouette.
         let designRadius = min(48, max(0, CGFloat(state.videoBorderRadius)))
         let radiusFraction = designRadius / 48 * Self.maximumCornerRadiusFraction
         let cornerRadius = radiusFraction * max(0, min(videoRect.width, videoRect.height))

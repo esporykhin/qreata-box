@@ -184,7 +184,7 @@ public struct PreviewPlayerView: View {
             .scaleEffect(layout.zoomScale, anchor: .center)
             .offset(x: layout.zoomOffset.x, y: layout.zoomOffset.y)
             .animation(player.isPlaying ? .linear(duration: 0.08) : nil, value: layout.zoomScale)
-            .clipShape(RoundedRectangle(cornerRadius: layout.cornerRadius))
+            .clipShape(RoundedRectangle(cornerRadius: layout.cornerRadius, style: .continuous))
             .position(x: layout.videoRect.midX, y: layout.videoRect.midY)
     }
 
@@ -471,6 +471,7 @@ struct PlayerLayerView: NSViewRepresentable {
         view.playerLayer.player = player
         view.playerLayer.videoGravity = videoGravity
         view.playerLayer.cornerRadius = cornerRadius
+        view.playerLayer.cornerCurve = .continuous
         view.playerLayer.masksToBounds = cornerRadius > 0
         return view
     }
@@ -481,6 +482,7 @@ struct PlayerLayerView: NSViewRepresentable {
         }
         nsView.playerLayer.videoGravity = videoGravity
         nsView.playerLayer.cornerRadius = cornerRadius
+        nsView.playerLayer.cornerCurve = .continuous
         nsView.playerLayer.masksToBounds = cornerRadius > 0
     }
 }

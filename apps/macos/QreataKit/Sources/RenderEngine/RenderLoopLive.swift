@@ -2,6 +2,7 @@ import AVFoundation
 import CoreImage
 import EditModel
 import Foundation
+import SwiftUI
 
 /// Errors thrown by the offline render loop. `RenderEngine` has no dependency on
 /// `Recorder` (where `FileLog`/`RecordingError` live — see `AudioMixBuilderLive`'s
@@ -382,7 +383,10 @@ struct MaskCache {
 private enum MaskFactory {
     static func roundedRectMask(rect: CGRect, radius: CGFloat) -> CIImage {
         makeMask(extent: rect) { context in
-            let path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+            // Match the editor's native continuous CALayer corner instead of producing
+            // the chopped quarter-circle silhouette of `CGPath(roundedRect:)`.
+            let path = RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .path(in: rect).cgPath
             context.addPath(path)
             context.fillPath()
         }

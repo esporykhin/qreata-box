@@ -40,13 +40,13 @@ final class LayoutMathTests: XCTestCase {
 
     // MARK: - Corner radius
 
-    func test_borderRadius24_isSixPercentOfInsetShortSide() {
+    func test_borderRadius24_isFourPercentOfInsetShortSide() {
         let state = editState(videoBorderRadius: 24)
 
         let layout = LayoutMath.frameLayout(atSource: 0, state: state,
                                              outputWidth: 1920, outputHeight: 1080)
 
-        XCTAssertEqual(layout.cornerRadius, 64.8, accuracy: 0.0001)
+        XCTAssertEqual(layout.cornerRadius, 43.2, accuracy: 0.0001)
     }
 
     func test_borderRadius48_isVisibleButNeverApproachesCapsuleGeometry() {
@@ -54,7 +54,7 @@ final class LayoutMathTests: XCTestCase {
 
         let layout = LayoutMath.frameLayout(atSource: 0, state: state, outputWidth: 1000, outputHeight: 1000)
 
-        XCTAssertEqual(layout.cornerRadius, 120, accuracy: 0.0001)
+        XCTAssertEqual(layout.cornerRadius, 80, accuracy: 0.0001)
         XCTAssertLessThan(layout.cornerRadius, layout.videoRect.height / 4)
     }
 
@@ -65,7 +65,7 @@ final class LayoutMathTests: XCTestCase {
                                              outputWidth: 1920, outputHeight: 1080)
 
         XCTAssertEqual(layout.videoRect, CGRect(x: 270, y: 270, width: 1380, height: 540))
-        XCTAssertEqual(layout.cornerRadius, 64.8, accuracy: 0.0001)
+        XCTAssertEqual(layout.cornerRadius, 43.2, accuracy: 0.0001)
     }
 
     func test_borderRadiusIsClampedToSemanticRange() {
@@ -74,7 +74,7 @@ final class LayoutMathTests: XCTestCase {
         let negative = LayoutMath.frameLayout(atSource: 0,
             state: editState(videoBorderRadius: -10), outputWidth: 1600, outputHeight: 900)
 
-        XCTAssertEqual(oversized.cornerRadius, 108, accuracy: 0.0001)
+        XCTAssertEqual(oversized.cornerRadius, 72, accuracy: 0.0001)
         XCTAssertEqual(negative.cornerRadius, 0, accuracy: 0.0001)
     }
 
