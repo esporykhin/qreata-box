@@ -1,4 +1,5 @@
 import Foundation
+import Recorder
 
 /// The single main window's current screen.
 public enum MainScreen: Equatable {
@@ -93,6 +94,15 @@ public final class MainWindowModel: ObservableObject {
     /// currently visible.
     public func bumpLibraryRefresh() {
         libraryRefreshToken += 1
+    }
+
+    /// Atomically preserves the editor project as the recorder's append target before
+    /// navigation tears the editor view down. Keeping this handoff out of a short-lived
+    /// SwiftUI closure makes the editor → recorder contract directly testable.
+    public func startAddingClip(to projectURL: URL, recorder: RecorderViewModel) {
+        recorder.prepareToAppendClip(to: projectURL)
+        guard recorder.appendTargetProjectURL == projectURL else { return }
+        go(to: .record)
     }
 
     /// Navigates to `screen`, running the relevant teardown hook when leaving `.editor` or

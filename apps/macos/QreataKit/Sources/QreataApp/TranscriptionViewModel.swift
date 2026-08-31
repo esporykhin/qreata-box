@@ -121,6 +121,16 @@ public final class TranscriptionViewModel: ObservableObject {
         start()
     }
 
+    /// Reloads a transcript produced by background Add Clip post-processing without
+    /// restarting recognition for the whole project.
+    public func reloadSavedTranscript() {
+        guard store.hasTranscript(at: projectURL),
+              let saved = try? store.loadTranscript(from: projectURL) else { return }
+        runningTask?.cancel()
+        runningTask = nil
+        phase = .done(loadedOrMigrated(saved))
+    }
+
     /// Test seam: awaits the in-flight transcription task, if any, so a test can observe
     /// `phase` once it's settled. Production code never awaits this — `start()` fires the
     /// task and returns immediately so opening the editor never blocks on transcription.

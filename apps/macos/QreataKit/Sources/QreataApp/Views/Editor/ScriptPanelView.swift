@@ -58,6 +58,11 @@ struct ScriptPanelView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.Light.sidebar)
+        .onReceive(NotificationCenter.default.publisher(for: .qreataTranscriptDidChange)) { note in
+            guard let changedProject = note.object as? URL,
+                  changedProject.standardizedFileURL == editor.projectURL.standardizedFileURL else { return }
+            transcription.reloadSavedTranscript()
+        }
     }
 
     private var header: some View {

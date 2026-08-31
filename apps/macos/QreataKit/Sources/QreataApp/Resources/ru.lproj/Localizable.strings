@@ -96,6 +96,7 @@
 "launcher.readyToAddClip" = "Готово к записи следующего клипа";
 "recording.appendFailedSavedSeparately" = "Не удалось добавить клип в этот проект, но запись сохранена отдельно.";
 "preflight.title" = "Всё готово к записи?";
+"preflight.actionRequired" = "Нужно исправить перед записью";
 "preflight.screen" = "Запись экрана";
 "preflight.source" = "Источник записи";
 "preflight.disk" = "Место на диске";

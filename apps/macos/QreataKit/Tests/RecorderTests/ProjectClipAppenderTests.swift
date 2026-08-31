@@ -1,5 +1,6 @@
 import XCTest
 import EditModel
+import Transcription
 @testable import Recorder
 
 final class ProjectClipAppenderTests: XCTestCase {
@@ -69,6 +70,22 @@ final class ProjectClipAppenderTests: XCTestCase {
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
         XCTAssertEqual(try store.loadManifest(from: target).durationSeconds, 2)
+    }
+
+    func testAppendKeepsExistingTranscriptForPostCommitTakeTranscription() async throws {
+        let target = root.appendingPathComponent("target.qreataproj")
+        let source = root.appendingPathComponent("source.qreataproj")
+        try makeModernProject(at: target, duration: 2, name: "one", cursorTime: 1)
+        try makeModernProject(at: source, duration: 3, name: "two", cursorTime: 0.5)
+        let transcript = Transcript(locale: "ru-RU", segments: [TranscriptSegment(start: 0, end: 1, text: "старое")],
+                                    createdAt: "now", timebase: MicTimebase.sessionMarker)
+        try store.saveTranscript(transcript, to: target)
+
+        let result = try await ProjectClipAppender().appendDetails(sourceProjectURL: source, to: target)
+
+        XCTAssertEqual(result.sessionOffset, 2, accuracy: 0.0001)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: result.takeProjectURL.path))
+        XCTAssertEqual(try store.loadTranscript(from: target), transcript)
     }
 
     private func makeModernProject(at url: URL, duration: Double, name: String, cursorTime: Double,

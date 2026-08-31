@@ -1,4 +1,6 @@
+import AVFoundation
 import XCTest
+import Recorder
 @testable import QreataApp
 
 @MainActor
@@ -58,6 +60,18 @@ final class MainWindowModelTests: XCTestCase {
         XCTAssertEqual(teardownCount, 1)
     }
 
+    func testStartAddingClipPreservesTargetBeforeLeavingEditor() {
+        let model = MainWindowModel()
+        let target = URL(fileURLWithPath: "/tmp/original.qreataproj")
+        let recorder = RecorderViewModel(sessionFactory: { _ in NavigationSessionHandle() })
+        model.go(to: .editor(target))
+
+        model.startAddingClip(to: target, recorder: recorder)
+
+        XCTAssertEqual(model.screen, .record)
+        XCTAssertEqual(recorder.appendTargetProjectURL, target)
+    }
+
     // MARK: - Sidebar screens (.settings/.accounts/.about)
 
     func testNavigatingToSettingsAccountsAboutSwitchesScreen() {
@@ -106,4 +120,18 @@ final class MainWindowModelTests: XCTestCase {
         model.openSettingsAccountsTab()
         XCTAssertEqual(model.screen, .accounts)
     }
+}
+
+@MainActor
+private final class NavigationSessionHandle: SessionHandle {
+    func start(projectURL: URL, dimensions: Dimensions) async throws {}
+    func stop() async throws -> URL { URL(fileURLWithPath: "/tmp/new.qreataproj") }
+    func cancel() async {}
+    func elapsed() -> Double { 0 }
+    func feedCursorMove(t: Double, x: Double, y: Double) {}
+    func feedCursorClick(t: Double, x: Double, y: Double, down: Bool) {}
+    func pause() async {}
+    func resume() async {}
+    var isPaused: Bool { false }
+    var cameraPreviewSession: AVCaptureSession? { nil }
 }

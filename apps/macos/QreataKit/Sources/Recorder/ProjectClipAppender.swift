@@ -14,6 +14,21 @@ public enum ProjectClipAppendError: Error, Equatable {
     case corruptCursor(URL)
 }
 
+/// Immutable description of a committed appended take.  The copied package remains in
+/// the target project so post-processing (notably speech-to-text) never has to race the
+/// best-effort deletion of the standalone source package.
+public struct AppendedProjectClip: Equatable {
+    public let projectURL: URL
+    public let takeProjectURL: URL
+    public let sessionOffset: Double
+
+    public init(projectURL: URL, takeProjectURL: URL, sessionOffset: Double) {
+        self.projectURL = projectURL
+        self.takeProjectURL = takeProjectURL
+        self.sessionOffset = sessionOffset
+    }
+}
+
 /// Transactionally appends one completed modern recording package to another project.
 ///
 /// The source package is first copied into `target/takes/<uuid>`; only after its media is
@@ -24,6 +39,14 @@ public struct ProjectClipAppender {
 
     @discardableResult
     public func append(sourceProjectURL: URL, to targetProjectURL: URL) async throws -> URL {
+        try await appendDetails(sourceProjectURL: sourceProjectURL, to: targetProjectURL).projectURL
+    }
+
+    /// Same append transaction as `append(sourceProjectURL:to:)`, with the location and
+    /// time offset of the copied take for optional post-commit work.  Callers must treat
+    /// the returned result as valid only after this function succeeds.
+    @discardableResult
+    public func appendDetails(sourceProjectURL: URL, to targetProjectURL: URL) async throws -> AppendedProjectClip {
         try Task.checkCancellation()
         guard sourceProjectURL.standardizedFileURL != targetProjectURL.standardizedFileURL else {
             throw ProjectClipAppendError.sameProject
@@ -94,12 +117,12 @@ public struct ProjectClipAppender {
             manifestCommitted = true
             // These files cover only the old microphone timeline and must never be shown
             // after the project duration changed. They are regenerated on editor open.
-            try? store.deleteTranscript(at: targetProjectURL)
             try? fileManager.removeItem(at: targetProjectURL.appendingPathComponent("derived"))
             // Cleanup is deliberately best-effort.  A permission race can leave the source
             // as a harmless duplicate, but must not make a committed target look failed.
             try? fileManager.removeItem(at: sourceProjectURL)
-            return targetProjectURL
+            return AppendedProjectClip(projectURL: targetProjectURL, takeProjectURL: final,
+                                       sessionOffset: target.durationSeconds)
         } catch {
             try? fileManager.removeItem(at: staging)
             if !manifestCommitted {

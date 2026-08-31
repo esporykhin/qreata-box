@@ -134,8 +134,7 @@ struct EditorScreenView: View {
                 model.sheet = .license
                 return
             }
-            recorderViewModel.prepareToAppendClip(to: projectURL)
-            model.go(to: .record)
+            model.startAddingClip(to: projectURL, recorder: recorderViewModel)
         }
     }
 

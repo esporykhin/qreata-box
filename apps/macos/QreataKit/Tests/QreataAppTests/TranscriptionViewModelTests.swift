@@ -153,6 +153,26 @@ final class TranscriptionViewModelTests: XCTestCase {
         XCTAssertNil(engine.capturedURL)
     }
 
+    func testReloadSavedTranscriptPublishesBackgroundAppendResult() throws {
+        let manifest = makeManifest()
+        try store.create(at: dir, manifest: manifest)
+        let old = Transcript(locale: "ru-RU",
+                             segments: [TranscriptSegment(start: 0, end: 1, text: "старое")],
+                             createdAt: "old", timebase: MicTimebase.sessionMarker)
+        try store.saveTranscript(old, to: dir)
+        let vm = TranscriptionViewModel(projectURL: dir, manifest: manifest, store: store,
+                                        engine: FakeTranscriptionEngine())
+        vm.start()
+
+        let merged = Transcript(locale: "ru-RU",
+                                segments: old.segments + [TranscriptSegment(start: 10, end: 11, text: "новое")],
+                                createdAt: "new", timebase: MicTimebase.sessionMarker)
+        try store.saveTranscript(merged, to: dir)
+        vm.reloadSavedTranscript()
+
+        XCTAssertEqual(vm.phase, .done(merged))
+    }
+
     /// A legacy `transcript.json` (written before `Transcript.timebase` existed, so
     /// `timebase == nil`) has its times in raw mic-file time. Loading it must shift it to
     /// session time exactly once and re-save the shifted result, so every later load in

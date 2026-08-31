@@ -113,6 +113,20 @@ final class RecorderViewModelTests: XCTestCase {
         XCTAssertNil(sut.appendTargetProjectURL)
     }
 
+    func testActivePreflightApprovalIsReusedForMatchingConfigurationAndInvalidatedOnStartFailure() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        let now = Date(timeIntervalSince1970: 1_000)
+        sut.rememberActivePreflightApproval(now: now)
+        XCTAssertTrue(sut.hasFreshActivePreflightApproval(now: now.addingTimeInterval(10)))
+
+        fake.startError = RecordingError.writerFailed("failed")
+        await sut.startRecording()
+
+        XCTAssertFalse(sut.hasFreshActivePreflightApproval(now: now.addingTimeInterval(11)))
+    }
+
     func test_addClip_mergeFailurePreservesAndOpensStandaloneTake() async {
         struct MergeError: Error {}
         let tempDir = makeTempDirectory()

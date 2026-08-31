@@ -95,6 +95,7 @@
 "launcher.readyToAddClip" = "Ready to add another clip";
 "recording.appendFailedSavedSeparately" = "The clip could not be added to this project, but the recording was saved separately.";
 "preflight.title" = "Ready to record?";
+"preflight.actionRequired" = "Fix before recording";
 "preflight.screen" = "Screen recording";
 "preflight.source" = "Capture source";
 "preflight.disk" = "Storage";

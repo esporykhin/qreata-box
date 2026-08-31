@@ -1,7 +1,7 @@
 # Qreata macOS — roadmap и статус реализации
 
 Обновлено: **31 августа 2026 года**. Статус сверён с текущей веткой
-`feature/macos-transcription`; полный набор из 830 тестов проходит.
+`feature/macos-transcription`; полный набор из 839 тестов проходит.
 
 Это канонический исполняемый roadmap продукта. Исходные пользовательские сигналы,
 аргументация приоритетов и конкурентный анализ находятся в
@@ -56,6 +56,10 @@ DOCX рядом с исследованием — архивный экспор�
   recovery и продолжения после смерти/hang ScreenCaptureKit stream.
 - [x] ✅ Pause/resume и restart работают; «Добавить клип» пишет безопасный отдельный take,
   после Stop транзакционно добавляет его в текущий проект и сохраняет первый клип при ошибке.
+  Handoff editor → recorder атомарно фиксирует target до демонтажа editor view;
+  prepare/append/success пишутся в диагностический лог. Микрофон нового take
+  транскрибируется в фоне, а сегменты и words добавляются в общий transcript со сдвигом
+  session time; ошибка STT не откатывает уже сохранённое медиа.
 
 Ключевая реализация: [Recorder](../apps/macos/QreataKit/Sources/Recorder),
 [SessionHandleLive](../apps/macos/QreataKit/Sources/QreataApp/SessionHandleLive.swift),
@@ -65,7 +69,10 @@ DOCX рядом с исследованием — архивный экспор�
 
 - [x] ✅ Есть статическая проверка Screen/Mic/Camera permissions с переходом в System Settings.
 - [x] ✅ Активный preflight запускает production capture stack на временном проекте и
-  проверяет реальные frames/audio buffers/writers выбранных устройств.
+  проверяет реальные frames/audio buffers/writers выбранных устройств. Успешная
+  проверка не показывает modal и автоматически продолжает запись; результат кэшируется
+  на 15 минут только для точной конфигурации и выбранных устройств. Modal показывается
+  только при проблеме и скрывает зелёные строки.
 - [ ] 🟡 Live meters mic/system audio есть в recording HUD; до старта показывается факт
   получения buffers, но не полноценная шкала уровней.
 - [x] ✅ Проверяются свободное место и расчётный резерв до открытия writers; состояние

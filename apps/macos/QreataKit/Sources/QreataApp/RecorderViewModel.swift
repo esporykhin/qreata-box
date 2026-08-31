@@ -149,6 +149,7 @@ public final class RecorderViewModel: ObservableObject {
     /// "Add clip". Capture still writes into a fresh crash-recoverable package; only a
     /// successfully finalized take is merged into this project by `stopRecording()`.
     @Published public private(set) var appendTargetProjectURL: URL?
+    private var preflightApprovalCache = RecordingPreflightApprovalCache()
     /// Set alongside `phase = .error(...)`; `nil` whenever `phase` isn't `.error`.
     @Published public private(set) var lastErrorKind: RecordingErrorKind?
     /// Set after a successful `stopRecording()` when the recording finished with a non-fatal
@@ -268,8 +269,26 @@ public final class RecorderViewModel: ObservableObject {
                 projectDirectory: URL = RecorderViewModel.defaultProjectDirectory,
                 settings: AppSettings = AppSettings(),
                 appendProject: @escaping (URL, URL) async throws -> URL = { source, target in
-                    try await ProjectClipAppender().append(sourceProjectURL: source,
-                                                           to: target)
+                    let appended = try await ProjectClipAppender().appendDetails(sourceProjectURL: source,
+                                                                                   to: target)
+                    // Opening the editor must not wait for a potentially cold Whisper
+                    // model. Media is already committed; speech post-processing continues
+                    // in the background and tells the open script panel to reload on disk.
+                    Task {
+                        do {
+                            let merged = try await AppendedClipTranscription().transcribeAndMerge(appended)
+                            FileLog.log("RecorderViewModel.appendTranscript: merged=\(merged) target=\(target.path)")
+                            if merged {
+                                NotificationCenter.default.post(name: .qreataTranscriptDidChange,
+                                                                object: appended.projectURL)
+                            }
+                        } catch {
+                            // A failed optional speech pass must never turn a successful
+                            // Add Clip into an apparent recording loss.
+                            FileLog.log("RecorderViewModel.appendTranscript: deferred after failure: \(error)")
+                        }
+                    }
+                    return appended.projectURL
                 },
                 now: @escaping () -> Date = Date.init) {
         self.sessionFactory = sessionFactory
@@ -292,12 +311,34 @@ public final class RecorderViewModel: ObservableObject {
     public func prepareToAppendClip(to projectURL: URL) {
         guard case .idle = phase else { return }
         appendTargetProjectURL = projectURL
+        FileLog.log("RecorderViewModel.prepareToAppendClip: target=\(projectURL.path)")
     }
 
     /// Cancels the editor-to-recorder handoff before capture starts.
     public func cancelAppendPreparation() {
         guard session == nil else { return }
+        if let appendTargetProjectURL {
+            FileLog.log("RecorderViewModel.cancelAppendPreparation: target=\(appendTargetProjectURL.path)")
+        }
         appendTargetProjectURL = nil
+    }
+
+    public func hasFreshActivePreflightApproval(now: Date = Date()) -> Bool {
+        preflightApprovalCache.isFresh(for: currentPreflightFingerprint, now: now)
+    }
+
+    public func rememberActivePreflightApproval(now: Date = Date()) {
+        preflightApprovalCache.approve(currentPreflightFingerprint, at: now)
+    }
+
+    public func invalidateActivePreflightApproval() {
+        preflightApprovalCache.invalidate()
+    }
+
+    private var currentPreflightFingerprint: RecordingPreflightFingerprint {
+        RecordingPreflightFingerprint(configuration: currentRecordingConfiguration,
+                                      cameraID: selectedCameraID,
+                                      microphoneID: selectedMicID)
     }
 
     /// Creates `~/Movies/Qreata/<yyyyMMdd-HHmmss>.qreataproj`, starts the session, and
@@ -362,6 +403,7 @@ public final class RecorderViewModel: ObservableObject {
             // shown too late.
         } catch {
             session = nil
+            invalidateActivePreflightApproval()
             await preRecordingRollback?()
             fail(with: error)
         }
@@ -399,8 +441,10 @@ public final class RecorderViewModel: ObservableObject {
             let capturedURL = try await session.stop()
             let url: URL
             if let target = appendTargetProjectURL {
+                FileLog.log("RecorderViewModel.stopRecording: appending source=\(capturedURL.path) target=\(target.path)")
                 do {
                     url = try await appendProject(capturedURL, target)
+                    FileLog.log("RecorderViewModel.stopRecording: append succeeded target=\(url.path)")
                 } catch {
                     // Never discard a successfully finalized take merely because the
                     // merge failed. Open it as a standalone project and tell the user

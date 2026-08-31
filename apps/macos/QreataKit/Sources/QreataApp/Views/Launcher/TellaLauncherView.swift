@@ -339,14 +339,22 @@ struct TellaLauncherView: View {
             ownApplicationBundleIdentifier: Bundle.main.bundleIdentifier,
             includeFocusReminder: AppSettings().focusReminderEnabled
         )
-        preflightReport = report
+        preflightReport = nil
         activePreflightReport = nil
-        guard report.canRecord else { return }
+        guard report.canRecord else {
+            preflightReport = report
+            return
+        }
+
+        if viewModel.hasFreshActivePreflightApproval() {
+            beginRecordingWithCountdown()
+            return
+        }
 
         isActivePreflightRunning = true
         let restorePreview = viewModel.cameraPreviewEnabled && viewModel.cameraEnabled
         if restorePreview { selfPreview.releaseForRecording() }
-        activePreflightReport = await ActiveRecordingPreflightLive.run(
+        let activeReport = await ActiveRecordingPreflightLive.run(
             configuration: viewModel.currentRecordingConfiguration,
             cameraID: viewModel.selectedCameraID,
             micID: viewModel.selectedMicID
@@ -355,6 +363,13 @@ struct TellaLauncherView: View {
             selfPreview.start(deviceID: viewModel.selectedCameraID, phase: viewModel.phase)
         }
         isActivePreflightRunning = false
+        if activeReport.canRecord {
+            viewModel.rememberActivePreflightApproval()
+            beginRecordingWithCountdown()
+        } else {
+            activePreflightReport = activeReport
+            preflightReport = report
+        }
     }
 
     private func preflightOverlay(_ report: RecordingPreflightReport) -> some View {
@@ -365,7 +380,7 @@ struct TellaLauncherView: View {
 
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text(QreataL10n.tr("preflight.title"))
+                    Text(QreataL10n.tr("preflight.actionRequired"))
                         .font(.system(size: 17, weight: .bold))
                     Spacer()
                     Button { preflightReport = nil } label: {
@@ -378,7 +393,7 @@ struct TellaLauncherView: View {
 
                 ScrollView {
                     LazyVStack(spacing: 6) {
-                        ForEach(report.items) { item in
+                        ForEach(report.items.filter { $0.status != .ready }) { item in
                             preflightRow(item)
                         }
                         activePreflightSection
@@ -433,7 +448,7 @@ struct TellaLauncherView: View {
             .background(Theme.Light.background)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         } else if let activePreflightReport {
-            ForEach(activePreflightReport.items) { item in
+            ForEach(activePreflightReport.items.filter { $0.status != .ready }) { item in
                 HStack(spacing: 10) {
                     Image(systemName: activePreflightIcon(item.status))
                         .foregroundStyle(activePreflightColor(item.status))
