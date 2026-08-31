@@ -1,4 +1,5 @@
 import AVFoundation
+import EditModel
 import XCTest
 import Recorder
 @testable import QreataApp
@@ -70,6 +71,32 @@ final class MainWindowModelTests: XCTestCase {
 
         XCTAssertEqual(model.screen, .record)
         XCTAssertEqual(recorder.appendTargetProjectURL, target)
+    }
+
+    func testStartReplacingTakePreservesTargetAndRangeBeforeLeavingEditor() {
+        let model = MainWindowModel()
+        let target = URL(fileURLWithPath: "/tmp/original.qreataproj")
+        let recorder = RecorderViewModel(sessionFactory: { _ in NavigationSessionHandle() })
+        model.go(to: .editor(target))
+        let range = TimeRange(start: 2, end: 4)
+
+        model.startReplacingTake(in: target, sourceRange: range, recorder: recorder)
+
+        XCTAssertEqual(model.screen, .record)
+        XCTAssertEqual(recorder.replaceTakePreparation,
+                       RecorderViewModel.ReplaceTakePreparation(projectURL: target, sourceRange: range))
+    }
+
+    func testStartReplacingTakeRejectsInvalidRangeAndStaysInEditor() {
+        let model = MainWindowModel()
+        let target = URL(fileURLWithPath: "/tmp/original.qreataproj")
+        let recorder = RecorderViewModel(sessionFactory: { _ in NavigationSessionHandle() })
+        model.go(to: .editor(target))
+
+        model.startReplacingTake(in: target, sourceRange: TimeRange(start: 3, end: 3.25), recorder: recorder)
+
+        XCTAssertEqual(model.screen, .editor(target))
+        XCTAssertNil(recorder.replaceTakePreparation)
     }
 
     // MARK: - Sidebar screens (.settings/.accounts/.about)

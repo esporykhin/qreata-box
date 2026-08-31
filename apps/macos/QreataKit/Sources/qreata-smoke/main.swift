@@ -273,6 +273,39 @@ func runSyncCheck(_ args: [String]) async throws {
     let store = ProjectStore()
     let manifest = try store.loadManifest(from: projectURL)
 
+    // Modern recordings use independently sealed chunks. Do not compare their first
+    // chunk against the top-level duration (which produced false DESYNC reports for
+    // every recording longer than the five-second rotation window).
+    if let mediaTracks = manifest.mediaTracks, !mediaTracks.isEmpty {
+        var chunkDurations: [String: Double?] = [:]
+        for track in mediaTracks {
+            for chunk in track.chunks where chunk.state == .sealed {
+                chunkDurations[chunk.relativePath] = await probeDuration(
+                    at: projectURL.appendingPathComponent(chunk.relativePath))
+            }
+        }
+        let rows = SyncCheck.chunkRows(manifest: manifest, fileDurations: chunkDurations)
+        print("Chunk timeline: \(rows.count) sealed chunk(s)")
+        var anyDesync = false
+        for row in rows {
+            let status = row.exceedsMediaDuration ? "DESYNC" : "OK"
+            let sessionRange = String(format: "[%.3f, %.3f]", row.sessionStart, row.sessionEnd)
+            let mediaDuration = String(format: "%.3fs", row.mediaDuration)
+            print("\(row.role.rawValue) \(row.relativePath): session=\(sessionRange) media=\(mediaDuration) \(status)")
+            anyDesync = anyDesync || row.exceedsMediaDuration
+        }
+        for coverage in SyncCheck.trackCoverageRows(manifest: manifest) {
+            let status = coverage.hasCoverageFailure ? "GAP" : "OK"
+            let sessionRange = String(format: "[%.3f, %.3f]", coverage.firstStart, coverage.lastEnd)
+            let maximumGap = String(format: "%.3fs", coverage.maximumGap)
+            print("\(coverage.role.rawValue) coverage: \(sessionRange) maxGap=\(maximumGap) \(status)")
+            anyDesync = anyDesync || coverage.hasCoverageFailure
+        }
+        print(anyDesync ? "VERDICT: desync detected in chunk timeline." : "VERDICT: OK — every sealed chunk fits its declared session span.")
+        if anyDesync { throw SmokeError.usage("sync-check detected chunk desync") }
+        return
+    }
+
     var fileDurations: [String: Double?] = [:]
     for file in [manifest.screenFile, manifest.cameraFile, manifest.micFile].compactMap({ $0 }) {
         let url = store.mediaURL(in: projectURL, file: file)

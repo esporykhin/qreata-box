@@ -105,7 +105,7 @@ struct MainWindowView: View {
     /// Closing an append flow returns to the project it came from; closing an ordinary
     /// new-recording flow returns to the library.
     private func closeRecorder() {
-        if let target = recorderViewModel.appendTargetProjectURL {
+        if let target = recorderViewModel.preparedEditorProjectURL {
             recorderViewModel.cancelAppendPreparation()
             model.go(to: .editor(target))
         } else {

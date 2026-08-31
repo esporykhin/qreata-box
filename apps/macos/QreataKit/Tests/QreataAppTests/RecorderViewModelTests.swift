@@ -156,6 +156,118 @@ final class RecorderViewModelTests: XCTestCase {
         XCTAssertEqual(sut.phase, .idle)
     }
 
+    func test_replaceTake_stopUsesPreparedRangeReturnsTargetAndClearsPreparation() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        let target = tempDir.appendingPathComponent("original.qreataproj")
+        let range = TimeRange(start: 2, end: 3)
+        var received: (URL, URL, TimeRange)?
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir,
+                                    replaceProject: { source, destination, sourceRange in
+            received = (source, destination, sourceRange)
+            return destination
+        })
+        sut.prepareToReplaceTake(in: target, sourceRange: range)
+
+        await sut.startRecording()
+        let result = await sut.stopRecording()
+
+        XCTAssertEqual(received?.0, fake.stopURL)
+        XCTAssertEqual(received?.1, target)
+        XCTAssertEqual(received?.2, range)
+        XCTAssertEqual(result, target)
+        XCTAssertEqual(sut.lastProjectURL, target)
+        XCTAssertNil(sut.replaceTakePreparation)
+        XCTAssertNil(sut.appendTargetProjectURL)
+    }
+
+    func test_replaceTake_failurePreservesStandaloneAndClearsPreparation() async {
+        struct ReplaceError: Error {}
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir,
+                                    replaceProject: { _, _, _ in throw ReplaceError() })
+        sut.prepareToReplaceTake(in: tempDir.appendingPathComponent("original.qreataproj"),
+                                 sourceRange: TimeRange(start: 2, end: 3))
+
+        await sut.startRecording()
+        let result = await sut.stopRecording()
+
+        XCTAssertEqual(result, fake.stopURL)
+        XCTAssertEqual(sut.lastProjectURL, fake.stopURL)
+        XCTAssertEqual(sut.phase, .idle)
+        XCTAssertNotNil(sut.lastRecordingWarning)
+        XCTAssertNil(sut.replaceTakePreparation)
+    }
+
+    func test_cancelRecordingClearsReplaceTakePreparation() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        sut.prepareToReplaceTake(in: tempDir.appendingPathComponent("original.qreataproj"),
+                                 sourceRange: TimeRange(start: 2, end: 3))
+
+        await sut.startRecording()
+        await sut.cancelRecording()
+
+        XCTAssertTrue(fake.cancelCalled)
+        XCTAssertNil(sut.replaceTakePreparation)
+        XCTAssertEqual(sut.phase, .idle)
+    }
+
+    func test_restartDuringReplaceTakeCancelsTemporaryTakeAndRearmsSamePreparation() async {
+        let tempDir = makeTempDirectory()
+        let target = tempDir.appendingPathComponent("original.qreataproj")
+        let range = TimeRange(start: 2, end: 3)
+        var fakes: [FakeSessionHandle] = []
+        var received: (URL, URL, TimeRange)?
+        let sut = RecorderViewModel(sessionFactory: { _ in
+            let fake = FakeSessionHandle()
+            fakes.append(fake)
+            return fake
+        }, projectDirectory: tempDir, replaceProject: { source, destination, sourceRange in
+            received = (source, destination, sourceRange)
+            return destination
+        })
+        let preparation = RecorderViewModel.ReplaceTakePreparation(projectURL: target, sourceRange: range)
+        sut.prepareToReplaceTake(in: target, sourceRange: range)
+
+        await sut.startRecording()
+        await sut.restartRecording()
+
+        XCTAssertEqual(fakes.count, 2)
+        XCTAssertTrue(fakes[0].cancelCalled)
+        XCTAssertEqual(sut.replaceTakePreparation, preparation)
+        guard case .recording = sut.phase else { return XCTFail("replacement was not re-armed") }
+
+        let result = await sut.stopRecording()
+        XCTAssertEqual(received?.0, fakes[1].stopURL)
+        XCTAssertEqual(received?.1, target)
+        XCTAssertEqual(received?.2, range)
+        XCTAssertEqual(result, target)
+    }
+
+    func test_replaceTakeAutoStopStopsAndOpensEditor() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        fake.elapsedValue = 0.5
+        let target = tempDir.appendingPathComponent("original.qreataproj")
+        var opened: URL?
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir,
+                                    replaceProject: { _, destination, _ in destination },
+                                    replacementSleep: { _ in })
+        sut.openEditorAfterStop = { opened = $0 }
+        sut.prepareToReplaceTake(in: target, sourceRange: TimeRange(start: 2, end: 2.5))
+
+        await sut.startRecording()
+        for _ in 0..<4 { await Task.yield() }
+
+        XCTAssertEqual(opened, target)
+        XCTAssertEqual(sut.lastProjectURL, target)
+        XCTAssertNil(sut.replaceTakePreparation)
+        XCTAssertEqual(sut.phase, .idle)
+    }
+
     func test_startRecording_whenScreenPermissionDenied_movesToErrorPhaseWithPermissionKindAndSettingsMessage() async {
         let tempDir = makeTempDirectory()
         let fake = FakeSessionHandle()

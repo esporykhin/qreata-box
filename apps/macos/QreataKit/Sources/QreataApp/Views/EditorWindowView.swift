@@ -65,6 +65,8 @@ public struct EditorWindowView: View {
     /// Selected segment — shared between `TimelineView` (tap-to-select, delete-key
     /// shortcut) and the transport row's «Удалить» button.
     @State private var selectedSegmentID: String?
+    /// Shift-drag selection on the ruler for Replace Take, expressed in edited time.
+    @State private var selectedReplaceRange: TimeRange?
     /// Timeline zoom factor (1–4), driven by the transport row's slider.
     @State private var timelineScale: CGFloat = 1
     /// `false` hides the right script panel; the preview's own toggle button reopens it.
@@ -169,13 +171,31 @@ public struct EditorWindowView: View {
             }
 
             TransportBar(viewModel: viewModel, player: player,
-                        selectedSegmentID: $selectedSegmentID, timelineScale: $timelineScale)
+                        selectedSegmentID: $selectedSegmentID,
+                        selectedReplaceRange: $selectedReplaceRange,
+                        canReplaceSelection: resolvedReplaceSelection != nil,
+                        onReplaceSelection: replaceSelectedTake,
+                        timelineScale: $timelineScale)
 
             TimelineView(viewModel: viewModel, player: player, transcription: transcriptionViewModel,
                         micSampleReader: micSampleReader,
-                        selectedSegmentID: $selectedSegmentID, timelineScale: $timelineScale)
+                        selectedSegmentID: $selectedSegmentID,
+                        selectedReplaceRange: $selectedReplaceRange,
+                        timelineScale: $timelineScale)
         }
         .background(Theme.Light.background)
+    }
+
+    private var resolvedReplaceSelection: ReplaceTakeSelection? {
+        guard let selectedReplaceRange else { return nil }
+        return ReplaceTakeSelectionResolver.resolve(editedRange: selectedReplaceRange,
+                                                    segments: viewModel.state.segments)
+    }
+
+    private func replaceSelectedTake() {
+        guard let selection = resolvedReplaceSelection else { return }
+        player.pause()
+        model.editorOnReplaceTake(selection.sourceRange)
     }
 
     private var scriptPanelToggle: some View {

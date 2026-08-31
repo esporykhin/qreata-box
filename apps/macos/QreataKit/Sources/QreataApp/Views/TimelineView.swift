@@ -1,3 +1,4 @@
+import AppKit
 import EditModel
 import SwiftUI
 import Transcription
@@ -28,6 +29,8 @@ public struct TimelineView: View {
     /// Selected segment — owned by `EditorWindowView` (not local `@State`) since the
     /// transport row's «Удалить» button, a sibling view, also reads/acts on it.
     @Binding var selectedSegmentID: String?
+    /// Shift-dragged Replace Take interval in edited timeline time.
+    @Binding var selectedReplaceRange: TimeRange?
     /// Timeline zoom factor (1–4), owned by `EditorWindowView` and driven by the
     /// transport row's zoom slider — multiplies `TimelineGeometry`'s width so tracks can
     /// scroll past the visible viewport instead of always fitting it exactly.
@@ -43,6 +46,8 @@ public struct TimelineView: View {
     /// `isCreatingZoomDrag` half of that state machine.
     @State private var wasPlayingBeforeRulerScrub = false
     @State private var isScrubbingRuler = false
+    @State private var isSelectingReplaceRange = false
+    @State private var replaceRangeAnchor: Double?
 
     private static let rulerHeight: CGFloat = 16
     private static let rowSpacing: CGFloat = 8
@@ -55,12 +60,15 @@ public struct TimelineView: View {
 
     public init(viewModel: EditorViewModel, player: PlayerController, transcription: TranscriptionViewModel,
                 micSampleReader: MicSampleReaderLive,
-                selectedSegmentID: Binding<String?>, timelineScale: Binding<CGFloat>) {
+                selectedSegmentID: Binding<String?>,
+                selectedReplaceRange: Binding<TimeRange?> = .constant(nil),
+                timelineScale: Binding<CGFloat>) {
         self.viewModel = viewModel
         self.player = player
         self.transcription = transcription
         self.micSampleReader = micSampleReader
         _selectedSegmentID = selectedSegmentID
+        _selectedReplaceRange = selectedReplaceRange
         _timelineScale = timelineScale
     }
 
@@ -152,7 +160,13 @@ public struct TimelineView: View {
     /// Whether `WordTokenLane` should be mounted — only once transcription has actually
     /// produced a `Transcript` to lay chips out from.
     private var doneTranscript: Transcript? {
-        if case .done(let transcript) = transcription.phase { return transcript }
+        if case .done(let transcript) = transcription.phase {
+            return Transcript(locale: transcript.locale,
+                              segments: TranscriptMapper.visibleSourceSegments(
+                                transcript, segments: viewModel.state.segments),
+                              createdAt: transcript.createdAt,
+                              timebase: transcript.timebase)
+        }
         return nil
     }
 
@@ -201,6 +215,7 @@ public struct TimelineView: View {
         let geometry = TimelineGeometry(editedDuration: viewModel.editedDuration, width: width)
         let totalHeight = totalTracksHeight
         return ZStack(alignment: .topLeading) {
+            replaceSelectionOverlay(geometry: geometry, height: totalHeight)
             VStack(alignment: .leading, spacing: Self.rowSpacing) {
                 ruler(geometry: geometry)
                 if hasMicTrack, let micURL {
@@ -217,6 +232,20 @@ public struct TimelineView: View {
         }
         .frame(width: width, height: totalHeight, alignment: .topLeading)
         .coordinateSpace(name: Self.trackCoordinateSpace)
+    }
+
+    @ViewBuilder
+    private func replaceSelectionOverlay(geometry: TimelineGeometry, height: CGFloat) -> some View {
+        if let range = selectedReplaceRange {
+            let startX = geometry.x(forEdited: range.start)
+            let endX = geometry.x(forEdited: range.end)
+            Rectangle()
+                .fill(Theme.accent.opacity(0.16))
+                .overlay(Rectangle().stroke(Theme.accent.opacity(0.8), lineWidth: 1))
+                .frame(width: max(endX - startX, 1), height: height)
+                .position(x: (startX + endX) / 2, y: height / 2)
+                .allowsHitTesting(false)
+        }
     }
 
     // MARK: - Ruler
@@ -303,6 +332,18 @@ public struct TimelineView: View {
     private func rulerScrubGesture(geometry: TimelineGeometry) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.trackCoordinateSpace))
             .onChanged { value in
+                if isSelectingReplaceRange || (!isScrubbingRuler && NSEvent.modifierFlags.contains(.shift)) {
+                    if !isSelectingReplaceRange {
+                        isSelectingReplaceRange = true
+                        replaceRangeAnchor = geometry.editedTime(forX: value.startLocation.x)
+                        wasPlayingBeforeRulerScrub = player.isPlaying
+                        if player.isPlaying { player.pause() }
+                    }
+                    let anchor = replaceRangeAnchor ?? geometry.editedTime(forX: value.startLocation.x)
+                    let current = geometry.editedTime(forX: value.location.x)
+                    selectedReplaceRange = TimeRange(start: min(anchor, current), end: max(anchor, current))
+                    return
+                }
                 if !isScrubbingRuler {
                     isScrubbingRuler = true
                     wasPlayingBeforeRulerScrub = player.isPlaying
@@ -311,6 +352,16 @@ public struct TimelineView: View {
                 player.seek(toEdited: geometry.editedTime(forX: value.location.x), precise: false)
             }
             .onEnded { value in
+                if isSelectingReplaceRange {
+                    let anchor = replaceRangeAnchor ?? geometry.editedTime(forX: value.startLocation.x)
+                    let current = geometry.editedTime(forX: value.location.x)
+                    let range = TimeRange(start: min(anchor, current), end: max(anchor, current))
+                    selectedReplaceRange = range.end - range.start >= Timeline.minSegmentLength ? range : nil
+                    isSelectingReplaceRange = false
+                    replaceRangeAnchor = nil
+                    if wasPlayingBeforeRulerScrub { player.play() }
+                    return
+                }
                 player.seek(toEdited: geometry.editedTime(forX: value.location.x), precise: true)
                 isScrubbingRuler = false
                 if wasPlayingBeforeRulerScrub { player.play() }

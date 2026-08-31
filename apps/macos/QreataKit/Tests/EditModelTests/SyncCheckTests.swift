@@ -7,6 +7,44 @@ import XCTest
 /// relative to the session, that the timeline's mapped range for it runs past the actual
 /// camera.mp4 duration.
 final class SyncCheckTests: XCTestCase {
+    func testModernChunkRowsRejectMissingFilesAndShortMedia() {
+        var manifest = ProjectManifest.standard(duration: 10, width: 100, height: 100, fps: 30,
+                                                hasCamera: false, hasMic: false, hasCursor: false,
+                                                now: "now")
+        manifest.mediaTracks = [MediaTrackDescriptor(role: .screen, chunks: [
+            MediaChunkDescriptor(relativePath: "a.mp4", sequence: 0, sessionStart: 0,
+                                 sessionEnd: 5, mediaDuration: 5, state: .sealed),
+            MediaChunkDescriptor(relativePath: "b.mp4", sequence: 1, sessionStart: 5,
+                                 sessionEnd: 10, mediaDuration: 5, state: .sealed)
+        ])]
+
+        let rows = SyncCheck.chunkRows(manifest: manifest, fileDurations: ["a.mp4": 5, "b.mp4": nil])
+
+        XCTAssertFalse(rows[0].exceedsMediaDuration)
+        XCTAssertTrue(rows[0].fileReadable)
+        XCTAssertTrue(rows[1].exceedsMediaDuration)
+        XCTAssertFalse(rows[1].fileReadable)
+    }
+
+    func testModernCoverageRejectsInternalGapAndAcceptsContinuousChunks() {
+        var manifest = ProjectManifest.standard(duration: 10, width: 100, height: 100, fps: 30,
+                                                hasCamera: false, hasMic: false, hasCursor: false,
+                                                now: "now")
+        manifest.mediaTracks = [MediaTrackDescriptor(role: .screen, chunks: [
+            MediaChunkDescriptor(relativePath: "a.mp4", sequence: 0, sessionStart: -0.1,
+                                 sessionEnd: 4, mediaDuration: 4.1, state: .sealed),
+            MediaChunkDescriptor(relativePath: "b.mp4", sequence: 1, sessionStart: 5,
+                                 sessionEnd: 10.1, mediaDuration: 5.1, state: .sealed)
+        ])]
+        var coverage = SyncCheck.trackCoverageRows(manifest: manifest)
+        XCTAssertEqual(coverage.first?.maximumGap ?? 0, 1, accuracy: 0.0001)
+        XCTAssertEqual(coverage.first?.hasCoverageFailure, true)
+
+        manifest.mediaTracks?[0].chunks[1].sessionStart = 4.05
+        coverage = SyncCheck.trackCoverageRows(manifest: manifest)
+        XCTAssertEqual(coverage.first?.hasCoverageFailure, false)
+    }
+
     private func realManifest() -> ProjectManifest {
         ProjectManifest(version: 1, createdAt: "2026-08-12T08:11:11Z",
                         screenFile: "screen.mp4", cameraFile: "camera.mp4", micFile: "mic.m4a",

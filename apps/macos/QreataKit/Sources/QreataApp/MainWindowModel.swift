@@ -1,4 +1,5 @@
 import Foundation
+import EditModel
 import Recorder
 
 /// The single main window's current screen.
@@ -68,6 +69,8 @@ public final class MainWindowModel: ObservableObject {
     /// Starts the normal recorder flow with the current project as an append target.
     /// Published editor context owns the concrete closure; the top bar only invokes it.
     public var editorOnAddClip: () -> Void = {}
+    /// Starts Replace Take for a validated source-time interval selected by the editor.
+    public var editorOnReplaceTake: (TimeRange) -> Void = { _ in }
 
     /// DEBUG ONLY — set by `AppDelegate`'s `--panels-open` launch argument so
     /// `EditorScreenView` opens the next `.editor` navigation with a contextual panel
@@ -102,6 +105,18 @@ public final class MainWindowModel: ObservableObject {
     public func startAddingClip(to projectURL: URL, recorder: RecorderViewModel) {
         recorder.prepareToAppendClip(to: projectURL)
         guard recorder.appendTargetProjectURL == projectURL else { return }
+        go(to: .record)
+    }
+
+    public func startReplacingTake(in projectURL: URL, sourceRange: TimeRange,
+                                   recorder: RecorderViewModel) {
+        guard sourceRange.start.isFinite, sourceRange.end.isFinite,
+              sourceRange.start >= 0,
+              sourceRange.end > sourceRange.start,
+              sourceRange.end - sourceRange.start >= Timeline.minSegmentLength else { return }
+        recorder.prepareToReplaceTake(in: projectURL, sourceRange: sourceRange)
+        guard recorder.replaceTakePreparation
+            == RecorderViewModel.ReplaceTakePreparation(projectURL: projectURL, sourceRange: sourceRange) else { return }
         go(to: .record)
     }
 

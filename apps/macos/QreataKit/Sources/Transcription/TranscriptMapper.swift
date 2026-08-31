@@ -14,6 +14,33 @@ import Foundation
 /// this way will show up twice in the transcript panel, once per surviving location —
 /// preferable to silently dropping one half or merging non-adjacent edited times.
 public enum TranscriptMapper {
+    /// Keeps source-time coordinates (needed by word cuts/seeking), but filters and orders
+    /// transcript content by the current edited segment order. This makes an append-only
+    /// Replace Take appear at the position it replaced while the superseded words vanish.
+    public static func visibleSourceSegments(_ transcript: Transcript,
+                                             segments: [EditSegment]) -> [TranscriptSegment] {
+        segments.flatMap { editSegment in
+            transcript.segments.compactMap { transcriptSegment in
+                let overlapStart = max(transcriptSegment.start, editSegment.start)
+                let overlapEnd = min(transcriptSegment.end, editSegment.end)
+                guard overlapStart < overlapEnd else { return nil }
+
+                if let words = transcriptSegment.words, !words.isEmpty {
+                    let visibleWords = words.filter { word in
+                        let midpoint = (word.start + word.end) / 2
+                        return midpoint >= editSegment.start && midpoint < editSegment.end
+                    }
+                    guard let first = visibleWords.first, let last = visibleWords.last else { return nil }
+                    return TranscriptSegment(start: first.start, end: last.end,
+                                             text: visibleWords.map(\.text).joined(separator: " "),
+                                             words: visibleWords)
+                }
+                return TranscriptSegment(start: overlapStart, end: overlapEnd,
+                                         text: transcriptSegment.text)
+            }
+        }
+    }
+
     public static func editedSegments(_ transcript: Transcript, segments: [EditSegment]) -> [TranscriptSegment] {
         var result: [TranscriptSegment] = []
         for segment in transcript.segments {

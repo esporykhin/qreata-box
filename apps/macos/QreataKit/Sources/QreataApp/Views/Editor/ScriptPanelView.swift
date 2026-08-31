@@ -116,13 +116,21 @@ struct ScriptPanelView: View {
             }
 
         case .done(let transcript):
-            doneContent(transcript)
+            doneContent(visibleTranscript(transcript))
 
         case .failed(let message):
             Text(message)
                 .font(.caption)
                 .foregroundStyle(Theme.danger)
         }
+    }
+
+    private func visibleTranscript(_ transcript: Transcript) -> Transcript {
+        Transcript(locale: transcript.locale,
+                   segments: TranscriptMapper.visibleSourceSegments(transcript,
+                                                                    segments: editor.state.segments),
+                   createdAt: transcript.createdAt,
+                   timebase: transcript.timebase)
     }
 
     private func doneContent(_ transcript: Transcript) -> some View {

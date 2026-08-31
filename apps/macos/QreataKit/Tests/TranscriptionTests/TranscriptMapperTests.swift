@@ -3,6 +3,27 @@ import EditModel
 @testable import Transcription
 
 final class TranscriptMapperTests: XCTestCase {
+    func testVisibleSourceSegmentsFollowEditOrderAndHideReplacedWords() {
+        let transcript = Transcript(locale: "en-US", segments: [
+            TranscriptSegment(start: 0, end: 2, text: "old", words: [
+                TranscriptWord(start: 0.2, end: 0.5, text: "old")
+            ]),
+            TranscriptSegment(start: 10, end: 12, text: "new take", words: [
+                TranscriptWord(start: 10.1, end: 10.4, text: "new"),
+                TranscriptWord(start: 10.5, end: 10.9, text: "take")
+            ]),
+            TranscriptSegment(start: 3, end: 4, text: "after")
+        ], createdAt: "now", timebase: MicTimebase.sessionMarker)
+        let edit = [EditSegment(id: "replacement", start: 10, end: 12),
+                    EditSegment(id: "after", start: 3, end: 4)]
+
+        let result = TranscriptMapper.visibleSourceSegments(transcript, segments: edit)
+
+        XCTAssertEqual(result.map(\.text), ["new take", "after"])
+        XCTAssertEqual(result.first?.start, 10.1)
+        XCTAssertEqual(result.first?.words?.count, 2)
+    }
+
     func makeTranscript(_ segments: [(Double, Double, String)]) -> Transcript {
         Transcript(locale: "ru-RU",
                   segments: segments.map { TranscriptSegment(start: $0.0, end: $0.1, text: $0.2) },

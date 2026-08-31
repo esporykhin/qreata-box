@@ -88,6 +88,30 @@ final class ProjectClipAppenderTests: XCTestCase {
         XCTAssertEqual(try store.loadTranscript(from: target), transcript)
     }
 
+    func testEditTransformFailureRollsBackCopiedTakeAndLeavesProjectsUntouched() async throws {
+        let target = root.appendingPathComponent("target.qreataproj")
+        let source = root.appendingPathComponent("source.qreataproj")
+        try makeModernProject(at: target, duration: 2, name: "one", cursorTime: 1)
+        try makeModernProject(at: source, duration: 1, name: "two", cursorTime: 0)
+        let oldManifest = try store.loadManifest(from: target)
+        let oldEdit = try store.loadEditState(from: target)
+
+        do {
+            _ = try await ProjectClipAppender().appendDetails(
+                sourceProjectURL: source, to: target,
+                editStateTransform: { _, _, _ in throw TransformFailure() })
+            XCTFail("expected transform failure")
+        } catch is TransformFailure {
+            // expected
+        }
+
+        XCTAssertEqual(try store.loadManifest(from: target), oldManifest)
+        XCTAssertEqual(try store.loadEditState(from: target), oldEdit)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+        let takes = target.appendingPathComponent("takes")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: takes.path), [])
+    }
+
     private func makeModernProject(at url: URL, duration: Double, name: String, cursorTime: Double,
                                    width: Int = 100) throws {
         let file = "screen-\(name).mp4"
@@ -101,4 +125,6 @@ final class ProjectClipAppenderTests: XCTestCase {
         try store.saveCursorTimeline(CursorTimeline(events: [CursorEvent(t: cursorTime, x: 0.5, y: 0.5, type: .down)]),
                                      to: url)
     }
+
+    private struct TransformFailure: Error {}
 }

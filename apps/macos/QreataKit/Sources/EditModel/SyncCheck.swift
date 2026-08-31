@@ -75,9 +75,75 @@ public struct SyncCheckTrackRow: Equatable {
     }
 }
 
+/// Validation row for the crash-safe chunk timeline. Unlike the legacy single-file
+/// check, each sealed chunk is compared with its own declared session span.
+public struct SyncCheckChunkRow: Equatable {
+    public let role: MediaTrackRole
+    public let relativePath: String
+    public let sessionStart: Double
+    public let sessionEnd: Double
+    public let mediaDuration: Double
+    public let fileReadable: Bool
+    public let exceedsMediaDuration: Bool
+
+    public init(role: MediaTrackRole, chunk: MediaChunkDescriptor, actualDuration: Double?) {
+        self.role = role
+        self.relativePath = chunk.relativePath
+        self.sessionStart = chunk.sessionStart
+        self.sessionEnd = chunk.sessionEnd
+        self.mediaDuration = actualDuration ?? chunk.mediaDuration
+        self.fileReadable = actualDuration != nil
+        self.exceedsMediaDuration = actualDuration.map {
+            $0 + SyncCheck.chunkTolerance < chunk.sessionEnd - chunk.sessionStart
+        } ?? true
+    }
+}
+
+/// Coverage of one modern role across the visible session. Per-file duration checks do
+/// not detect a missing chunk between two otherwise valid files, so acceptance needs both.
+public struct SyncCheckTrackCoverageRow: Equatable {
+    public let role: MediaTrackRole
+    public let firstStart: Double
+    public let lastEnd: Double
+    public let maximumGap: Double
+    public let hasCoverageFailure: Bool
+}
+
 /// Builds `sync-check`'s per-track report rows from a project's manifest and each track's
 /// actual (probed) file duration.
 public enum SyncCheck {
+    public static let chunkTolerance = 0.25
+
+    public static func chunkRows(manifest: ProjectManifest,
+                                 fileDurations: [String: Double?]) -> [SyncCheckChunkRow] {
+        (manifest.mediaTracks ?? []).flatMap { track in
+            track.chunks.filter { $0.state == .sealed }.map { chunk in
+                SyncCheckChunkRow(role: track.role, chunk: chunk,
+                                  actualDuration: fileDurations[chunk.relativePath].flatMap { $0 })
+            }
+        }
+    }
+
+    public static func trackCoverageRows(manifest: ProjectManifest,
+                                         tolerance: Double = chunkTolerance) -> [SyncCheckTrackCoverageRow] {
+        (manifest.mediaTracks ?? []).compactMap { track in
+            let chunks = track.chunks.filter { $0.state == .sealed }.sorted { $0.sessionStart < $1.sessionStart }
+            guard let first = chunks.first else { return nil }
+            var coveredEnd = first.sessionEnd
+            var maximumGap = 0.0
+            for chunk in chunks.dropFirst() {
+                maximumGap = max(maximumGap, chunk.sessionStart - coveredEnd)
+                coveredEnd = max(coveredEnd, chunk.sessionEnd)
+            }
+            let failed = first.sessionStart > tolerance
+                || coveredEnd + tolerance < manifest.durationSeconds
+                || maximumGap > tolerance
+            return SyncCheckTrackCoverageRow(role: track.role, firstStart: first.sessionStart,
+                                             lastEnd: coveredEnd, maximumGap: maximumGap,
+                                             hasCoverageFailure: failed)
+        }
+    }
+
     /// - Parameter fileDurations: actual on-disk duration (seconds) for each present
     ///   track file, keyed by the manifest's own filename (`"screen.mp4"`, `"camera.mp4"`,
     ///   `"mic.m4a"`) — `nil`/absent means unreadable or not probed.

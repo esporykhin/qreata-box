@@ -1,3 +1,4 @@
+import EditModel
 import SwiftUI
 
 /// Transport row, docked directly above `TimelineView`: playback transport (back-to-
@@ -11,6 +12,9 @@ struct TransportBar: View {
     @ObservedObject var viewModel: EditorViewModel
     @ObservedObject var player: PlayerController
     @Binding var selectedSegmentID: String?
+    @Binding var selectedReplaceRange: TimeRange?
+    let canReplaceSelection: Bool
+    let onReplaceSelection: () -> Void
     @Binding var timelineScale: CGFloat
 
     private static let speeds: [Float] = [1.0, 1.25, 1.5, 2.0]
@@ -27,6 +31,7 @@ struct TransportBar: View {
             timeReadout
             Spacer(minLength: Theme.Spacing.sm)
             splitDeleteControls
+            replaceControls
             Spacer(minLength: Theme.Spacing.sm)
             zoomSlider
         }
@@ -36,6 +41,36 @@ struct TransportBar: View {
         .background(Theme.Light.surface)
         .overlay(alignment: .top) {
             Rectangle().fill(Theme.Light.line).frame(height: 1)
+        }
+    }
+
+    @ViewBuilder
+    private var replaceControls: some View {
+        if let range = selectedReplaceRange {
+            HStack(spacing: 6) {
+                Text("\(formatTime(range.start))–\(formatTime(range.end))")
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(canReplaceSelection ? Theme.Light.textPrimary : Theme.danger)
+                Button(QreataL10n.tr("transport.replaceTake"), action: onReplaceSelection)
+                    .buttonStyle(.qreataCompact)
+                    .disabled(!canReplaceSelection)
+                    .help(canReplaceSelection
+                          ? QreataL10n.tr("transport.replaceTakeHint")
+                          : QreataL10n.tr("transport.replaceTakeCrossesCut"))
+                Button {
+                    selectedReplaceRange = nil
+                } label: {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(CircularSecondaryButtonStyle(diameter: 24))
+                .help(QreataL10n.tr("transport.clearSelection"))
+            }
+        } else {
+            Text(QreataL10n.tr("transport.replaceTakeSelectHint"))
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Theme.Light.textMuted)
+                .lineLimit(1)
+                .help(QreataL10n.tr("transport.replaceTakeSelectHint"))
         }
     }
 

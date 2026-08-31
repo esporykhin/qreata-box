@@ -1,7 +1,7 @@
 # Qreata macOS — roadmap и статус реализации
 
 Обновлено: **31 августа 2026 года**. Статус сверён с текущей веткой
-`feature/macos-transcription`; полный набор из 839 тестов проходит.
+`feature/macos-transcription`; полный набор из 859 тестов проходит.
 
 Это канонический исполняемый roadmap продукта. Исходные пользовательские сигналы,
 аргументация приоритетов и конкурентный анализ находятся в
@@ -23,14 +23,15 @@ DOCX рядом с исследованием — архивный экспор�
 
 Пока P0 не принят по критериям ниже, новые декоративные эффекты не приоритетны.
 
-1. **Доказать длительную запись:** автоматизированный soak-профиль и реальная часовая
-   4K-сессия с отчётом по drift, dropped frames, памяти, температуре и восстановлению.
+1. **Доказать длительную запись:** harness готов; diagnostic 60s корректно
+   выявил разрывы дорожек и два `SCStream -3821` при ~1 GB свободного места.
+   Повторить clean 60s и часовую 4K-сессию после освобождения минимум 10 GB.
 2. **Вернуть и закончить экспорт исходных дорожек:** screen, camera, mic и system audio;
    текущий незавершённый вариант сохранён в `stash@{0}`, но не входит в продукт.
 3. **Доделать meters до старта:** отдельные понятные уровни mic и system audio вместо
    только факта получения buffers.
-4. После этого — **Replace Take**, главная дифференцирующая фича из
-   [исследования](./research/MACOS_SCREEN_RECORDER_USER_RESEARCH_RU.md#research-replace-take).
+4. **Replace Take реализован**; следующий шаг — live-приёмка на реальной речи после
+   успешного 4K soak.
 
 ---
 
@@ -110,7 +111,9 @@ DOCX рядом с исследованием — архивный экспор�
   завершения реального приложения во время записи ещё не оформлен как повторяемый acceptance.
 - [ ] 🟡 Stale/disconnected дорожка определяется политикой за две секунды; нужны live-тесты
   физического отключения mic/camera и пропажи system audio.
-- [ ] ⬜ Часовая 4K-запись без audio drift на поддерживаемом Apple Silicon не доказана.
+- [ ] 🟡 Часовая 4K-запись не принята. Harness и chunk-aware drift/gap gate готовы;
+  [60s diagnostic завершился FAIL](./acceptance/2026-08-31-4k-60s-failed.md) из-за разрывов на
+  машине с критически малым свободным местом.
 - [ ] 🟡 Window capture построен на точном SCK window filter; отдельный визуальный тест
   перекрывающего окна не зафиксирован.
 - [ ] ⬜ Все четыре исходные дорожки нельзя экспортировать отдельно из UI.
@@ -137,13 +140,21 @@ DOCX рядом с исследованием — архивный экспор�
 - [ ] ⬜ Noise reduction, normalization и loudness target отсутствуют.
 - [ ] ⬜ Canvas presets 16:9, 9:16, 1:1 и custom отсутствуют.
 - [ ] ⬜ GIF export и social presets отсутствуют.
-- [ ] ⬜ Replace Take выбранного диапазона отсутствует.
+- [x] ✅ Replace Take: `Shift` + drag выделяет непрерывный диапазон; «Перезаписать»
+  пишет crash-safe временный take, автоматически останавливается по session-time и
+  транзакционно заменяет screen/camera/mic/system audio/cursor в edit timeline. Новый mic
+  транскрибируется в фоне; старые слова скрываются edit segments. Короткий дубль не
+  меняет проект; длинный ровно обрезается, поэтому общая edited duration сохраняется.
+  Проверка: [core](../apps/macos/QreataKit/Tests/RecorderTests/ProjectTakeReplacerTests.swift),
+  [handoff/lifecycle](../apps/macos/QreataKit/Tests/QreataAppTests/RecorderViewModelTests.swift),
+  [selection](../apps/macos/QreataKit/Tests/EditModelTests/ReplaceTakeSelectionTests.swift).
 
 ### Acceptance P1
 
 - [ ] ⬜ Зафиксированный 3-минутный demo нельзя гарантированно закончить без внешнего editor.
 - [ ] ⬜ Нет одной команды для отключения всех автоматических эффектов.
-- [ ] ⬜ Replace Take ещё не существует, поэтому loudness/cursor continuity не проверены.
+- [ ] 🟡 Replace Take сохраняет cursor/audio timeline по модели и тестам; нужна live-приёмка
+  громкости и перехода курсора на реальном дубле.
 - [ ] ⬜ Caption timing нельзя править как отдельные объекты непосредственно на timeline.
 
 ---

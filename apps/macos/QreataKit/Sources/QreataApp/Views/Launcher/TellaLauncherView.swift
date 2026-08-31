@@ -205,9 +205,13 @@ struct TellaLauncherView: View {
     private var statusText: String {
         switch viewModel.phase {
         case .idle:
-            viewModel.appendTargetProjectURL == nil
-                ? QreataL10n.tr("launcher.ready")
-                : QreataL10n.tr("launcher.readyToAddClip")
+            if viewModel.replaceTakePreparation != nil {
+                QreataL10n.tr("launcher.readyToReplaceTake")
+            } else if viewModel.appendTargetProjectURL != nil {
+                QreataL10n.tr("launcher.readyToAddClip")
+            } else {
+                QreataL10n.tr("launcher.ready")
+            }
         case .preparing: QreataL10n.tr("launcher.preparing")
         case .recording: QreataL10n.tr("launcher.recording")
         case .error: QreataL10n.tr("launcher.error")

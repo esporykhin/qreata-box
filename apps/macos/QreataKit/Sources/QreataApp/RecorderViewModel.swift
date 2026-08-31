@@ -87,6 +87,15 @@ public enum LauncherSettingsSection: Equatable {
 /// and delegates the actual capture work to an injected `SessionHandle`.
 @MainActor
 public final class RecorderViewModel: ObservableObject {
+    public struct ReplaceTakePreparation: Equatable {
+        public let projectURL: URL
+        public let sourceRange: TimeRange
+
+        public init(projectURL: URL, sourceRange: TimeRange) {
+            self.projectURL = projectURL
+            self.sourceRange = sourceRange
+        }
+    }
     @Published public var phase: RecorderPhase = .idle
     @Published public var preset: QualityPreset = .p1080
     @Published public var cameraEnabled = true
@@ -149,6 +158,9 @@ public final class RecorderViewModel: ObservableObject {
     /// "Add clip". Capture still writes into a fresh crash-recoverable package; only a
     /// successfully finalized take is merged into this project by `stopRecording()`.
     @Published public private(set) var appendTargetProjectURL: URL?
+    /// Non-nil when the next temporary recording must replace a selected source interval
+    /// in an existing project instead of becoming a standalone project or appended clip.
+    @Published public private(set) var replaceTakePreparation: ReplaceTakePreparation?
     private var preflightApprovalCache = RecordingPreflightApprovalCache()
     /// Set alongside `phase = .error(...)`; `nil` whenever `phase` isn't `.error`.
     @Published public private(set) var lastErrorKind: RecordingErrorKind?
@@ -226,6 +238,8 @@ public final class RecorderViewModel: ObservableObject {
 
     private let sessionFactory: (RecordingConfiguration) throws -> SessionHandle
     private let appendProject: (URL, URL) async throws -> URL
+    private let replaceProject: (URL, URL, TimeRange) async throws -> URL
+    private let replacementSleep: (UInt64) async throws -> Void
     private let settings: AppSettings
     /// Where the NEXT recording will land. Settable so the settings window can repoint it
     /// after the user picks a new "Папка записей" — `AppDelegate` is the only writer, and
@@ -237,6 +251,7 @@ public final class RecorderViewModel: ObservableObject {
     public var projectDirectory: URL
     private let now: () -> Date
     private var session: SessionHandle?
+    private var replacementAutoStopTask: Task<Void, Never>?
 
     private static let launcherShapeDefaultsKey = "launcherSelfViewShape"
     private static let launcherSizeDefaultsKey = "launcherSelfViewSize"
@@ -290,9 +305,31 @@ public final class RecorderViewModel: ObservableObject {
                     }
                     return appended.projectURL
                 },
+                replaceProject: @escaping (URL, URL, TimeRange) async throws -> URL = { source, target, range in
+                    let replaced = try await ProjectTakeReplacer().replaceDetails(
+                        sourceProjectURL: source, to: target, replacingSessionRange: range)
+                    Task {
+                        do {
+                            let merged = try await AppendedClipTranscription().transcribeAndMerge(replaced.appendedClip)
+                            FileLog.log("RecorderViewModel.replaceTranscript: merged=\(merged) target=\(target.path)")
+                            if merged {
+                                NotificationCenter.default.post(name: .qreataTranscriptDidChange,
+                                                                object: replaced.appendedClip.projectURL)
+                            }
+                        } catch {
+                            FileLog.log("RecorderViewModel.replaceTranscript: deferred after failure: \(error)")
+                        }
+                    }
+                    return replaced.appendedClip.projectURL
+                },
+                replacementSleep: @escaping (UInt64) async throws -> Void = { nanoseconds in
+                    try await Task.sleep(nanoseconds: nanoseconds)
+                },
                 now: @escaping () -> Date = Date.init) {
         self.sessionFactory = sessionFactory
         self.appendProject = appendProject
+        self.replaceProject = replaceProject
+        self.replacementSleep = replacementSleep
         self.projectDirectory = projectDirectory
         self.settings = settings
         let storedCaptureTarget = settings.captureTarget
@@ -310,8 +347,22 @@ public final class RecorderViewModel: ObservableObject {
     /// preparation-only: the user still sees the normal source/device/preflight screen.
     public func prepareToAppendClip(to projectURL: URL) {
         guard case .idle = phase else { return }
+        replaceTakePreparation = nil
         appendTargetProjectURL = projectURL
         FileLog.log("RecorderViewModel.prepareToAppendClip: target=\(projectURL.path)")
+    }
+
+    public func prepareToReplaceTake(in projectURL: URL, sourceRange: TimeRange) {
+        guard case .idle = phase,
+              sourceRange.start.isFinite, sourceRange.end.isFinite,
+              sourceRange.end - sourceRange.start >= Timeline.minSegmentLength else { return }
+        appendTargetProjectURL = nil
+        replaceTakePreparation = ReplaceTakePreparation(projectURL: projectURL, sourceRange: sourceRange)
+        FileLog.log("RecorderViewModel.prepareToReplaceTake: target=\(projectURL.path) range=\(sourceRange.start)...\(sourceRange.end)")
+    }
+
+    public var preparedEditorProjectURL: URL? {
+        replaceTakePreparation?.projectURL ?? appendTargetProjectURL
     }
 
     /// Cancels the editor-to-recorder handoff before capture starts.
@@ -320,7 +371,11 @@ public final class RecorderViewModel: ObservableObject {
         if let appendTargetProjectURL {
             FileLog.log("RecorderViewModel.cancelAppendPreparation: target=\(appendTargetProjectURL.path)")
         }
+        if let replacement = replaceTakePreparation {
+            FileLog.log("RecorderViewModel.cancelReplacePreparation: target=\(replacement.projectURL.path)")
+        }
         appendTargetProjectURL = nil
+        replaceTakePreparation = nil
     }
 
     public func hasFreshActivePreflightApproval(now: Date = Date()) -> Bool {
@@ -393,6 +448,7 @@ public final class RecorderViewModel: ObservableObject {
             isPaused = false
             phase = .recording(started: now())
             recordingHUDPresenter?(true)
+            armReplacementAutoStopIfNeeded()
             let totalMillis = (CACurrentMediaTime() - clickedAt) * 1000
             FileLog.log(String(format: "RecorderViewModel.startRecording: \"Записать\" to live session in %.0fms", totalMillis))
             // Deliberately NOT calling `cameraPreviewPresenter?(handle.cameraPreviewSession)`
@@ -426,6 +482,7 @@ public final class RecorderViewModel: ObservableObject {
     /// Stops the active session and returns the finished project's URL. Returns `nil`
     /// (without touching `phase`/`lastProjectURL`) if nothing was recording.
     public func stopRecording() async -> URL? {
+        cancelReplacementAutoStop()
         guard let session else { return nil }
         self.session = nil
         captureHealth = nil
@@ -440,7 +497,22 @@ public final class RecorderViewModel: ObservableObject {
         do {
             let capturedURL = try await session.stop()
             let url: URL
-            if let target = appendTargetProjectURL {
+            if let replacement = replaceTakePreparation {
+                FileLog.log("RecorderViewModel.stopRecording: replacing source=\(capturedURL.path) target=\(replacement.projectURL.path)")
+                do {
+                    url = try await replaceProject(capturedURL, replacement.projectURL, replacement.sourceRange)
+                    FileLog.log("RecorderViewModel.stopRecording: replacement succeeded target=\(url.path)")
+                } catch {
+                    replaceTakePreparation = nil
+                    lastProjectURL = capturedURL
+                    lastErrorKind = nil
+                    lastRecordingWarning = QreataL10n.tr("recording.replaceFailedSavedSeparately")
+                    isPaused = false
+                    phase = .idle
+                    FileLog.log("RecorderViewModel.stopRecording: replacement failed, preserved standalone take: \(error)")
+                    return capturedURL
+                }
+            } else if let target = appendTargetProjectURL {
                 FileLog.log("RecorderViewModel.stopRecording: appending source=\(capturedURL.path) target=\(target.path)")
                 do {
                     url = try await appendProject(capturedURL, target)
@@ -462,6 +534,7 @@ public final class RecorderViewModel: ObservableObject {
                 url = capturedURL
             }
             appendTargetProjectURL = nil
+            replaceTakePreparation = nil
             lastProjectURL = url
             lastErrorKind = nil
             lastRecordingWarning = session.lastRecordingWarning
@@ -479,9 +552,11 @@ public final class RecorderViewModel: ObservableObject {
 
     /// Discards the active session without producing a project.
     public func cancelRecording() async {
+        cancelReplacementAutoStop()
         guard let session else {
             cameraPreviewEnabled = false
             appendTargetProjectURL = nil
+            replaceTakePreparation = nil
             phase = .idle
             return
         }
@@ -494,6 +569,7 @@ public final class RecorderViewModel: ObservableObject {
         recordingHUDPresenter?(false)
         await session.cancel()
         appendTargetProjectURL = nil
+        replaceTakePreparation = nil
         lastErrorKind = nil
         lastRecordingWarning = nil
         isPaused = false
@@ -520,6 +596,17 @@ public final class RecorderViewModel: ObservableObject {
     /// if the new attempt fails or the app crashes. With no active session this simply
     /// starts a recording.
     public func restartRecording() async {
+        // A Replace Take recording is intentionally different: its in-progress package is
+        // only a temporary attempt at the selected range. Restart means "discard this
+        // attempt and try the same replacement again", never silently commit a partial
+        // take into the editor. `cancelRecording()` clears handoff state by design, so keep
+        // the immutable preparation and re-arm it immediately before starting fresh.
+        if session != nil, let replacement = replaceTakePreparation {
+            await cancelRecording()
+            replaceTakePreparation = replacement
+            await startRecording()
+            return
+        }
         if session != nil, await stopRecording() == nil { return }
         await startRecording()
     }
@@ -597,8 +684,41 @@ public final class RecorderViewModel: ObservableObject {
     /// Sets `lastErrorKind` and `phase` together so they can never disagree about whether
     /// the current `.error` is a screen-recording permission problem.
     private func fail(with error: Error) {
+        cancelReplacementAutoStop()
         lastErrorKind = errorKind(for: error)
         phase = .error(errorMessage(for: error))
+    }
+
+    private func armReplacementAutoStopIfNeeded() {
+        cancelReplacementAutoStop()
+        guard let replacement = replaceTakePreparation else { return }
+        let seconds = replacement.sourceRange.end - replacement.sourceRange.start
+        let sleep = replacementSleep
+        replacementAutoStopTask = Task { [weak self] in
+            // Use the session clock rather than one wall-clock deadline. A paused take
+            // must still contain the full selected duration; otherwise the core correctly
+            // rejects it as too short and the user unexpectedly gets a standalone clip.
+            while let self, !Task.isCancelled {
+                let remaining = seconds - self.currentElapsed()
+                guard remaining > 0 else { break }
+                let nanoseconds = UInt64(min(max(remaining, 0.05) * 1_000_000_000,
+                                             Double(UInt64.max)))
+                do {
+                    try await sleep(nanoseconds)
+                } catch {
+                    return
+                }
+            }
+            guard !Task.isCancelled, let self else { return }
+            if let projectURL = await self.stopRecording() {
+                self.openEditorAfterStop?(projectURL)
+            }
+        }
+    }
+
+    private func cancelReplacementAutoStop() {
+        replacementAutoStopTask?.cancel()
+        replacementAutoStopTask = nil
     }
 
     /// Only the screen-permission case is classified as `.permission` — a denied camera/mic

@@ -115,6 +115,7 @@ struct EditorScreenView: View {
             player = controller
             installTeardown(viewModel: vm, player: controller)
             installAddClipAction()
+            installReplaceTakeAction()
         } catch {
             loadErrorMessage = QreataL10n.format("editor.openFailed", error.localizedDescription)
         }
@@ -138,6 +139,18 @@ struct EditorScreenView: View {
         }
     }
 
+    private func installReplaceTakeAction() {
+        model.editorOnReplaceTake = { [weak model, weak recorderViewModel] sourceRange in
+            guard let model, let recorderViewModel else { return }
+            guard licenseController.gateAllowed() else {
+                model.sheet = .license
+                return
+            }
+            model.startReplacingTake(in: projectURL, sourceRange: sourceRange,
+                                     recorder: recorderViewModel)
+        }
+    }
+
     /// Clears `model.editorTeardown` on disappear, once `model.go(to:)` has already run
     /// it while leaving `.editor` — a re-navigation into a different (or the same)
     /// project since then has already replaced the hook with its own, which must not be
@@ -148,5 +161,6 @@ struct EditorScreenView: View {
         }
         model.editorTeardown = nil
         model.editorOnAddClip = {}
+        model.editorOnReplaceTake = { _ in }
     }
 }

@@ -35,6 +35,12 @@ public struct AppendedProjectClip: Equatable {
 /// in place are the target sidecars atomically replaced.  The source is removed last, so a
 /// failed capture/import never damages the already editable target take.
 public struct ProjectClipAppender {
+    /// Computes the target `edit.json` that should be committed alongside an appended
+    /// take.  The transform runs before the manifest commit point, so a thrown validation
+    /// error leaves both packages untouched.  It receives the source-time offset where
+    /// the take will be placed and its recorded duration.
+    public typealias EditStateTransform = (EditState, Double, Double) throws -> EditState
+
     public init() {}
 
     @discardableResult
@@ -47,6 +53,16 @@ public struct ProjectClipAppender {
     /// the returned result as valid only after this function succeeds.
     @discardableResult
     public func appendDetails(sourceProjectURL: URL, to targetProjectURL: URL) async throws -> AppendedProjectClip {
+        try await appendDetails(sourceProjectURL: sourceProjectURL, to: targetProjectURL,
+                                editStateTransform: Self.appendingEditState)
+    }
+
+    /// Appends media with a caller-supplied edit-state transform in the same filesystem
+    /// transaction.  This is the primitive used by Replace Take: media remains append-only
+    /// while the ordered edit segments choose where the newly appended take is played.
+    @discardableResult
+    public func appendDetails(sourceProjectURL: URL, to targetProjectURL: URL,
+                              editStateTransform: @escaping EditStateTransform) async throws -> AppendedProjectClip {
         try Task.checkCancellation()
         guard sourceProjectURL.standardizedFileURL != targetProjectURL.standardizedFileURL else {
             throw ProjectClipAppendError.sameProject
@@ -95,10 +111,7 @@ public struct ProjectClipAppender {
                 merged.cursorFile = "cursor.json"
             }
 
-            var edit = targetState
-            edit.segments.append(EditSegment(id: "clip-\(id)", start: target.durationSeconds,
-                                             end: target.durationSeconds + source.durationSeconds))
-            edit.updatedAt = ISO8601DateFormatter().string(from: Date())
+            let edit = try editStateTransform(targetState, target.durationSeconds, source.durationSeconds)
             let cursor = CursorTimeline(events: (targetCursor.events + sourceCursor.events.map {
                 CursorEvent(t: $0.t + target.durationSeconds, x: $0.x, y: $0.y, type: $0.type)
             }).sorted { $0.t < $1.t })
@@ -138,6 +151,15 @@ public struct ProjectClipAppender {
             }
             throw error
         }
+    }
+
+    private static func appendingEditState(_ state: EditState, offset: Double,
+                                           duration: Double) -> EditState {
+        var next = state
+        next.segments.append(EditSegment(id: "clip-\(UUID().uuidString.lowercased())", start: offset,
+                                         end: offset + duration))
+        next.updatedAt = ISO8601DateFormatter().string(from: Date())
+        return next
     }
 
     private func cursorTimeline(in projectURL: URL, manifest: ProjectManifest) throws -> CursorTimeline {

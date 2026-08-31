@@ -94,7 +94,9 @@
 "sidebar.about" = "О программе";
 "launcher.ready" = "Готово к записи";
 "launcher.readyToAddClip" = "Готово к записи следующего клипа";
+"launcher.readyToReplaceTake" = "Готово к перезаписи фрагмента";
 "recording.appendFailedSavedSeparately" = "Не удалось добавить клип в этот проект, но запись сохранена отдельно.";
+"recording.replaceFailedSavedSeparately" = "Не удалось заменить фрагмент, но новая запись сохранена отдельно.";
 "preflight.title" = "Всё готово к записи?";
 "preflight.actionRequired" = "Нужно исправить перед записью";
 "preflight.screen" = "Запись экрана";
@@ -187,6 +189,10 @@
 "transport.speed" = "Скорость воспроизведения";
 "transport.split" = "Разделить";
 "transport.delete" = "Удалить";
+"transport.replaceTake" = "Перезаписать";
+"transport.replaceTakeHint" = "Записать новый take вместо выделенного фрагмента";
+"transport.replaceTakeCrossesCut" = "Диапазон не должен пересекать монтажный разрез";
+"transport.clearSelection" = "Снять выделение";
 "launcher.openSettings" = "Открыть настройки";
 "library.noRecordings" = "Записей пока нет";
 "library.openLibrary" = "Открыть библиотеку";
@@ -357,3 +363,4 @@
 "effects.zoomOverlap" = "Зумы не могут пересекаться";
 "about.appMenu" = "О программе Qreata";
 "settings.menu" = "Настройки…";
+"transport.replaceTakeSelectHint" = "Shift + перетащите по таймлайну для перезаписи";

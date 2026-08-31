@@ -93,7 +93,9 @@
 "sidebar.about" = "About";
 "launcher.ready" = "Ready to record";
 "launcher.readyToAddClip" = "Ready to add another clip";
+"launcher.readyToReplaceTake" = "Ready to rerecord the selected fragment";
 "recording.appendFailedSavedSeparately" = "The clip could not be added to this project, but the recording was saved separately.";
+"recording.replaceFailedSavedSeparately" = "The fragment could not be replaced, but the new recording was saved separately.";
 "preflight.title" = "Ready to record?";
 "preflight.actionRequired" = "Fix before recording";
 "preflight.screen" = "Screen recording";
@@ -186,6 +188,10 @@
 "transport.speed" = "Playback speed";
 "transport.split" = "Split";
 "transport.delete" = "Delete";
+"transport.replaceTake" = "Rerecord";
+"transport.replaceTakeHint" = "Record a new take for the selected fragment";
+"transport.replaceTakeCrossesCut" = "The selection cannot cross an edit cut";
+"transport.clearSelection" = "Clear selection";
 "launcher.openSettings" = "Open settings";
 "library.noRecordings" = "No recordings yet";
 "library.openLibrary" = "Open library";
@@ -356,3 +362,4 @@
 "effects.zoomOverlap" = "Zooms can't overlap";
 "about.appMenu" = "About Qreata";
 "settings.menu" = "Settings…";
+"transport.replaceTakeSelectHint" = "Shift-drag on the timeline to rerecord";
