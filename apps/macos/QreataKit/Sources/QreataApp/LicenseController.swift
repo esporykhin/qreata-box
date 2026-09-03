@@ -10,11 +10,19 @@ public final class LicenseController: ObservableObject {
     @Published public private(set) var state: LicenseState
 
     private let store: LicenseStore
+    private let activationClient: LicenseActivationClient
 
     /// Test/DI entry point — pass a `LicenseStore` pointed at a temp directory with a
     /// runtime-generated keypair.
     public init(store: LicenseStore) {
         self.store = store
+        self.activationClient = LicenseActivationClient()
+        self.state = store.currentState()
+    }
+
+    init(store: LicenseStore, activationClient: LicenseActivationClient) {
+        self.store = store
+        self.activationClient = activationClient
         self.state = store.currentState()
     }
 
@@ -48,8 +56,27 @@ public final class LicenseController: ObservableObject {
         }
     }
 
+    public func activateOnline(key: String) async -> String? {
+        do {
+            let deviceID = DeviceIdentity.current()
+            let receipt = try await activationClient.activate(key: key, deviceID: deviceID)
+            _ = try store.activate(key: key, receipt: receipt, deviceID: deviceID)
+            refresh()
+            return nil
+        } catch let error as LicenseActivationClientError {
+            return Self.message(for: error)
+        } catch let error as LicenseError {
+            return Self.message(for: error)
+        } catch {
+            return QreataL10n.tr("license.activationUnavailable")
+        }
+    }
+
     /// Removes the stored license key and refreshes `state` back to trial/expired.
     public func deactivate() {
+        let key = store.storedKey()
+        let deviceID = DeviceIdentity.current()
+        if let key { Task { await activationClient.deactivate(key: key, deviceID: deviceID) } }
         try? store.deactivate()
         refresh()
     }
@@ -95,8 +122,17 @@ public final class LicenseController: ObservableObject {
             return QreataL10n.tr("license.invalidKey")
         case .badSignature:
             return QreataL10n.tr("license.invalidSignature")
-        case .wrongProduct, .unsupportedVersion:
+        case .wrongProduct, .unsupportedVersion, .wrongDevice, .activationRequired:
             return QreataL10n.tr("license.wrongVersion")
+        }
+    }
+
+    private static func message(for error: LicenseActivationClientError) -> String {
+        switch error {
+        case .invalidResponse:
+            return QreataL10n.tr("license.activationUnavailable")
+        case .rejected(let message):
+            return message
         }
     }
 }

@@ -308,6 +308,7 @@
 "capture.health.track.drops" = "%@ is dropping data — close heavy apps.";
 "license.invalidKey" = "The key wasn't recognized. Make sure you copied it in full.";
 "license.invalidSignature" = "The key signature is invalid.";
+"license.activationUnavailable" = "Could not reach the activation service. Check your connection and try again.";
 "license.wrongVersion" = "This key isn't valid for this version of Qreata.";
 "drive.authorizationFailed" = "Couldn't authorize with Google";
 "drive.authorizationTimedOut" = "Google didn't respond. Try again.";

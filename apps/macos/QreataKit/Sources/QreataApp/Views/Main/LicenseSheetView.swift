@@ -10,6 +10,7 @@ struct LicenseSheetView: View {
 
     @State private var keyText: String = ""
     @State private var errorMessage: String?
+    @State private var isActivating = false
     @FocusState private var keyFieldFocused: Bool
     @Environment(\.dismiss) private var dismiss
 
@@ -75,7 +76,7 @@ struct LicenseSheetView: View {
                 }
                 .buttonStyle(.qreataPrimary)
                 .fixedSize()
-                .disabled(trimmedKey.isEmpty)
+                .disabled(trimmedKey.isEmpty || isActivating)
             }
         }
     }
@@ -147,6 +148,10 @@ struct LicenseSheetView: View {
     }
 
     private func activate() {
-        errorMessage = controller.activate(key: trimmedKey)
+        isActivating = true
+        Task {
+            errorMessage = await controller.activateOnline(key: trimmedKey)
+            isActivating = false
+        }
     }
 }

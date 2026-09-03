@@ -309,6 +309,7 @@
 "capture.health.track.drops" = "%@ теряет данные — закройте тяжёлые приложения.";
 "license.invalidKey" = "Ключ не распознан. Проверьте, что скопировали его целиком.";
 "license.invalidSignature" = "Подпись ключа неверна.";
+"license.activationUnavailable" = "Не удалось связаться с сервером активации. Проверьте интернет и попробуйте снова.";
 "license.wrongVersion" = "Этот ключ не подходит для данной версии Qreata.";
 "drive.authorizationFailed" = "Не удалось авторизоваться в Google";
 "drive.authorizationTimedOut" = "Не дождались ответа от Google. Попробуйте ещё раз.";

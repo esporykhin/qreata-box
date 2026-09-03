@@ -7,13 +7,25 @@ public struct LicensePayload: Codable, Equatable {
     public var product: String
     public var email: String
     public var issuedAt: String
+    public var plan: String?
+    public var deviceLimit: Int?
 
-    public init(v: Int = 1, product: String = "qreata-macos", email: String, issuedAt: String) {
+    public init(v: Int = 1, product: String = "qreata-macos", email: String, issuedAt: String, plan: String? = nil, deviceLimit: Int? = nil) {
         self.v = v
         self.product = product
         self.email = email
         self.issuedAt = issuedAt
+        self.plan = plan
+        self.deviceLimit = deviceLimit
     }
+}
+
+public struct ActivationPayload: Codable, Equatable {
+    public let v: Int
+    public let product: String
+    public let licenseFingerprint: String
+    public let deviceHash: String
+    public let activatedAt: String
 }
 
 /// Errors thrown while decoding or verifying a license key.
@@ -22,6 +34,8 @@ public enum LicenseError: Error, Equatable {
     case badSignature
     case wrongProduct
     case unsupportedVersion
+    case activationRequired
+    case wrongDevice
 }
 
 /// Encodes and verifies license keys: `base64url(payload JSON)` + `.` + `base64url(Ed25519 signature)`.
@@ -38,6 +52,28 @@ public enum LicenseKey {
 
     /// Parses and verifies `key` against `publicKey`; throws `LicenseError` on any failure.
     public static func verify(_ key: String, publicKey: Curve25519.Signing.PublicKey) throws -> LicensePayload {
+        let payloadData = try verifiedPayloadData(key, publicKey: publicKey)
+        guard let payload = try? JSONDecoder().decode(LicensePayload.self, from: payloadData) else {
+            throw LicenseError.malformed
+        }
+        guard payload.v == supportedVersion else { throw LicenseError.unsupportedVersion }
+        guard payload.product == expectedProduct else { throw LicenseError.wrongProduct }
+        return payload
+    }
+
+    public static func verifyActivation(_ receipt: String, licenseKey: String, deviceID: String, publicKey: Curve25519.Signing.PublicKey) throws -> ActivationPayload {
+        let data = try verifiedPayloadData(receipt, publicKey: publicKey)
+        guard let payload = try? JSONDecoder().decode(ActivationPayload.self, from: data) else { throw LicenseError.malformed }
+        guard payload.v == supportedVersion, payload.product == "qreata-activation" else { throw LicenseError.wrongProduct }
+        guard payload.licenseFingerprint == sha256Hex(licenseKey), payload.deviceHash == sha256Hex(deviceID) else { throw LicenseError.wrongDevice }
+        return payload
+    }
+
+    public static func sha256Hex(_ value: String) -> String {
+        SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func verifiedPayloadData(_ key: String, publicKey: Curve25519.Signing.PublicKey) throws -> Data {
         let parts = key.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
         guard parts.count == 2,
               let payloadData = base64URLDecode(String(parts[0])),
@@ -49,19 +85,7 @@ public enum LicenseKey {
             throw LicenseError.badSignature
         }
 
-        guard let payload = try? JSONDecoder().decode(LicensePayload.self, from: payloadData) else {
-            throw LicenseError.malformed
-        }
-
-        guard payload.v == supportedVersion else {
-            throw LicenseError.unsupportedVersion
-        }
-
-        guard payload.product == expectedProduct else {
-            throw LicenseError.wrongProduct
-        }
-
-        return payload
+        return payloadData
     }
 
     private static func base64URLEncode(_ data: Data) -> String {

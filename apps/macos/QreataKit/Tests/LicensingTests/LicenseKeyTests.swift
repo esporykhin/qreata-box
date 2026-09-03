@@ -79,4 +79,19 @@ final class LicenseKeyTests: XCTestCase {
             XCTAssertEqual(error as? LicenseError, .malformed)
         }
     }
+
+    func testActivationReceiptIsBoundToLicenseAndDevice() throws {
+        let privateKey = Curve25519.Signing.PrivateKey()
+        let license = try LicenseKey.encode(LicensePayload(email: "user@example.com", issuedAt: "2026-09-03T00:00:00Z", plan: "personal", deviceLimit: 3), privateKey: privateKey)
+        let deviceID = UUID().uuidString.lowercased()
+        let payload = ActivationPayload(v: 1, product: "qreata-activation", licenseFingerprint: LicenseKey.sha256Hex(license), deviceHash: LicenseKey.sha256Hex(deviceID), activatedAt: "2026-09-03T00:00:01Z")
+        let data = try JSONEncoder().encode(payload)
+        let signature = try privateKey.signature(for: data)
+        let receipt = data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "") + "." + signature.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+
+        XCTAssertNoThrow(try LicenseKey.verifyActivation(receipt, licenseKey: license, deviceID: deviceID, publicKey: privateKey.publicKey))
+        XCTAssertThrowsError(try LicenseKey.verifyActivation(receipt, licenseKey: license, deviceID: UUID().uuidString, publicKey: privateKey.publicKey)) { error in
+            XCTAssertEqual(error as? LicenseError, .wrongDevice)
+        }
+    }
 }
