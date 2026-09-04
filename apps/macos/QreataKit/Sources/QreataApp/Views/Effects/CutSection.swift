@@ -55,10 +55,31 @@ struct CutSection: View {
 
     private func silenceRanges(samples: [Float]) -> [TimeRange] {
         guard !samples.isEmpty else { return [] }
-        let raw = SilenceDetector.ranges(samples: samples, sampleRate: MicSampleReaderLive.samplesPerSecond,
-                                         micLeadIn: player.micLeadIn, duration: viewModel.manifest.durationSeconds,
+        let duration = viewModel.manifest.durationSeconds
+        let raw: [TimeRange]
+        if let speechRanges = transcriptSpeechRanges, !speechRanges.isEmpty {
+            raw = SilenceDetector.ranges(speechRanges: speechRanges, duration: duration,
                                          settings: Self.silenceSettings)
+        } else {
+            raw = SilenceDetector.ranges(samples: samples,
+                                         sampleRate: MicSampleReaderLive.samplesPerSecond,
+                                         micLeadIn: player.micLeadIn, duration: duration,
+                                         settings: Self.silenceSettings)
+        }
         return CleanupPlanner.remaining(ranges: raw, segments: viewModel.state.segments)
+    }
+
+    /// Prefer word timings when available, falling back per segment for legacy
+    /// transcripts. This prevents quiet speech from being classified as silence merely
+    /// because a particular microphone's absolute gain is below the energy threshold.
+    private var transcriptSpeechRanges: [TimeRange]? {
+        guard case .done(let transcript) = transcription.phase else { return nil }
+        return transcript.segments.flatMap { segment -> [TimeRange] in
+            if let words = segment.words, !words.isEmpty {
+                return words.map { TimeRange(start: $0.start, end: $0.end) }
+            }
+            return [TimeRange(start: segment.start, end: segment.end)]
+        }
     }
 
     private func silenceCard(samples: [Float]) -> some View {
@@ -183,7 +204,7 @@ struct CutSection: View {
             .disabled(fillerRemovalRanges.isEmpty)
 
             if !items.isEmpty {
-                Divider()
+                Theme.Light.separator
                 Text(QreataL10n.tr("effects.needsReview"))
                     .font(.caption)
                     .foregroundStyle(.secondary)

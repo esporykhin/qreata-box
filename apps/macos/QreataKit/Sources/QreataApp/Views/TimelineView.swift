@@ -48,9 +48,13 @@ public struct TimelineView: View {
     @State private var isScrubbingRuler = false
     @State private var isSelectingReplaceRange = false
     @State private var replaceRangeAnchor: Double?
+    @State private var showMicrophoneLane = true
+    @State private var showWordsLane = true
+    @State private var showZoomLane = true
 
     private static let rulerHeight: CGFloat = 16
     private static let rowSpacing: CGFloat = 8
+    private static let gutterWidth: CGFloat = 104
     private static let toastAutoHide: Duration = .seconds(2)
 
     /// Named coordinate space shared by `SegmentLane` and `ZoomLane`'s drag gestures —
@@ -107,11 +111,7 @@ public struct TimelineView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(Theme.danger)
-                            .shadow(color: Theme.Light.shadowColor, radius: 8, y: 2)
-                    )
+                    .background(Capsule(style: .continuous).fill(Theme.Light.textPrimary))
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .padding(.top, 4)
             }
@@ -195,11 +195,62 @@ public struct TimelineView: View {
     /// behavior.
     private var tracks: some View {
         GeometryReader { outer in
-            ScrollView(.horizontal, showsIndicators: true) {
-                trackContent(width: max(outer.size.width * timelineScale, outer.size.width))
+            HStack(alignment: .top, spacing: Theme.Spacing.row) {
+                trackGutter.frame(width: Self.gutterWidth)
+                ScrollView(.horizontal, showsIndicators: true) {
+                    let viewportWidth = max(1, outer.size.width - Self.gutterWidth - Theme.Spacing.row)
+                    trackContent(width: max(viewportWidth * timelineScale, viewportWidth))
+                }
             }
         }
         .frame(height: totalTracksHeight)
+    }
+
+    private var trackGutter: some View {
+        VStack(alignment: .leading, spacing: Self.rowSpacing) {
+            Color.clear.frame(height: Self.rulerHeight)
+            if hasMicTrack {
+                timelineTrackLabel(QreataL10n.tr("timeline.microphone"), icon: viewModel.effectiveAudioMix.microphoneMuted
+                                   ? "speaker.slash.fill" : "speaker.wave.2.fill") {
+                    var mix = viewModel.effectiveAudioMix
+                    mix.microphoneMuted.toggle()
+                    viewModel.setAudioMix(mix)
+                }
+                .frame(height: WaveformLane.height)
+            }
+            timelineTrackLabel(QreataL10n.tr("timeline.video")).frame(height: SegmentLane.trackHeight)
+            if doneTranscript != nil {
+                timelineTrackLabel(QreataL10n.tr("timeline.speech"), icon: showWordsLane ? "eye.fill" : "eye.slash") {
+                    showWordsLane.toggle()
+                }
+                    .frame(height: WordTokenLane.height)
+            }
+            timelineTrackLabel(QreataL10n.tr("timeline.zoom"), icon: showZoomLane ? "eye.fill" : "eye.slash") {
+                showZoomLane.toggle()
+            }
+            .frame(height: ZoomLane.badgeHeight)
+        }
+    }
+
+    private func timelineTrackLabel(_ title: String, icon: String? = nil,
+                                    action: (() -> Void)? = nil) -> some View {
+        HStack(spacing: Theme.Spacing.xs) {
+            Text(title.uppercased())
+                .font(.system(size: 11, weight: .semibold))
+                .tracking(0.6)
+                .foregroundStyle(Theme.Light.textSecondary)
+            Spacer(minLength: 0)
+            if let icon, let action {
+                Button(action: action) {
+                    Image(systemName: icon)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.Light.textSecondary)
+                }
+                .buttonStyle(.plain)
+                .pointingCursor()
+                .help(title)
+            }
+        }
     }
 
     /// The actual ruler/waveform-lane/segment-lane/word-token-lane/zoom-lane/playhead
@@ -219,14 +270,26 @@ public struct TimelineView: View {
             VStack(alignment: .leading, spacing: Self.rowSpacing) {
                 ruler(geometry: geometry)
                 if hasMicTrack, let micURL {
-                    WaveformLane(viewModel: viewModel, player: player, geometry: geometry,
-                                micURL: micURL, sampleReader: micSampleReader)
+                    if showMicrophoneLane {
+                        WaveformLane(viewModel: viewModel, player: player, geometry: geometry,
+                                    micURL: micURL, sampleReader: micSampleReader)
+                    } else {
+                        Color.clear.frame(height: WaveformLane.height)
+                    }
                 }
                 SegmentLane(viewModel: viewModel, player: player, geometry: geometry, selectedSegmentID: $selectedSegmentID)
                 if let transcript = doneTranscript {
-                    WordTokenLane(viewModel: viewModel, player: player, geometry: geometry, transcript: transcript)
+                    if showWordsLane {
+                        WordTokenLane(viewModel: viewModel, player: player, geometry: geometry, transcript: transcript)
+                    } else {
+                        Color.clear.frame(height: WordTokenLane.height)
+                    }
                 }
-                ZoomLane(viewModel: viewModel, player: player, geometry: geometry)
+                if showZoomLane {
+                    ZoomLane(viewModel: viewModel, player: player, geometry: geometry)
+                } else {
+                    Color.clear.frame(height: ZoomLane.badgeHeight)
+                }
             }
             playheadLine(geometry: geometry, totalHeight: totalHeight)
         }
@@ -281,7 +344,7 @@ public struct TimelineView: View {
                         .font(.system(size: 9, weight: .medium))
                         .monospacedDigit()
                         .lineLimit(1)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Theme.Light.disabled)
                         .fixedSize()
                         .position(x: x + 16, y: Self.rulerHeight - 4)
                         .allowsHitTesting(false)

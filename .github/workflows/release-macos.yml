@@ -1,0 +1,103 @@
+name: Release macOS
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version without the v prefix
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    defaults:
+      run:
+        shell: bash
+    env:
+      QREATA_SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+      QREATA_SPARKLE_FEED_URL: https://pub-a0507e01b9a4408495567fd15bf1bf6a.r2.dev/appcast.xml
+      QREATA_DOWNLOAD_BASE: https://pub-a0507e01b9a4408495567fd15bf1bf6a.r2.dev/releases
+      QREATA_SIGNING_IDENTITY: "Developer ID Application: ${{ secrets.APPLE_DEVELOPER_ID_NAME }}"
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="${{ inputs.version }}"
+          fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Import Developer ID certificate
+        env:
+          CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/qreata-signing.keychain-db"
+          certificate="$RUNNER_TEMP/qreata-developer-id.p12"
+          printf '%s' "$CERTIFICATE_P12_BASE64" | base64 --decode > "$certificate"
+          security create-keychain -p "$RUNNER_TEMP" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$RUNNER_TEMP" "$keychain"
+          security import "$certificate" -P "$CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          security list-keychain -d user -s "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$RUNNER_TEMP" "$keychain"
+
+      - name: Restore Swift package cache
+        uses: actions/cache@v4
+        with:
+          path: apps/macos/QreataKit/.build
+          key: swift-${{ runner.os }}-${{ hashFiles('apps/macos/QreataKit/Package.resolved') }}
+
+      - name: Build, sign, notarize and generate appcast
+        working-directory: apps/macos/QreataKit
+        env:
+          QREATA_VERSION: ${{ steps.version.outputs.version }}
+          QREATA_BUILD_NUMBER: ${{ github.run_number }}
+          SPARKLE_PRIVATE_KEY_DER_B64: ${{ secrets.SPARKLE_PRIVATE_KEY_DER_B64 }}
+          QREATA_GOOGLE_CLIENT_ID: ${{ secrets.QREATA_GOOGLE_CLIENT_ID }}
+          QREATA_GOOGLE_CLIENT_SECRET: ${{ secrets.QREATA_GOOGLE_CLIENT_SECRET }}
+        run: |
+          private_key="$RUNNER_TEMP/sparkle-private.der"
+          printf '%s' "$SPARKLE_PRIVATE_KEY_DER_B64" | base64 --decode > "$private_key"
+          export SPARKLE_PRIVATE_KEY_FILE="$private_key"
+          ./scripts/create-release.sh
+          rm -f "$private_key"
+
+      - name: Upload versioned and stable artifacts to R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          brew install awscli
+          release_dir="apps/macos/QreataKit/dist/release"
+          aws s3 cp "$release_dir/Qreata-$VERSION.dmg" "s3://qreata-downloads/releases/Qreata-$VERSION.dmg" --endpoint-url "$R2_ENDPOINT" --content-type application/x-apple-diskimage
+          aws s3 cp "$release_dir/Qreata.dmg" "s3://qreata-downloads/Qreata.dmg" --endpoint-url "$R2_ENDPOINT" --content-type application/x-apple-diskimage --cache-control "public,max-age=300"
+          aws s3 cp "$release_dir/appcast.xml" "s3://qreata-downloads/appcast.xml" --endpoint-url "$R2_ENDPOINT" --content-type application/rss+xml --cache-control "no-cache"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.version }}
+          generate_release_notes: true
+          files: |
+            apps/macos/QreataKit/dist/release/Qreata-${{ steps.version.outputs.version }}.dmg
+            apps/macos/QreataKit/dist/release/SHA256SUMS.txt
+            apps/macos/QreataKit/dist/release/appcast.xml

@@ -23,14 +23,14 @@ struct EffectsPanelView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.group) {
                 content
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(Theme.Spacing.md)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.Light.background)
+        .background(Theme.Light.surface)
         .toggleStyle(.qreata)
         .foregroundStyle(Theme.Light.textPrimary)
     }
@@ -85,7 +85,7 @@ struct EffectsPanelView: View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
             HStack(spacing: Theme.Spacing.sm) {
                 Image(systemName: icon)
-                    .foregroundStyle(available ? Theme.Light.accent : Theme.Light.textMuted)
+                    .foregroundStyle(available ? Theme.Light.textPrimary : Theme.Light.disabled)
                     .frame(width: 20)
                 Text(title)
                     .font(.system(size: 13, weight: .semibold))
@@ -94,16 +94,9 @@ struct EffectsPanelView: View {
                     .fixedSize()
             }
             if available {
-                HStack(spacing: Theme.Spacing.sm) {
-                    Text(QreataL10n.tr("effects.volume"))
-                        .font(.caption)
-                        .foregroundStyle(Theme.Light.textMuted)
-                    QreataSlider(value: gain, in: 0...2, step: 0.05)
-                    Text("\(Int((gain.wrappedValue * 100).rounded()))%")
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(Theme.Light.textMuted)
-                        .frame(width: 44, alignment: .trailing)
-                }
+                QreataLabeledSlider(QreataL10n.tr("effects.volume"),
+                                     valueText: "\(Int((gain.wrappedValue * 100).rounded())) %",
+                                     value: gain, in: 0...2, step: 0.05)
             } else {
                 Text(QreataL10n.tr("effects.trackNotRecorded"))
                     .font(.caption)

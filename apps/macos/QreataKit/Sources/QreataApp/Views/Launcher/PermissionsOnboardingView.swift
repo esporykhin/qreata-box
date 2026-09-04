@@ -12,6 +12,7 @@ import SwiftUI
 struct PermissionsOnboardingView: View {
     @ObservedObject var viewModel: OnboardingViewModel
     let onClose: () -> Void
+    let onCameraOnly: () -> Void
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -33,11 +34,13 @@ struct PermissionsOnboardingView: View {
                     .multilineTextAlignment(.center)
 
                 VStack(spacing: 10) {
-                    ForEach(Self.cards, id: \.kind) { card in
+                    ForEach(Array(Self.cards.enumerated()), id: \.element.kind) { index, card in
                         PermissionCard(
+                            number: index + 1,
                             icon: card.icon,
                             title: card.title,
                             subtitle: card.subtitle,
+                            requirement: card.requirement,
                             state: viewModel.states[card.kind] ?? .notDetermined
                         ) {
                             handleTap(on: card.kind)
@@ -46,6 +49,10 @@ struct PermissionsOnboardingView: View {
                 }
                 .padding(.horizontal, 24)
                 .padding(.top, 28)
+
+                Button(QreataL10n.tr("permissions.cameraOnlyInstead"), action: onCameraOnly)
+                    .buttonStyle(.launcherSecondary)
+                    .padding(.top, 14)
 
                 Spacer(minLength: 20)
             }
@@ -105,15 +112,19 @@ struct PermissionsOnboardingView: View {
         let icon: String
         let title: String
         let subtitle: String
+        let requirement: String
     }
 
     private static let cards: [CardSpec] = [
-        CardSpec(kind: .camera, icon: "video.fill",
-                  title: QreataL10n.tr("launcher.camera"), subtitle: QreataL10n.tr("permissions.cameraReason")),
-        CardSpec(kind: .microphone, icon: "mic.fill",
-                  title: QreataL10n.tr("launcher.microphone"), subtitle: QreataL10n.tr("permissions.microphoneReason")),
         CardSpec(kind: .screen, icon: "rectangle.on.rectangle",
-                  title: QreataL10n.tr("permissions.screen"), subtitle: QreataL10n.tr("permissions.screenReason"))
+                  title: QreataL10n.tr("permissions.screen"), subtitle: QreataL10n.tr("permissions.screenReason"),
+                  requirement: QreataL10n.tr("permissions.required")),
+        CardSpec(kind: .camera, icon: "video.fill",
+                  title: QreataL10n.tr("launcher.camera"), subtitle: QreataL10n.tr("permissions.cameraReason"),
+                  requirement: QreataL10n.tr("permissions.optional")),
+        CardSpec(kind: .microphone, icon: "mic.fill",
+                  title: QreataL10n.tr("launcher.microphone"), subtitle: QreataL10n.tr("permissions.microphoneReason"),
+                  requirement: QreataL10n.tr("permissions.optional"))
     ]
 }
 
@@ -121,9 +132,11 @@ struct PermissionsOnboardingView: View {
 /// title + subtitle, trailing state: a filled green checkmark once granted, a chevron
 /// (tap to request/open settings) otherwise.
 private struct PermissionCard: View {
+    let number: Int
     let icon: String
     let title: String
     let subtitle: String
+    let requirement: String
     let state: PermissionState
     let action: () -> Void
 
@@ -133,19 +146,19 @@ private struct PermissionCard: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Theme.Launcher.accentSoft)
+                    RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
+                        .fill(Theme.Light.sunken)
                         .frame(width: 36, height: 36)
-                    Image(systemName: icon)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(Theme.Launcher.accent)
+                    Text("\(number)")
+                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Theme.Light.textPrimary)
                 }
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Theme.Launcher.textPrimary)
-                    Text(subtitle)
+                    Text("\(requirement) · \(subtitle)")
                         .font(.system(size: 11.5))
                         .foregroundStyle(Theme.Launcher.textMuted)
                 }
@@ -157,9 +170,9 @@ private struct PermissionCard: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .background(Theme.Launcher.surface)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
                     .strokeBorder(isHovering && state != .granted ? Theme.Launcher.accent.opacity(0.4) : Theme.Launcher.line,
                                   lineWidth: 1)
             )
@@ -181,9 +194,13 @@ private struct PermissionCard: View {
                     .foregroundStyle(.white)
             }
         } else {
-            Image(systemName: "chevron.right")
+            Text(QreataL10n.tr("permissions.allow"))
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Theme.Launcher.textMuted)
+                .foregroundStyle(Theme.Light.textPrimary)
+                .padding(.horizontal, Theme.Spacing.row)
+                .frame(height: 32)
+                .background(Theme.Light.sunken)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
         }
     }
 }

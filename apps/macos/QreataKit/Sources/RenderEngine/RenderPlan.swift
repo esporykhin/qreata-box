@@ -60,6 +60,7 @@ public struct RenderPlan: Equatable {
     public let height: Int
     public let fps: Int
     public let videoBitrate: Int
+    public let primaryVideoFillsFrame: Bool
     public let editedDuration: Double
     public let frames: [FrameSpec]
     public let screenRanges: [SegmentReadRange]
@@ -98,6 +99,7 @@ public struct RenderPlan: Equatable {
         self.height = height
         self.fps = manifest.fps
         self.videoBitrate = Self.bitrate(forHeight: height)
+        self.primaryVideoFillsFrame = manifest.isCameraOnly
 
         let segments = state.segments
         let duration = Timeline.editedDuration(segments)

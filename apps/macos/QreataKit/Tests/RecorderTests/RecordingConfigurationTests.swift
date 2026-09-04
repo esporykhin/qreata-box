@@ -11,6 +11,20 @@ final class RecordingConfigurationTests: XCTestCase {
         XCTAssertFalse(c.captureMic)
         XCTAssertNil(c.cameraBackground)
         XCTAssertTrue(c.cursorEnabled)
+        XCTAssertEqual(c.mode, .screen)
+        XCTAssertEqual(c.cameraCanvasFormat, .portrait)
+    }
+
+    func testCameraOnlyCanvasDimensionsFollowFormatAndQuality() {
+        XCTAssertEqual(RecordingConfiguration(preset: .p1080, mode: .cameraOnly,
+                                               cameraCanvasFormat: .portrait).cameraOnlyDimensions,
+                       Dimensions(width: 1080, height: 1920))
+        XCTAssertEqual(RecordingConfiguration(preset: .p720, mode: .cameraOnly,
+                                               cameraCanvasFormat: .landscape).cameraOnlyDimensions,
+                       Dimensions(width: 1280, height: 720))
+        XCTAssertEqual(RecordingConfiguration(preset: .p1080, mode: .cameraOnly,
+                                               cameraCanvasFormat: .square).cameraOnlyDimensions,
+                       Dimensions(width: 1080, height: 1080))
     }
 
     func testCameraBackgroundIsCarriedThrough() {

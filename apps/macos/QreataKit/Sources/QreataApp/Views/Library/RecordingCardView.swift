@@ -29,8 +29,7 @@ struct RecordingCardView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
-        .scaleEffect(isHovering ? 1.02 : 1)
-        .shadow(color: isHovering ? .black.opacity(0.15) : .clear, radius: 8, y: 3)
+        .opacity(isHovering ? 0.94 : 1)
         .onHover { hovering in
             withAnimation(.easeOut(duration: 0.15)) {
                 isHovering = hovering
@@ -77,12 +76,14 @@ struct RecordingCardView: View {
                             .font(.system(size: 11, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.black.opacity(0.55)))
-                            .padding(6)
+                            .padding(8)
                     }
                 }
+                .background(
+                    LinearGradient(colors: [.clear, .black.opacity(0.52)],
+                                   startPoint: .center, endPoint: .bottom)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
             }
 
             if let badge = entry.recoveryBadge {
@@ -93,9 +94,8 @@ struct RecordingCardView: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 4)
-                            .background(Capsule().fill(entry.recoveryState == .recovered
-                                                       ? Theme.accent
-                                                       : Color.orange.opacity(0.9)))
+                            .background(Capsule().fill(Color.white.opacity(0.92)))
+                            .foregroundStyle(Theme.Light.textPrimary)
                         Spacer()
                     }
                     Spacer()
@@ -131,6 +131,8 @@ struct RecordingCardView: View {
             .padding(7)
         }
         .aspectRatio(16.0 / 10.0, contentMode: .fit)
+        .frame(maxWidth: .infinity)
+        .clipped()
         .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
         .onTapGesture { isSelecting ? onToggleSelection() : onOpen() }
         .pointingCursor()

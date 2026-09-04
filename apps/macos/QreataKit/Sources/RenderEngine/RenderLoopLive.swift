@@ -3,6 +3,7 @@ import CoreImage
 import EditModel
 import Foundation
 import SwiftUI
+import Transcription
 
 /// Errors thrown by the offline render loop. `RenderEngine` has no dependency on
 /// `Recorder` (where `FileLog`/`RecordingError` live — see `AudioMixBuilderLive`'s
@@ -35,13 +36,14 @@ public enum RenderLoopLive {
                                screenURL: URL,
                                cameraURL: URL?,
                                cursorTimeline: CursorTimeline = CursorTimeline(events: []),
+                               transcript: Transcript? = nil,
                                outputURL: URL,
                                progress: @escaping (Double) -> Void,
                                isCancelled: @escaping () -> Bool) async throws {
         try await render(plan: plan, state: state, background: background,
                          screenAsset: AVURLAsset(url: screenURL),
                          cameraAsset: cameraURL.map { AVURLAsset(url: $0) },
-                         cursorTimeline: cursorTimeline, outputURL: outputURL,
+                         cursorTimeline: cursorTimeline, transcript: transcript, outputURL: outputURL,
                          progress: progress, isCancelled: isCancelled)
     }
 
@@ -54,6 +56,7 @@ public enum RenderLoopLive {
                                screenAsset: AVAsset,
                                cameraAsset: AVAsset?,
                                cursorTimeline: CursorTimeline = CursorTimeline(events: []),
+                               transcript: Transcript? = nil,
                                outputURL: URL,
                                progress: @escaping (Double) -> Void,
                                isCancelled: @escaping () -> Bool) async throws {
@@ -66,6 +69,7 @@ public enum RenderLoopLive {
         var screenCursor = SegmentFrameCursor(asset: screenAsset, ranges: plan.screenRanges)
         var cameraCursor = cameraAsset.map { SegmentFrameCursor(asset: $0, ranges: plan.cameraRanges) }
         var maskCache = MaskCache()
+        var captionCache: [String: CIImage] = [:]
         let segmentation = PersonSegmentationLive()
 
         // Built once, outside the per-frame loop, and reused for every frame — the
@@ -113,6 +117,7 @@ public enum RenderLoopLive {
                                                          cameraBackground: state.cameraLayer?.background,
                                                          segmentation: segmentation,
                                                          layout: layout,
+                                                         primaryVideoFillsFrame: plan.primaryVideoFillsFrame,
                                                          maskCache: &maskCache,
                                                          outputWidth: plan.width,
                                                          outputHeight: plan.height)
@@ -127,6 +132,17 @@ public enum RenderLoopLive {
                                                               clickHighlight: effectiveCursorLayer.clickHighlight,
                                                               size: effectiveCursorLayer.size,
                                                               outputWidth: plan.width, outputHeight: plan.height)
+                }
+
+
+                if state.captionsEnabled == true,
+                   let transcript,
+                   let cue = CaptionCue.at(frame.sourceTime, in: transcript) {
+                    let overlay = captionCache[cue.cacheKey] ?? CaptionRenderer.image(
+                        cue: cue, width: plan.width, height: plan.height
+                    )
+                    captionCache[cue.cacheKey] = overlay
+                    composed = overlay.composited(over: composed)
                 }
 
                 try appendFrame(composed, outputTime: frame.outputTime, context: writerContext, ciContext: ciContext)
@@ -442,6 +458,7 @@ private enum FrameCompositor {
                          cameraBackground: CameraBackgroundEffect?,
                          segmentation: PersonSegmentationLive,
                          layout: FrameLayout,
+                         primaryVideoFillsFrame: Bool,
                          maskCache: inout MaskCache,
                          outputWidth: Int,
                          outputHeight: Int) -> CIImage {
@@ -454,6 +471,7 @@ private enum FrameCompositor {
         if let screenPixelBuffer {
             let screenImage = screenLayer(from: screenPixelBuffer, layout: layout,
                                            ciVideoRect: ciVideoRect, ciZoomOffset: ciZoomOffset,
+                                           fillFrame: primaryVideoFillsFrame,
                                            maskCache: &maskCache)
             composed = screenImage.composited(over: composed)
         }
@@ -474,9 +492,23 @@ private enum FrameCompositor {
     /// to `ciVideoRect` so a zoomed-in frame never spills past the padding, then rounds the
     /// corners.
     private static func screenLayer(from pixelBuffer: CVPixelBuffer, layout: FrameLayout,
-                                     ciVideoRect: CGRect, ciZoomOffset: CGPoint, maskCache: inout MaskCache) -> CIImage {
-        let source = CIImage(cvPixelBuffer: pixelBuffer)
-        let fitted = aspectFit(source, into: ciVideoRect)
+                                     ciVideoRect: CGRect, ciZoomOffset: CGPoint, fillFrame: Bool,
+                                     maskCache: inout MaskCache) -> CIImage {
+        var source = CIImage(cvPixelBuffer: pixelBuffer)
+        if fillFrame {
+            // Camera-only footage often comes from a small, noisy built-in webcam and is
+            // cropped harder for portrait output. A restrained denoise + luminance sharpen
+            // restores local detail without producing the haloing of aggressive filters.
+            source = source
+                .applyingFilter("CINoiseReduction", parameters: [
+                    "inputNoiseLevel": 0.015,
+                    "inputSharpness": 0.35
+                ])
+                .applyingFilter("CISharpenLuminance", parameters: [
+                    kCIInputSharpnessKey: 0.22
+                ])
+        }
+        let fitted = fillFrame ? aspectFill(source, into: ciVideoRect) : aspectFit(source, into: ciVideoRect)
 
         let center = CGPoint(x: ciVideoRect.midX, y: ciVideoRect.midY)
         var transform = CGAffineTransform(translationX: center.x, y: center.y)

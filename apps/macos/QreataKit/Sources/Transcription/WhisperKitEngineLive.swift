@@ -145,8 +145,10 @@ public final class WhisperKitEngineLive: TranscriptionEngine {
         // the strike-word-to-cut editor; `segment.words` timings arrive in the same
         // audio-relative seconds as `segment.start`/`segment.end` below, so they need the
         // same (currently: no-op) mapping to session time as the segment bounds do.
+        let language = Self.whisperLanguageCode(fromLocale: locale)
         let decodeOptions = DecodingOptions(task: .transcribe,
-                                            language: Self.whisperLanguageCode(fromLocale: locale),
+                                            language: language,
+                                            detectLanguage: language == nil,
                                             skipSpecialTokens: true,
                                             wordTimestamps: true)
         let results = try await pipe.transcribe(audioPath: audioURL.path, decodeOptions: decodeOptions)
@@ -168,7 +170,9 @@ public final class WhisperKitEngineLive: TranscriptionEngine {
         }
         let segments = SegmentPostProcessing.process(rawSegments)
         progress(1.0)
-        return Transcript(locale: locale, segments: segments, createdAt: ISO8601DateFormatter().string(from: Date()))
+        let detected = results.first?.language.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedLocale = language == nil && detected?.isEmpty == false ? detected! : locale
+        return Transcript(locale: resolvedLocale, segments: segments, createdAt: ISO8601DateFormatter().string(from: Date()))
     }
 
     /// Resolves the model location and loads the CoreML pipeline — shared by
@@ -213,7 +217,9 @@ public final class WhisperKitEngineLive: TranscriptionEngine {
     }
 
     /// WhisperKit expects a bare ISO 639-1 code (`"ru"`), not a BCP-47 tag (`"ru-RU"`).
-    static func whisperLanguageCode(fromLocale locale: String) -> String {
-        String(locale.split(separator: "-").first ?? Substring(locale)).lowercased()
+    static func whisperLanguageCode(fromLocale locale: String) -> String? {
+        let normalized = locale.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalized.isEmpty, normalized != "auto", normalized != "system" else { return nil }
+        return String(normalized.split(separator: "-").first ?? Substring(normalized))
     }
 }

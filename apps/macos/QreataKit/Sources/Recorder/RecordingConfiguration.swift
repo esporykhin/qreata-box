@@ -21,6 +21,8 @@ public enum QualityPreset: String, CaseIterable, Codable {
 }
 
 public struct RecordingConfiguration: Equatable, Codable {
+    public var mode: RecordingMode
+    public var cameraCanvasFormat: CameraCanvasFormat
     public var preset: QualityPreset
     public var fps: Int
     public var captureCamera: Bool
@@ -53,12 +55,16 @@ public struct RecordingConfiguration: Equatable, Codable {
     public static let audioBitrate = 128_000
 
     public init(preset: QualityPreset = .p1080, fps: Int = 30,
+                mode: RecordingMode = .screen,
+                cameraCanvasFormat: CameraCanvasFormat = .portrait,
                 captureCamera: Bool = false, captureMic: Bool = false,
                 cameraBackground: CameraBackgroundEffect? = nil, cursorEnabled: Bool = true,
                 cameraShape: CameraShape = .circle,
                 captureTarget: CaptureTarget? = nil,
                 capturePrivacyPolicy: CapturePrivacyPolicy = .init()) {
         self.preset = preset; self.fps = fps
+        self.mode = mode
+        self.cameraCanvasFormat = cameraCanvasFormat
         self.captureCamera = captureCamera; self.captureMic = captureMic
         self.cameraBackground = cameraBackground
         self.cursorEnabled = cursorEnabled
@@ -88,4 +94,18 @@ public struct RecordingConfiguration: Equatable, Codable {
     }
 
     private func even(_ value: Double) -> Int { Int(value) / 2 * 2 }
+
+    public var cameraOnlyDimensions: Dimensions {
+        let shortSide: Int
+        switch preset {
+        case .p720: shortSide = 720
+        case .p1080, .native: shortSide = 1080
+        case .p4k: shortSide = 2160
+        }
+        switch cameraCanvasFormat {
+        case .landscape: return Dimensions(width: shortSide * 16 / 9 / 2 * 2, height: shortSide)
+        case .portrait: return Dimensions(width: shortSide, height: shortSide * 16 / 9 / 2 * 2)
+        case .square: return Dimensions(width: shortSide, height: shortSide)
+        }
+    }
 }

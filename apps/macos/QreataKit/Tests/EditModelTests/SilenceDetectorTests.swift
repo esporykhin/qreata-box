@@ -117,6 +117,46 @@ final class SilenceDetectorTests: XCTestCase {
         assertRange(result[0], start: 1.12, end: 3)
     }
 
+    func testSpeechRangesReturnOnlyGapsBetweenWords() {
+        let speech = [
+            TimeRange(start: 0.5, end: 2),
+            TimeRange(start: 3, end: 4),
+            TimeRange(start: 6, end: 9.5)
+        ]
+
+        let result = SilenceDetector.ranges(speechRanges: speech, duration: 10,
+                                            settings: settings)
+
+        XCTAssertEqual(result.count, 2)
+        assertRange(result[0], start: 2.12, end: 2.88)
+        assertRange(result[1], start: 4.12, end: 5.88)
+    }
+
+    func testSpeechRangesMergeOverlapClampAndIgnoreOutOfBoundsTranscriptData() {
+        let speech = [
+            TimeRange(start: -2, end: 1),
+            TimeRange(start: 0.8, end: 2),
+            TimeRange(start: 4, end: 5),
+            TimeRange(start: 20, end: 22)
+        ]
+
+        let result = SilenceDetector.ranges(speechRanges: speech, duration: 6,
+                                            settings: settings)
+
+        XCTAssertEqual(result.count, 2)
+        assertRange(result[0], start: 2.12, end: 3.88)
+        assertRange(result[1], start: 5.12, end: 5.88)
+    }
+
+    func testSpeechRangesRejectDegenerateInputAndShortPauses() {
+        XCTAssertEqual(SilenceDetector.ranges(speechRanges: [], duration: 10,
+                                              settings: settings), [])
+        XCTAssertEqual(SilenceDetector.ranges(
+            speechRanges: [TimeRange(start: 0, end: 4.7), TimeRange(start: 5.3, end: 10)],
+            duration: 10, settings: settings
+        ), [])
+    }
+
     private func assertRange(_ range: TimeRange, start: Double, end: Double,
                              file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(range.start, start, accuracy: 0.000_001, file: file, line: line)

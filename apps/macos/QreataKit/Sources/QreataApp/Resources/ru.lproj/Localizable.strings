@@ -31,6 +31,10 @@
 "effects.autoZoomDescription" = "Приближает область, по которой вы кликнули";
 "effects.noRecordedClicks" = "В этой записи нет сохранённых кликов. Для подсветки и автозума нужна новая запись.";
 "effects.zoom" = "Зум";
+"timeline.microphone" = "Микрофон";
+"timeline.video" = "Видео";
+"timeline.speech" = "Речь";
+"timeline.zoom" = "Зум";
 "effects.addZoom" = "Добавить зум";
 "effects.byClicks" = "По кликам";
 "effects.setFocusPoint" = "Кликните по превью, чтобы задать точку фокуса";
@@ -129,6 +133,11 @@
 "launcher.microphone" = "Микрофон";
 "launcher.camera" = "Камера";
 "launcher.screen" = "Экран";
+"launcher.modeScreen" = "Экран + камера";
+"launcher.modeCameraOnly" = "Только я";
+"launcher.canvasLandscape" = "Горизонтальное видео · 16:9";
+"launcher.canvasPortrait" = "Вертикальное видео · 9:16";
+"launcher.canvasSquare" = "Квадратное видео · 1:1";
 "launcher.background" = "Фон";
 "launcher.cameraOff" = "Камера выключена";
 "launcher.noAccess" = "Нет доступа";
@@ -163,6 +172,8 @@
 "export.activate" = "Активировать…";
 "export.close" = "Закрыть";
 "export.video" = "Экспорт видео";
+"export.preparing" = "Подготавливаем экспорт…";
+"export.renderingFrames" = "Рендер кадров";
 "export.cancelAction" = "Отменить";
 "export.done" = "Готово!";
 "export.showInFinder" = "Показать в Finder";
@@ -181,8 +192,10 @@
 "editor.preparingSpeech" = "Готовим модель распознавания речи (обычно несколько секунд, чуть дольше при первом запуске)…";
 "editor.transcribing" = "Расшифровываем речь…";
 "editor.refreshTranscript" = "Обновить транскрипт";
+"editor.redetectTranscriptLanguage" = "Распознать заново с автоопределением языка";
 "editor.cut" = "Вырезать";
 "editor.copyText" = "Копировать текст";
+"editor.videoCaptions" = "Субтитры в видео";
 "editor.removeFillers" = "Убрать слова-паразиты";
 "transport.toStart" = "В начало";
 "transport.toEnd" = "В конец";
@@ -197,7 +210,11 @@
 "library.noRecordings" = "Записей пока нет";
 "library.openLibrary" = "Открыть библиотеку";
 "permissions.title" = "Сначала — разрешения.";
-"permissions.subtitle" = "Qreata нужен доступ, чтобы записывать видео";
+"permissions.subtitle" = "Для записи экрана нужен доступ к экрану. Режим «Только я» его не требует.";
+"permissions.cameraOnlyInstead" = "Записать только себя";
+"permissions.required" = "Обязательно";
+"permissions.optional" = "Опционально";
+"permissions.allow" = "Разрешить";
 "permissions.cameraReason" = "чтобы вас было видно";
 "permissions.microphoneReason" = "чтобы вас было слышно";
 "permissions.screen" = "Запись экрана";
@@ -207,6 +224,7 @@
 "about.tagline" = "Запись и монтаж экранных видео";
 "accounts.title" = "Аккаунты";
 "accounts.googleDrive" = "Google Диск";
+"accounts.driveHint" = "После подключения экспорт сможет сразу загружать файл и копировать ссылку.";
 "accounts.connectedAs" = "Подключено как %@";
 "accounts.disconnect" = "Отключить";
 "accounts.disconnectQuestion" = "Отключить Google Диск?";
@@ -273,6 +291,7 @@
 "recording.restart" = "Начать заново";
 "editor.resume" = "Продолжить";
 "recording.stop" = "Стоп";
+"recording.lowDiskAutoStopped" = "Запись остановлена до повреждения файлов: на диске заканчивается место.";
 "recording.cameraBackground" = "Фон камеры: %@";
 "recording.startFailed" = "Не удалось начать запись: %@";
 "recording.captureTarget.displayMissing" = "Выбранный дисплей больше недоступен. Выберите другой источник.";
@@ -355,6 +374,11 @@
 "launcher.square" = "Квадрат";
 "launcher.rectangle" = "Прямоуг.";
 "launcher.quality" = "Качество";
+"launcher.source" = "Источник и дорожки";
+"launcher.tracks" = "Дорожки";
+"launcher.newRecording" = "Новая запись";
+"launcher.captureTarget" = "Выбранный источник";
+"launcher.stopHint" = "Запустится отсчёт 3 секунды. Остановка — через строку меню.";
 "launcher.native" = "Как есть";
 "drive.accountNotConnected" = "Аккаунт не подключён";
 "drive.cancelled" = "Отменено";

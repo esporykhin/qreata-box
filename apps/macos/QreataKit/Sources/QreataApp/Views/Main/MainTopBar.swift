@@ -26,7 +26,7 @@ struct MainTopBar: View {
             trailing
         }
         .padding(.horizontal, Theme.Spacing.lg)
-        .frame(height: 52)
+        .frame(height: 64)
         .background(Theme.Light.background)
     }
 

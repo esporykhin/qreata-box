@@ -30,8 +30,9 @@ enum SidebarItem: CaseIterable, Identifiable {
 struct MainSidebar: View {
     @ObservedObject var model: MainWindowModel
     @ObservedObject var licenseController: LicenseController
+    var compact = false
 
-    static let width: CGFloat = 216
+    static let width: CGFloat = 224
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -49,7 +50,7 @@ struct MainSidebar: View {
                 .padding(.horizontal, Theme.Spacing.sm)
                 .padding(.bottom, Theme.Spacing.md)
         }
-        .frame(width: Self.width)
+        .frame(width: compact ? 184 : Self.width)
         .frame(maxHeight: .infinity)
         .background(Theme.Light.sidebar)
         .overlay(alignment: .trailing) {
@@ -98,12 +99,12 @@ struct MainSidebar: View {
                     .font(.system(size: 13, weight: .medium))
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(isActive ? Theme.Light.accent : Theme.Light.textPrimary)
+            .foregroundStyle(Theme.Light.textPrimary)
             .padding(.horizontal, Theme.Spacing.sm)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity)
             .background(isActive ? Theme.Light.accentSoft : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
         }
         .buttonStyle(.plain)
         .pointingCursor()
@@ -149,12 +150,12 @@ struct MainSidebar: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 13, weight: .regular))
-                .foregroundStyle(isActive ? Theme.Light.accent : Theme.Light.textMuted)
+                .foregroundStyle(isActive ? Theme.Light.textPrimary : Theme.Light.textMuted)
                 .padding(.horizontal, Theme.Spacing.sm)
                 .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(isActive ? Theme.Light.accentSoft : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
         }
         .buttonStyle(.plain)
         .pointingCursor()

@@ -20,12 +20,9 @@ final class MainWindowController: NSObject, NSWindowDelegate {
                                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                backing: .buffered,
                                defer: false)
-        // 1320×720: the editor screen's widest configuration — rail (56) + contextual
-        // panel (300) + preview (flexible, ≥380 min, plus the transport row's own
-        // ~600pt content minimum) + script panel (280) — needs at least this much width
-        // to fit both side panels open without clipping or wrapping any control (see
-        // `EditorWindowView`'s `.frame(minWidth:minHeight:)`).
-        window.minSize = NSSize(width: 1320, height: 720)
+        // The UI has explicit compact layouts below 1,100pt. Keep a practical floor for
+        // the preview/timeline while still allowing laptop split-screen and small windows.
+        window.minSize = NSSize(width: 900, height: 600)
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isReleasedWhenClosed = false

@@ -55,6 +55,10 @@ public struct ProjectManifest: Codable, Equatable {
     /// every manifest written before renaming existed, and for any recording the user
     /// hasn't renamed yet, in which case the library falls back to a date-derived title.
     public var displayName: String?
+    /// Additive recording intent. Missing means a legacy screen recording.
+    public var recordingMode: RecordingMode?
+    /// Chosen output frame for a camera-only recording.
+    public var cameraCanvasFormat: CameraCanvasFormat?
 
     public init(version: Int, createdAt: String, screenFile: String, cameraFile: String?,
                 micFile: String?, cursorFile: String?, durationSeconds: Double,
@@ -63,7 +67,9 @@ public struct ProjectManifest: Codable, Equatable {
                 micStartHostTime: Double? = nil, sessionStartHostTime: Double? = nil,
                 screenContinuations: [ScreenContinuation]? = nil,
                 mediaTracks: [MediaTrackDescriptor]? = nil,
-                displayName: String? = nil) {
+                displayName: String? = nil,
+                recordingMode: RecordingMode? = nil,
+                cameraCanvasFormat: CameraCanvasFormat? = nil) {
         self.version = version
         self.createdAt = createdAt
         self.screenFile = screenFile
@@ -81,6 +87,8 @@ public struct ProjectManifest: Codable, Equatable {
         self.screenContinuations = screenContinuations
         self.mediaTracks = mediaTracks
         self.displayName = displayName
+        self.recordingMode = recordingMode
+        self.cameraCanvasFormat = cameraCanvasFormat
     }
 
     /// Builds a manifest with the canonical asset filenames, using `nil` for disabled tracks.
@@ -91,7 +99,9 @@ public struct ProjectManifest: Codable, Equatable {
                                 cameraStartHostTime: Double? = nil,
                                 micStartHostTime: Double? = nil,
                                 sessionStartHostTime: Double? = nil,
-                                screenContinuations: [ScreenContinuation] = []) -> ProjectManifest {
+                                screenContinuations: [ScreenContinuation] = [],
+                                recordingMode: RecordingMode = .screen,
+                                cameraCanvasFormat: CameraCanvasFormat? = nil) -> ProjectManifest {
         ProjectManifest(version: 1, createdAt: now,
                         screenFile: "screen.mp4",
                         cameraFile: hasCamera ? "camera.mp4" : nil,
@@ -102,7 +112,9 @@ public struct ProjectManifest: Codable, Equatable {
                         cameraStartHostTime: cameraStartHostTime,
                         micStartHostTime: micStartHostTime,
                         sessionStartHostTime: sessionStartHostTime,
-                        screenContinuations: screenContinuations.isEmpty ? nil : screenContinuations)
+                        screenContinuations: screenContinuations.isEmpty ? nil : screenContinuations,
+                        recordingMode: recordingMode,
+                        cameraCanvasFormat: cameraCanvasFormat)
     }
 
     /// The raw descriptors for a role.  Callers that need only usable media should use
@@ -114,4 +126,6 @@ public struct ProjectManifest: Codable, Equatable {
     public func hasChunkTimeline(for role: MediaTrackRole) -> Bool {
         !mediaChunks(for: role).isEmpty
     }
+
+    public var isCameraOnly: Bool { recordingMode == .cameraOnly }
 }

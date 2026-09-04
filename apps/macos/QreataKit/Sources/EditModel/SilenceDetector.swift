@@ -45,6 +45,48 @@ public enum SilenceDetector {
         }
     }
 
+    /// Finds removable pauses from known speech intervals. When word-level transcript
+    /// timings exist this is more reliable than a fixed amplitude threshold: microphone
+    /// gain varies widely, while recognized words are already expressed in the exact
+    /// source-time coordinate used by the editor. Invalid/out-of-bounds intervals are
+    /// ignored or clamped, overlaps are merged, and only gaps meeting `minDuration`
+    /// before edge padding are returned.
+    public static func ranges(speechRanges: [TimeRange], duration: Double,
+                              settings: Settings) -> [TimeRange] {
+        guard duration.isFinite, duration > 0 else { return [] }
+
+        let sorted = speechRanges.compactMap { range -> TimeRange? in
+            guard range.start.isFinite, range.end.isFinite else { return nil }
+            let start = min(duration, max(0, range.start))
+            let end = min(duration, max(0, range.end))
+            guard end > start else { return nil }
+            return TimeRange(start: start, end: end)
+        }.sorted { lhs, rhs in
+            lhs.start == rhs.start ? lhs.end < rhs.end : lhs.start < rhs.start
+        }
+        guard !sorted.isEmpty else { return [] }
+
+        var merged: [TimeRange] = []
+        for range in sorted {
+            if let last = merged.last, range.start <= last.end {
+                merged[merged.count - 1] = TimeRange(start: last.start, end: max(last.end, range.end))
+            } else {
+                merged.append(range)
+            }
+        }
+
+        var result: [TimeRange] = []
+        var cursor = 0.0
+        for speech in merged {
+            appendPaddedGap(start: cursor, end: speech.start, duration: duration,
+                            settings: settings, to: &result)
+            cursor = max(cursor, speech.end)
+        }
+        appendPaddedGap(start: cursor, end: duration, duration: duration,
+                        settings: settings, to: &result)
+        return result
+    }
+
     /// Contiguous runs of buckets whose `abs(value) < threshold`, as half-open
     /// `[startIndex, endIndex)` sample-index pairs. Silence is already contiguous by
     /// construction here (no separate merge pass needed) since a run only ends the
@@ -78,5 +120,14 @@ public enum SilenceDetector {
         guard paddedEnd > paddedStart else { return nil }
 
         return TimeRange(start: paddedStart, end: paddedEnd)
+    }
+
+    private static func appendPaddedGap(start: Double, end: Double, duration: Double,
+                                        settings: Settings, to result: inout [TimeRange]) {
+        guard end - start >= settings.minDuration else { return }
+        let paddedStart = max(0, start + settings.edgePadding)
+        let paddedEnd = min(duration, end - settings.edgePadding)
+        guard paddedEnd > paddedStart else { return }
+        result.append(TimeRange(start: paddedStart, end: paddedEnd))
     }
 }

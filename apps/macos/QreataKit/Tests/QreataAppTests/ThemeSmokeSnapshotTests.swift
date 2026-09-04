@@ -23,6 +23,13 @@ final class ThemeSmokeSnapshotTests: XCTestCase {
     }
 
     func testRenderLibraryScreenSmoke() throws {
+        if let liveDirectory = ProcessInfo.processInfo.environment["QREATA_LIBRARY_SMOKE_DIR"] {
+            let view = LibraryScreenView(directoryProvider: { URL(fileURLWithPath: liveDirectory) },
+                                         refreshToken: 0, onOpen: { _ in }, onRecordNew: {})
+                .frame(width: 820, height: 760)
+            try render(view, to: "library.png")
+            return
+        }
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("qreata-theme-smoke-library-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
@@ -106,9 +113,9 @@ final class ThemeSmokeSnapshotTests: XCTestCase {
     }
 
     /// Bug-fix verification for the editor-overflow report: renders the editor with the
-    /// «Макет» contextual panel AND the script panel both open, at the main window's
-    /// exact min size (1320×720, see `MainWindowController`) and at 1400×800 — the two
-    /// sizes the fix must not clip (or wrap any transport-row control) at. Manual/
+    /// «Макет» contextual panel requested at compact, regular, and wide window sizes.
+    /// The responsive shell hides the script panel where it cannot coexist with a usable
+    /// preview and swaps in the compact transport row. Manual/
     /// eyeball check only, same as the other smoke tests in this file.
     func testRenderEditorShellBothPanelsOpenAtMinAndWideSizes() async throws {
         let width = 640
@@ -126,7 +133,11 @@ final class ThemeSmokeSnapshotTests: XCTestCase {
                                                         color: CIColor(red: 0.2, green: 0.4, blue: 0.9, alpha: 1),
                                                         to: projectDir.appendingPathComponent("screen.mp4"))
 
-        for (label, size) in [("min", CGSize(width: 1320, height: 720)), ("wide", CGSize(width: 1400, height: 800))] {
+        for (label, size) in [
+            ("compact", CGSize(width: 900, height: 600)),
+            ("regular", CGSize(width: 1_100, height: 700)),
+            ("wide", CGSize(width: 1_400, height: 800))
+        ] {
             let vm = try EditorViewModel(projectURL: projectDir, store: store)
             let player = PlayerController(viewModel: vm, screenURL: screenURL, cameraURL: nil,
                                            screenStartHostTime: nil, cameraStartHostTime: nil)

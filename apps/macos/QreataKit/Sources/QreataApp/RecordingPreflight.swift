@@ -42,7 +42,9 @@ enum RecordingPreflightEvaluator {
                          includeFocusReminder: Bool = true,
                          availableBytes: (URL) -> Int64? = CaptureDiskSafety.availableImportantUsageBytes) -> RecordingPreflightReport {
         var items: [RecordingPreflightItem] = []
-        items.append(permissionItem(.screen, required: true, state: permissionState(.screen)))
+        if configuration.mode == .screen {
+            items.append(permissionItem(.screen, required: true, state: permissionState(.screen)))
+        }
         if configuration.captureCamera {
             items.append(permissionItem(.camera, required: true, state: permissionState(.camera)))
         }
@@ -50,7 +52,9 @@ enum RecordingPreflightEvaluator {
             items.append(permissionItem(.microphone, required: true, state: permissionState(.microphone)))
         }
 
-        if let target = configuration.captureTarget {
+        if configuration.mode == .cameraOnly {
+            // There is no ScreenCaptureKit source in self-recording mode.
+        } else if let target = configuration.captureTarget {
             do {
                 _ = try CaptureTargetResolver.resolve(target, in: catalog,
                                                       privacy: configuration.capturePrivacyPolicy,
@@ -69,8 +73,10 @@ enum RecordingPreflightEvaluator {
                                sourceError: .targetNotFound(.display), disk: nil))
         }
 
-        let tracks: [CaptureTrack] = [.screen, .systemAudio]
-            + (configuration.captureCamera ? [.camera] : [])
+        let tracks: [CaptureTrack] = configuration.mode == .cameraOnly
+            ? [.camera] + (configuration.captureMic ? [.microphone] : [])
+            : [.screen, .systemAudio]
+                + (configuration.captureCamera ? [.camera] : [])
             + (configuration.captureMic ? [.microphone] : [])
         do {
             let estimate = try CaptureDiskSafety.preflight(destination: destination, tracks: tracks,

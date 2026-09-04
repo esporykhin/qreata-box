@@ -30,6 +30,10 @@
 "effects.autoZoomDescription" = "Zoom in on the area you clicked";
 "effects.noRecordedClicks" = "No recorded clicks in this video. Click effects and auto-zoom need a new recording.";
 "effects.zoom" = "Zoom";
+"timeline.microphone" = "Microphone";
+"timeline.video" = "Video";
+"timeline.speech" = "Speech";
+"timeline.zoom" = "Zoom";
 "effects.addZoom" = "Add zoom";
 "effects.byClicks" = "By clicks";
 "effects.setFocusPoint" = "Click the preview to set the focus point";
@@ -128,6 +132,11 @@
 "launcher.microphone" = "Microphone";
 "launcher.camera" = "Camera";
 "launcher.screen" = "Screen";
+"launcher.modeScreen" = "Screen + camera";
+"launcher.modeCameraOnly" = "Just me";
+"launcher.canvasLandscape" = "Landscape video · 16:9";
+"launcher.canvasPortrait" = "Vertical video · 9:16";
+"launcher.canvasSquare" = "Square video · 1:1";
 "launcher.background" = "Background";
 "launcher.cameraOff" = "Camera off";
 "launcher.noAccess" = "No access";
@@ -162,6 +171,8 @@
 "export.activate" = "Activate…";
 "export.close" = "Close";
 "export.video" = "Export video";
+"export.preparing" = "Preparing the export…";
+"export.renderingFrames" = "Rendering frames";
 "export.cancelAction" = "Cancel";
 "export.done" = "Done!";
 "export.showInFinder" = "Show in Finder";
@@ -180,8 +191,10 @@
 "editor.preparingSpeech" = "Preparing the speech recognition model (usually a few seconds, a little longer the first time)…";
 "editor.transcribing" = "Transcribing speech…";
 "editor.refreshTranscript" = "Refresh transcript";
+"editor.redetectTranscriptLanguage" = "Transcribe again with automatic language detection";
 "editor.cut" = "Cut";
 "editor.copyText" = "Copy text";
+"editor.videoCaptions" = "Captions in video";
 "editor.removeFillers" = "Remove filler words";
 "transport.toStart" = "To start";
 "transport.toEnd" = "To end";
@@ -196,7 +209,11 @@
 "library.noRecordings" = "No recordings yet";
 "library.openLibrary" = "Open library";
 "permissions.title" = "First, grant permissions.";
-"permissions.subtitle" = "Qreata needs access to record video";
+"permissions.subtitle" = "Screen access is needed for screen recording. Just Me mode does not require it.";
+"permissions.cameraOnlyInstead" = "Record just me";
+"permissions.required" = "Required";
+"permissions.optional" = "Optional";
+"permissions.allow" = "Allow";
 "permissions.cameraReason" = "so you can be seen";
 "permissions.microphoneReason" = "so you can be heard";
 "permissions.screen" = "Screen recording";
@@ -206,6 +223,7 @@
 "about.tagline" = "Record and edit screen videos";
 "accounts.title" = "Accounts";
 "accounts.googleDrive" = "Google Drive";
+"accounts.driveHint" = "After connecting, exports can upload the file and copy a share link.";
 "accounts.connectedAs" = "Connected as %@";
 "accounts.disconnect" = "Disconnect";
 "accounts.disconnectQuestion" = "Disconnect Google Drive?";
@@ -272,6 +290,7 @@
 "recording.restart" = "Restart";
 "editor.resume" = "Resume";
 "recording.stop" = "Stop";
+"recording.lowDiskAutoStopped" = "Recording stopped before files were damaged because disk space is running low.";
 "recording.cameraBackground" = "Camera background: %@";
 "recording.startFailed" = "Couldn't start recording: %@";
 "recording.captureTarget.displayMissing" = "The selected display is no longer available. Choose another source.";
@@ -354,6 +373,11 @@
 "launcher.square" = "Square";
 "launcher.rectangle" = "Rectangle";
 "launcher.quality" = "Quality";
+"launcher.source" = "Source and tracks";
+"launcher.tracks" = "Tracks";
+"launcher.newRecording" = "New recording";
+"launcher.captureTarget" = "Selected source";
+"launcher.stopHint" = "A 3-second countdown will start. Stop from the menu bar.";
 "launcher.native" = "As is";
 "drive.accountNotConnected" = "Account isn't connected";
 "drive.cancelled" = "Cancelled";

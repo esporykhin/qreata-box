@@ -29,19 +29,10 @@ struct TellaLauncherView: View {
 
     var body: some View {
         ZStack {
-            Color(hex: "#151517")
-
-            VStack(spacing: 8) {
-                topBar
-                previewStage
-                selfViewControls
-                Spacer(minLength: 0)
-                bottomBar
+            Theme.Light.background
+            GeometryReader { proxy in
+                launcherLayout(in: proxy.size)
             }
-            .padding(.horizontal, LauncherWindowLayout.contentHorizontalInset)
-            .padding(.vertical, LauncherWindowLayout.contentVerticalInset)
-            .frame(width: LauncherWindowLayout.contentSize.width,
-                   height: LauncherWindowLayout.contentSize.height)
 
             if let section = openBottomMenu {
                 bottomMenuOverlay(for: section)
@@ -65,7 +56,7 @@ struct TellaLauncherView: View {
             microphones = DeviceCatalog.microphones()
             syncPickerModeWithCurrentTarget()
             selfPreview.setEffect(viewModel.cameraBackground)
-            Task { await loadCaptureSources() }
+            if viewModel.recordingMode == .screen { Task { await loadCaptureSources() } }
         }
         .onChange(of: viewModel.cameraBackground) { _, newValue in
             selfPreview.setEffect(newValue)
@@ -78,13 +69,250 @@ struct TellaLauncherView: View {
             preflightReport = nil
             activePreflightReport = nil
         }
+        .onChange(of: viewModel.recordingMode) { _, mode in
+            preflightReport = nil
+            activePreflightReport = nil
+            if mode == .screen { Task { await loadCaptureSources() } }
+        }
         .onExitCommand(perform: handleExitCommand)
+    }
+
+    @ViewBuilder
+    private func launcherLayout(in size: CGSize) -> some View {
+        let compact = size.width < 860
+        let outerPadding: CGFloat = compact ? Theme.Spacing.row : LauncherWindowLayout.contentHorizontalInset
+        let availableWidth = max(0, size.width - outerPadding * 2)
+        let panelWidth = min(360, max(320, availableWidth * 0.34))
+        let previewWidth = max(0, availableWidth - panelWidth - Theme.Spacing.md)
+
+        VStack(spacing: Theme.Spacing.row) {
+            topBar
+            if compact {
+                VStack(spacing: Theme.Spacing.row) {
+                    previewStage
+                        .frame(maxWidth: .infinity)
+                        .frame(height: max(190, min(280, size.height * 0.38)))
+                    settingsPanel
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else {
+                HStack(alignment: .top, spacing: Theme.Spacing.md) {
+                    previewStage
+                        .frame(width: previewWidth)
+                        .frame(maxHeight: .infinity)
+                        .clipped()
+                    settingsPanel
+                        .frame(width: panelWidth)
+                        .frame(maxHeight: .infinity)
+                }
+                .frame(width: availableWidth, alignment: .leading)
+            }
+        }
+        .padding(.horizontal, outerPadding)
+        .padding(.vertical, compact ? Theme.Spacing.row : LauncherWindowLayout.contentVerticalInset)
+        .frame(width: size.width, height: size.height)
+    }
+
+    private var settingsPanel: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: Theme.Spacing.group) {
+                    recordingStatus
+                    qualityControls
+                    sourceAndTrackControls
+                    if viewModel.recordingMode == .screen {
+                        selfViewControls
+                        backgroundControls
+                    }
+                }
+                .padding(Theme.Spacing.md)
+            }
+
+            Theme.Light.separator
+            recordButton
+                .frame(maxWidth: .infinity)
+                .padding(Theme.Spacing.md)
+        }
+        .background(Theme.Light.surface)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+            .strokeBorder(Theme.Light.line, lineWidth: 1))
     }
 
     // MARK: - Reactive camera preview
 
+    private var recordingStatus: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+            Text(QreataL10n.tr("launcher.ready"))
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Theme.Light.textPrimary)
+            Text(QreataL10n.tr("launcher.stopHint"))
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.Light.textSecondary)
+        }
+    }
+
+    private var qualityControls: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            QreataGroupLabel(QreataL10n.tr("launcher.quality"))
+            QreataSegmentedPicker(selection: $viewModel.preset,
+                                  options: viewModel.recordingMode == .cameraOnly
+                                    ? [(.p720, "720p"), (.p1080, "1080p")]
+                                    : [(.p720, "720p"), (.p1080, "1080p"), (.p4k, "4K")])
+        }
+    }
+
+    private var sourceAndTrackControls: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.row) {
+            QreataGroupLabel(QreataL10n.tr("launcher.source"))
+            QreataSegmentedPicker(selection: $viewModel.recordingMode, options: [
+                (.screen, QreataL10n.tr("launcher.modeScreen")),
+                (.cameraOnly, QreataL10n.tr("launcher.modeCameraOnly"))
+            ])
+            if viewModel.recordingMode == .screen {
+                launcherSelectionRow(
+                    section: .screen,
+                    icon: "display",
+                    title: QreataL10n.tr("launcher.screen"),
+                    detail: screenChipTitle
+                )
+            } else {
+                QreataSegmentedPicker(selection: $viewModel.cameraCanvasFormat, options: [
+                    (.landscape, "16:9"), (.portrait, "9:16"), (.square, "1:1")
+                ])
+            }
+
+            QreataGroupLabel(QreataL10n.tr("launcher.tracks"))
+                .padding(.top, Theme.Spacing.xs)
+            launcherTrackRow(
+                section: .microphone,
+                icon: viewModel.micEnabled ? "mic.fill" : "mic.slash",
+                title: QreataL10n.tr("launcher.microphone"),
+                detail: microphoneChipTitle,
+                isOn: $viewModel.micEnabled
+            )
+            launcherTrackRow(
+                section: .camera,
+                icon: viewModel.recordingMode == .cameraOnly || viewModel.cameraEnabled ? "video.fill" : "video.slash",
+                title: QreataL10n.tr("launcher.camera"),
+                detail: cameraChipTitle,
+                isOn: Binding(get: { viewModel.recordingMode == .cameraOnly || viewModel.cameraEnabled },
+                              set: { if viewModel.recordingMode == .screen { viewModel.cameraEnabled = $0 } })
+            )
+        }
+    }
+
+    private func launcherSelectionRow(section: LauncherSettingsSection,
+                                      icon: String,
+                                      title: String,
+                                      detail: String) -> some View {
+        Button { presentMenu(section) } label: {
+            HStack(spacing: Theme.Spacing.row) {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Theme.Light.textPrimary)
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .medium))
+                    Text(detail)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.Light.textSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Theme.Light.textMuted)
+            }
+            .foregroundStyle(Theme.Light.textPrimary)
+            .padding(.horizontal, Theme.Spacing.row)
+            .frame(height: 52)
+            .background(Theme.Light.sunken)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func launcherTrackRow(section: LauncherSettingsSection,
+                                  icon: String,
+                                  title: String,
+                                  detail: String,
+                                  isOn: Binding<Bool>) -> some View {
+        HStack(spacing: Theme.Spacing.sm) {
+            Button { presentMenu(section) } label: {
+                HStack(spacing: Theme.Spacing.row) {
+                    Image(systemName: icon)
+                        .font(.system(size: 14, weight: .medium))
+                        .frame(width: 24)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                            .font(.system(size: 13, weight: .medium))
+                        Text(detail)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Theme.Light.textSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(Theme.Light.textPrimary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Toggle(title, isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(QreataToggleStyle())
+                .frame(width: 38)
+        }
+        .padding(.horizontal, Theme.Spacing.row)
+        .frame(height: 52)
+        .background(Theme.Light.sunken)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+    }
+
+    private func presentMenu(_ section: LauncherSettingsSection) {
+        withAnimation(.easeOut(duration: 0.14)) {
+            showAdvancedMenu = false
+            openBottomMenu = (openBottomMenu == section) ? nil : section
+        }
+    }
+
+    private var backgroundControls: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            QreataGroupLabel(QreataL10n.tr("launcher.background"))
+            QreataSegmentedPicker(selection: Binding(
+                get: {
+                    switch viewModel.cameraBackground {
+                    case nil: return 0
+                    case .blur: return 1
+                    case .color: return 2
+                    }
+                },
+                set: { value in
+                    switch value {
+                    case 1: viewModel.setCameraBackground(.blur(intensity: 0.7))
+                    case 2: viewModel.setCameraBackground(.color(hex: "#1A1A2E"))
+                    default: viewModel.setCameraBackground(nil)
+                    }
+                }
+            ), options: [
+                (0, QreataL10n.tr("effects.none")),
+                (1, QreataL10n.tr("effects.blur")),
+                (2, QreataL10n.tr("effects.color"))
+            ])
+        }
+    }
+
     private var previewSize: CGSize {
-        LauncherWindowLayout.previewSize(shape: viewModel.launcherShape, size: viewModel.launcherSize)
+        if viewModel.recordingMode == .cameraOnly {
+            switch viewModel.cameraCanvasFormat {
+            case .landscape: return CGSize(width: 360, height: 202)
+            case .portrait: return CGSize(width: 220, height: 391)
+            case .square: return CGSize(width: 300, height: 300)
+            }
+        }
+        return LauncherWindowLayout.previewSize(shape: viewModel.launcherShape, size: viewModel.launcherSize)
     }
 
     private var previewStage: some View {
@@ -100,8 +328,20 @@ struct TellaLauncherView: View {
                 .animation(.easeInOut(duration: 0.18), value: viewModel.launcherSize)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .frame(height: LauncherWindowLayout.previewStageHeight)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .overlay(alignment: .topLeading) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                Text(viewModel.recordingMode == .cameraOnly
+                     ? QreataL10n.tr("launcher.modeCameraOnly")
+                     : QreataL10n.tr("launcher.captureTarget"))
+                    .font(.system(size: 12, weight: .semibold))
+                Text(viewModel.recordingMode == .cameraOnly ? cameraCanvasTitle : screenChipTitle)
+                    .font(.system(size: 11))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(.white)
+            .padding(Theme.Spacing.row)
+        }
     }
 
     @ViewBuilder
@@ -145,13 +385,16 @@ struct TellaLauncherView: View {
     }
 
     private var previewShape: AnyShape {
+        if viewModel.recordingMode == .cameraOnly {
+            return AnyShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
         switch viewModel.launcherShape {
         case .circle:
-            AnyShape(Circle())
+            return AnyShape(Circle())
         case .square:
-            AnyShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            return AnyShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         case .rectangle:
-            AnyShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            return AnyShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
     }
 
@@ -174,12 +417,12 @@ struct TellaLauncherView: View {
         HStack(spacing: 10) {
             closeLauncherButton
             VStack(alignment: .leading, spacing: 1) {
-                Text("Qreata")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
+                Text(QreataL10n.tr("launcher.newRecording"))
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Theme.Light.textPrimary)
                 Text(statusText)
                     .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.72))
+                    .foregroundStyle(Theme.Light.textSecondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
@@ -192,9 +435,9 @@ struct TellaLauncherView: View {
         Button(action: onClose) {
             Image(systemName: "xmark")
                 .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.Light.textSecondary)
                 .frame(width: 32, height: 32)
-                .background(Color.black.opacity(0.30))
+                .background(Theme.Light.sunken)
                 .clipShape(Circle())
         }
         .buttonStyle(.plain)
@@ -251,8 +494,10 @@ struct TellaLauncherView: View {
                                 selection: viewModel.launcherSize) { viewModel.launcherSize = $0 }
         }
         .padding(LauncherWindowLayout.selfViewPanelPadding)
-        .background(Color.black.opacity(0.30))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(Theme.Light.surface)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+            .strokeBorder(Theme.Light.line, lineWidth: 1))
     }
 
     private func labeledSegmentedRow<Value: Hashable>(title: String,
@@ -262,7 +507,7 @@ struct TellaLauncherView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.74))
+                .foregroundStyle(Theme.Light.textMuted)
             selfViewChipRow(items: items, selection: selection, onSelect: onSelect)
         }
     }
@@ -270,7 +515,7 @@ struct TellaLauncherView: View {
     private func selfViewChipRow<Value: Hashable>(items: [(value: Value, label: String)],
                                                     selection: Value,
                                                     onSelect: @escaping (Value) -> Void) -> some View {
-        let availableWidth = LauncherWindowLayout.contentWidth
+        let availableWidth = min(320, LauncherWindowLayout.contentWidth)
             - LauncherWindowLayout.selfViewPanelPadding * 2
         let itemWidth = LauncherWindowLayout.equalItemWidth(
             totalWidth: availableWidth,
@@ -288,10 +533,12 @@ struct TellaLauncherView: View {
                         .font(.system(size: 11, weight: .medium))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.Light.textPrimary)
                         .frame(width: itemWidth, height: 26)
-                        .background(selected ? Color.white.opacity(0.32) : Color.white.opacity(0.12))
-                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .background(selected ? Theme.Light.surface : Theme.Light.sunken)
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.swatch, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.swatch, style: .continuous)
+                            .strokeBorder(selected ? Theme.Light.textPrimary : Theme.Light.line, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
             }
@@ -305,19 +552,21 @@ struct TellaLauncherView: View {
         Button {
             Task { await refreshPreflight() }
         } label: {
-            ZStack {
-                Circle()
-                    .fill(Color.white)
-                    .frame(width: 46, height: 46)
-                Circle()
-                    .fill(Theme.Launcher.accent)
-                    .frame(width: 38, height: 38)
+            HStack(spacing: Theme.Spacing.sm) {
+                Image(systemName: "record.circle")
+                Text(QreataL10n.tr("launcher.record"))
+                    .font(.system(size: 13, weight: .semibold))
                 if isPreparing {
                     ProgressView()
                         .controlSize(.small)
                         .tint(.white)
                 }
             }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .frame(height: 42)
+            .background(Theme.accent)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(isPreparing)
@@ -330,7 +579,8 @@ struct TellaLauncherView: View {
 
     private func refreshPreflight() async {
         guard !isActivePreflightRunning else { return }
-        if PermissionsServiceLive().state(of: .screen) == .granted,
+        if viewModel.recordingMode == .screen,
+           PermissionsServiceLive().state(of: .screen) == .granted,
            let refreshed = try? await CaptureSourceCatalog.loadFromSystem() {
             sourceCatalog = refreshed
         }
@@ -626,8 +876,6 @@ struct TellaLauncherView: View {
                           icon: "person.crop.rectangle",
                           title: QreataL10n.tr("launcher.background"),
                           detail: backgroundChipTitle)
-            Spacer(minLength: 4)
-            recordButton
         }
         .frame(height: 48)
     }
@@ -649,10 +897,12 @@ struct TellaLauncherView: View {
                     .font(.system(size: 9.5, weight: .medium))
                     .lineLimit(1)
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(Theme.Light.textPrimary)
             .frame(width: 54, height: 42)
-            .background(openBottomMenu == section ? Color.white.opacity(0.25) : Color.white.opacity(0.10))
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(openBottomMenu == section ? Theme.Light.surface : Theme.Light.sunken)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
+                .strokeBorder(Theme.Light.line, lineWidth: 1))
         }
         .buttonStyle(.plain)
         .help(detail.isEmpty ? title : "\(title): \(detail)")
@@ -667,11 +917,21 @@ struct TellaLauncherView: View {
     }
 
     private var cameraChipTitle: String {
-        guard viewModel.cameraEnabled else { return QreataL10n.tr("launcher.cameraOffShort") }
+        guard viewModel.recordingMode == .cameraOnly || viewModel.cameraEnabled else {
+            return QreataL10n.tr("launcher.cameraOffShort")
+        }
         guard let selected = cameras.first(where: { $0.id == viewModel.selectedCameraID }) ?? cameras.first else {
             return QreataL10n.tr("launcher.hdCamera")
         }
         return selected.name
+    }
+
+    private var cameraCanvasTitle: String {
+        switch viewModel.cameraCanvasFormat {
+        case .landscape: return QreataL10n.tr("launcher.canvasLandscape")
+        case .portrait: return QreataL10n.tr("launcher.canvasPortrait")
+        case .square: return QreataL10n.tr("launcher.canvasSquare")
+        }
     }
 
     private var screenChipTitle: String {
@@ -934,7 +1194,10 @@ struct TellaLauncherView: View {
         FlatMenuOverlay(onDismiss: { showAdvancedMenu = false }) {
             VStack(alignment: .leading, spacing: 4) {
                 OverlayHeader(title: QreataL10n.tr("launcher.quality"), onDismiss: { showAdvancedMenu = false })
-                InlineSegmentedRow(items: QualityPreset.allCases.map { (value: $0, label: presetLabel($0)) },
+                InlineSegmentedRow(items: (viewModel.recordingMode == .cameraOnly
+                                            ? [QualityPreset.p720, .p1080]
+                                            : QualityPreset.allCases)
+                                            .map { (value: $0, label: presetLabel($0)) },
                                     selection: viewModel.preset) { preset in
                     viewModel.preset = preset
                 }

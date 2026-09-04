@@ -43,6 +43,8 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, @unchecked 
     }
 
     private let deviceID: String?
+    private let logicalTrack: RecordingTrack
+    private let healthTrack: CaptureTrack
     private let sampleQueue = DispatchQueue(label: "recorder.camera.rollingWriter")
     private let stateLock = NSLock()
     private let reporterLock = NSLock()
@@ -62,7 +64,12 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, @unchecked 
     public var previewAttachment: ((AVCaptureSession) -> Void)?
     public var previewFrameHandler: ((CVPixelBuffer) -> Void)?
 
-    public init(deviceID: String? = nil) { self.deviceID = deviceID }
+    public init(deviceID: String? = nil, logicalTrack: RecordingTrack = .camera,
+                healthTrack: CaptureTrack = .camera) {
+        self.deviceID = deviceID
+        self.logicalTrack = logicalTrack
+        self.healthTrack = healthTrack
+    }
 
     public var startedAtHostTime: Double? {
         stateLock.lock(); defer { stateLock.unlock() }
@@ -104,7 +111,7 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, @unchecked 
                     // receiving frames. Report at the AVCapture callback boundary and
                     // keep writer failures as their own `.failed` events.
                     self?.reportHealth(.sample(
-                        .camera,
+                        self?.healthTrack ?? .camera,
                         bytes: Int64(max(0, CMSampleBufferGetTotalSampleSize(sampleBuffer)))
                     ))
                     let boxedSample = UncheckedSendableBox(sampleBuffer)
@@ -114,10 +121,10 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, @unchecked 
                 // cannot renegotiate or interrupt the selected camera device.
                 CameraSessionHubLive.shared.lockGraphForRecording()
             }
-            reportHealth(.connected(.camera, true))
+            reportHealth(.connected(healthTrack, true))
             try await waitForFirstSample()
         } catch {
-            reportHealth(.failed(.camera, message: error.localizedDescription))
+            reportHealth(.failed(healthTrack, message: error.localizedDescription))
             await cleanUpAfterStartFailure()
             throw error as? RecordingError ?? RecordingError.deviceUnavailable("камера: \(error)")
         }
@@ -217,9 +224,9 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, @unchecked 
     }
 
     private func consume(_ sampleBuffer: CMSampleBuffer) {
-        guard sampleBuffer.isValid else { reportHealth(.dropped(.camera, count: 1)); return }
+        guard sampleBuffer.isValid else { reportHealth(.dropped(healthTrack, count: 1)); return }
         let rawPTS = sampleBuffer.presentationTimeStamp
-        guard rawPTS.isValid else { reportHealth(.dropped(.camera, count: 1)); return }
+        guard rawPTS.isValid else { reportHealth(.dropped(healthTrack, count: 1)); return }
         stateLock.lock()
         if state.stopping || state.isPaused { stateLock.unlock(); return }
         if state.needsResumeRebase {
@@ -233,7 +240,7 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, @unchecked 
         }
         let normalizedPTS = CMTimeSubtract(rawPTS, state.pauseOffset)
         stateLock.unlock()
-        guard normalizedPTS.isValid else { reportHealth(.dropped(.camera, count: 1)); return }
+        guard normalizedPTS.isValid else { reportHealth(.dropped(healthTrack, count: 1)); return }
 
         do {
             if let activeChunk,
@@ -254,13 +261,13 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, @unchecked 
                         to chunk: WriterChunk) {
         guard chunk.input.isReadyForMoreMediaData,
               let rebased = shifted(sampleBuffer, by: chunk.normalizedStartPTS ?? normalizedPTS) else {
-            reportHealth(.dropped(.camera, count: 1))
+            reportHealth(.dropped(healthTrack, count: 1))
             return
         }
         guard chunk.input.append(rebased) else {
             let message = chunk.writer.error?.localizedDescription ?? "camera append failed"
             recordFailure(message)
-            reportHealth(.failed(.camera, message: message))
+            reportHealth(.failed(healthTrack, message: message))
             return
         }
         chunk.lastNormalizedPTS = normalizedPTS
@@ -281,12 +288,20 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, @unchecked 
         let format = CMSampleBufferGetFormatDescription(sampleBuffer)
         let size = format.map(CMVideoFormatDescriptionGetDimensions) ?? CMVideoDimensions(width: 1280, height: 720)
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
-        let bitrate = max(2_000_000, min(20_000_000, Int(size.width * size.height) * 5))
+        // Noisy webcam footage is substantially harder to compress than a desktop. The
+        // previous ~4.6 Mbps at 720p visibly smeared hair/skin in low light; use roughly
+        // twice the bits-per-pixel budget and H.264 High profile.
+        let bitrate = max(8_000_000, min(32_000_000, Int(size.width * size.height) * 10))
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264,
             AVVideoWidthKey: Int(size.width),
             AVVideoHeightKey: Int(size.height),
-            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: bitrate]
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: bitrate,
+                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+                AVVideoExpectedSourceFrameRateKey: 30,
+                AVVideoMaxKeyFrameIntervalKey: 60
+            ]
         ])
         input.expectsMediaDataInRealTime = true
         guard writer.canAdd(input) else { throw RecordingError.writerFailed("cannot add camera chunk input") }
@@ -300,7 +315,7 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, @unchecked 
         if timelineOriginPTS == nil { timelineOriginPTS = normalizedPTS }
         chunk.timelineStartPTS = CMTimeSubtract(normalizedPTS, timelineOriginPTS ?? normalizedPTS)
         activeChunk = chunk
-        report(TrackChunk(track: .camera, file: url.lastPathComponent, sequence: sequence,
+        report(TrackChunk(track: logicalTrack, file: url.lastPathComponent, sequence: sequence,
                           lifecycle: .open, sessionStartSeconds: seconds(chunk.timelineStartPTS)))
         return chunk
     }
@@ -337,13 +352,13 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, @unchecked 
         chunk.writer.finishWriting { [finalizationGroup] in
             let succeeded = chunk.writer.status == .completed
             let bytes = (try? FileManager.default.attributesOfItem(atPath: chunk.outputURL.path)[.size]) as? Int64
-            reporter?(TrackChunk(track: .camera, file: chunk.outputURL.lastPathComponent, sequence: chunk.sequence,
+            reporter?(TrackChunk(track: self.logicalTrack, file: chunk.outputURL.lastPathComponent, sequence: chunk.sequence,
                                   lifecycle: succeeded ? .finalized : .failed,
                                   sessionStartSeconds: start, sessionEndSeconds: end, byteCount: bytes))
             if !succeeded {
                 let message = chunk.writer.error?.localizedDescription ?? "camera chunk finalization failed"
                 self.recordFailure(message)
-                self.reportHealth(.failed(.camera, message: message))
+                self.reportHealth(.failed(self.healthTrack, message: message))
             }
             finalizationGroup.leave()
         }
@@ -361,7 +376,7 @@ public final class CameraTrackRecorderLive: NSObject, TrackRecorder, @unchecked 
     private func releaseCameraSession() async {
         await MainActor.run { CameraSessionHubLive.shared.unlockGraphForRecording() }
         await CameraSessionHubLive.shared.stop()
-        reportHealth(.connected(.camera, false))
+        reportHealth(.connected(healthTrack, false))
     }
 
     private func currentReporter() -> (@Sendable (TrackChunk) -> Void)? {

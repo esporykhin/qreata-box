@@ -85,7 +85,7 @@ final class TranscriptionViewModelTests: XCTestCase {
                                   segments: [TranscriptSegment(start: 0, end: 1, text: "привет")],
                                   createdAt: "2026-08-10T10:00:00.000Z", timebase: MicTimebase.sessionMarker)
         XCTAssertEqual(vm.phase, .done(expected))
-        XCTAssertEqual(engine.capturedLocale, "ru-RU")
+        XCTAssertEqual(engine.capturedLocale, "auto")
         XCTAssertEqual(engine.capturedURL, store.mediaURL(in: dir, file: "mic.m4a"))
     }
 

@@ -24,26 +24,31 @@ struct MainWindowView: View {
     @State private var languageRefreshToken = UUID()
 
     var body: some View {
-        HStack(spacing: 0) {
-            if showSidebar {
-                MainSidebar(model: model, licenseController: licenseController)
-                    .transition(.opacity)
-            }
-            VStack(spacing: 0) {
-                MainTopBar(model: model, licenseController: licenseController, showWordmark: !showSidebar)
-                Theme.Light.separator
-                ZStack {
-                    screen(for: model.screen)
-                        .id(screenIdentity(model.screen))
-                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
+        GeometryReader { proxy in
+            HStack(spacing: 0) {
+                if showSidebar {
+                    MainSidebar(model: model, licenseController: licenseController,
+                                compact: proxy.size.width < 1_080)
+                        .transition(.opacity)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .animation(.easeInOut(duration: 0.22), value: screenIdentity(model.screen))
+                VStack(spacing: 0) {
+                    if case .editor = model.screen {
+                        MainTopBar(model: model, licenseController: licenseController, showWordmark: false)
+                        Theme.Light.separator
+                    }
+                    ZStack {
+                        screen(for: model.screen)
+                            .id(screenIdentity(model.screen))
+                            .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .animation(.easeInOut(duration: 0.22), value: screenIdentity(model.screen))
+                }
             }
         }
         .animation(.easeInOut(duration: 0.18), value: showSidebar)
         .background(Theme.Light.background)
-        .frame(minWidth: 1320, minHeight: 720)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .id(languageRefreshToken)
         .onReceive(NotificationCenter.default.publisher(for: QreataL10n.languageDidChangeNotification)) { _ in
             languageRefreshToken = UUID()

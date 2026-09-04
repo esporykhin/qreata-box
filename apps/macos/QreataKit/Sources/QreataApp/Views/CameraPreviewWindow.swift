@@ -36,6 +36,10 @@ final class CameraPreviewWindowController {
     /// inside it and clipped by the circular mask).
     private static let pillGap: CGFloat = 8
     private static let pillHeight: CGFloat = 40
+    /// Size of the actual live camera surface. Screen recordings use the compact round
+    /// bubble; camera-only recordings replace it with a large canvas in the chosen ratio.
+    private var previewSize = NSSize(width: diameter, height: diameter)
+    private var isCameraOnlyCanvas = false
 
     /// Weak: this controller is retained by `QreataApp` for the app's lifetime; the view
     /// model isn't retained back the other way to avoid a cycle. Wired once in
@@ -319,16 +323,19 @@ final class CameraPreviewWindowController {
         let panel = self.panel ?? makePanel()
         self.panel = panel
         isBubbleVisible = true
+        isCameraOnlyCanvas = viewModel?.recordingMode == .cameraOnly
+        previewSize = desiredPreviewSize()
         effect = viewModel?.cameraBackground
         resetEffectState()
         let scale = panel.screen?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-        bubblePixelSize = Self.diameter * scale
+        bubblePixelSize = min(previewSize.width, previewSize.height) * scale
         FileLog.log("CameraPreviewWindowController.show: effect=\(Self.describe(effect))")
 
         rebuildContentLayer()
         ensurePillHostingView()
         layoutPanel()
         panel.orderFrontRegardless()
+        if isCameraOnlyCanvas { setPillVisible(true, animated: false) }
 
         lastFrameActivityAt = nil
         setStallIndicatorVisible(false)
@@ -492,7 +499,7 @@ final class CameraPreviewWindowController {
     private func rebuildContentLayer() {
         guard let circleContainerView, effectLayer == nil else { return }
         let layer = CALayer()
-        layer.frame = CGRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter)
+        layer.frame = CGRect(origin: .zero, size: previewSize)
         layer.contentsGravity = .resizeAspectFill
         circleContainerView.layer?.addSublayer(layer)
         effectLayer = layer
@@ -841,7 +848,7 @@ final class CameraPreviewWindowController {
         panel.contentView = container
         contentContainerView = container
 
-        let circle = NSView(frame: NSRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter))
+        let circle = NSView(frame: NSRect(origin: .zero, size: previewSize))
         circle.wantsLayer = true
         circle.layer?.cornerRadius = Self.diameter / 2
         circle.layer?.masksToBounds = true
@@ -885,20 +892,22 @@ final class CameraPreviewWindowController {
         let pillWidth: CGFloat
         if let pillHostingView {
             pillHostingView.frame.size = pillHostingView.fittingSize
-            pillWidth = max(pillHostingView.fittingSize.width, Self.diameter * 0.5)
+            pillWidth = max(pillHostingView.fittingSize.width, previewSize.width * 0.5)
         } else {
             pillWidth = 0
         }
         let hasPill = pillHostingView != nil
-        let totalWidth = max(Self.diameter, pillWidth)
-        let totalHeight = Self.diameter + (hasPill ? Self.pillGap + Self.pillHeight : 0)
+        let totalWidth = max(previewSize.width, pillWidth)
+        let totalHeight = previewSize.height + (hasPill ? Self.pillGap + Self.pillHeight : 0)
 
         panel.setContentSize(NSSize(width: totalWidth, height: totalHeight))
         container.frame = NSRect(x: 0, y: 0, width: totalWidth, height: totalHeight)
 
         let circleOriginY = hasPill ? Self.pillHeight + Self.pillGap : 0
-        circle.frame = NSRect(x: (totalWidth - Self.diameter) / 2, y: circleOriginY,
-                               width: Self.diameter, height: Self.diameter)
+        circle.frame = NSRect(x: (totalWidth - previewSize.width) / 2, y: circleOriginY,
+                              width: previewSize.width, height: previewSize.height)
+        circle.layer?.cornerRadius = isCameraOnlyCanvas ? 18 : Self.diameter / 2
+        effectLayer?.frame = CGRect(origin: .zero, size: previewSize)
 
         if let pillHostingView {
             let width = pillHostingView.fittingSize.width
@@ -906,7 +915,31 @@ final class CameraPreviewWindowController {
                                             width: width, height: Self.pillHeight)
         }
 
-        positionBottomRight(panel, size: NSSize(width: totalWidth, height: totalHeight))
+        if isCameraOnlyCanvas {
+            positionCentered(panel, size: NSSize(width: totalWidth, height: totalHeight))
+        } else {
+            positionBottomRight(panel, size: NSSize(width: totalWidth, height: totalHeight))
+        }
+    }
+
+    private func desiredPreviewSize() -> NSSize {
+        guard isCameraOnlyCanvas else { return NSSize(width: Self.diameter, height: Self.diameter) }
+        let base: NSSize
+        switch viewModel?.cameraCanvasFormat ?? .portrait {
+        case .landscape: base = NSSize(width: 640, height: 360)
+        case .portrait: base = NSSize(width: 360, height: 640)
+        case .square: base = NSSize(width: 520, height: 520)
+        }
+        guard let visible = NSScreen.main?.visibleFrame else { return base }
+        let scale = min(1, visible.width * 0.72 / base.width,
+                        visible.height * 0.72 / base.height)
+        return NSSize(width: floor(base.width * scale), height: floor(base.height * scale))
+    }
+
+    private func positionCentered(_ panel: NSPanel, size: NSSize) {
+        guard let frame = NSScreen.main?.visibleFrame else { return }
+        panel.setFrameOrigin(NSPoint(x: frame.midX - size.width / 2,
+                                     y: frame.midY - size.height / 2))
     }
 
     /// Shows/hides the hover-triggered controls pill positioned below the camera bubble.
@@ -1111,30 +1144,23 @@ private struct RecordingPillView: View {
                     .buttonStyle(.plain)
                     .help(QreataL10n.format("recording.cameraBackground", backgroundLabelText))
                 }
-            }
 
-            if let health = viewModel.captureHealth {
-                HStack(spacing: 8) {
-                    ForEach(health.tracks, id: \.track) { track in
-                        RecordingTrackHealthView(snapshot: track)
-                    }
-                    if let remaining = health.disk.estimatedSecondsRemaining {
-                        Label(compactRemaining(remaining), systemImage: "internaldrive")
-                            .font(.system(size: 9, weight: .medium, design: .monospaced))
-                            .foregroundStyle(health.disk.status == .healthy
-                                             ? Color.white.opacity(0.62) : Color(hex: "#FBBF24"))
-                            .help(QreataL10n.tr("capture.health.diskRemaining"))
+                // Always reserve this slot. A warning must never change the hosting
+                // view's fitted width after the AppKit panel has been laid out and shove
+                // the timer beyond its bounds. The full message lives in the tooltip.
+                Group {
+                    if let warning = viewModel.activeCaptureHealthMessage {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Color(hex: "#FBBF24"))
+                            .help(warning)
+                            .accessibilityLabel(warning)
+                    } else {
+                        Color.clear
+                            .accessibilityHidden(true)
                     }
                 }
-                .accessibilityElement(children: .contain)
-            }
-
-            if let warning = viewModel.activeCaptureHealthMessage {
-                Label(warning, systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(Color(hex: "#FBBF24"))
-                    .lineLimit(1)
-                    .help(warning)
+                .frame(width: 28, height: 28)
             }
         }
         // Flat dark pill per the app's design canon (apps/web/app/globals.css): no
@@ -1142,7 +1168,6 @@ private struct RecordingPillView: View {
         // that radius), 1px hairline border at white 10%.
         .foregroundStyle(Color.white.opacity(0.92))
         .padding(.horizontal, 10)
-        .padding(.vertical, viewModel.captureHealth == nil && viewModel.activeCaptureHealthMessage == nil ? 0 : 5)
         .frame(minHeight: 40)
         .fixedSize()
         .background(
@@ -1192,13 +1217,6 @@ private struct RecordingPillView: View {
         return String(format: "%02d:%02d", total / 60, total % 60)
     }
 
-    private func compactRemaining(_ seconds: Double) -> String {
-        guard seconds.isFinite else { return "—" }
-        let minutes = max(0, Int(seconds / 60))
-        if minutes >= 60 { return "\(minutes / 60)h" }
-        return "\(minutes)m"
-    }
-
     private var backgroundLabelText: String {
         switch viewModel.cameraBackground {
         case .none: QreataL10n.tr("effects.none")
@@ -1217,77 +1235,6 @@ private struct RecordingPillView: View {
         }
     }
 
-}
-
-/// One live recorder track in the HUD. Video tracks show a status dot; audio tracks add
-/// a four-step level meter sourced from the actual encoded sample callbacks. Tooltips
-/// expose dropped-sample rate without turning the compact HUD into a diagnostics table.
-private struct RecordingTrackHealthView: View {
-    let snapshot: TrackHealthSnapshot
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Circle()
-                .fill(statusColor)
-                .frame(width: 6, height: 6)
-            Image(systemName: icon)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.78))
-            if snapshot.track == .microphone || snapshot.track == .systemAudio {
-                HStack(alignment: .bottom, spacing: 1) {
-                    ForEach(0..<4, id: \.self) { index in
-                        Capsule()
-                            .fill(index < activeBars ? statusColor : Color.white.opacity(0.14))
-                            .frame(width: 2.5, height: CGFloat(4 + index * 2))
-                    }
-                }
-                .frame(height: 10, alignment: .bottom)
-            }
-        }
-        .help(helpText)
-        .accessibilityLabel(helpText)
-    }
-
-    private var activeBars: Int {
-        Int(ceil(min(max(snapshot.audioLevel ?? 0, 0), 1) * 4))
-    }
-
-    private var icon: String {
-        switch snapshot.track {
-        case .screen: "display"
-        case .camera: "video.fill"
-        case .microphone: "mic.fill"
-        case .systemAudio: "speaker.wave.2.fill"
-        }
-    }
-
-    private var trackName: String {
-        switch snapshot.track {
-        case .screen: QreataL10n.tr("capture.health.track.screen")
-        case .camera: QreataL10n.tr("capture.health.track.camera")
-        case .microphone: QreataL10n.tr("capture.health.track.microphone")
-        case .systemAudio: QreataL10n.tr("capture.health.track.systemAudio")
-        }
-    }
-
-    private var statusColor: Color {
-        switch snapshot.status {
-        case .healthy: Color(hex: "#34D399")
-        case .starting, .recovering: Color(hex: "#60A5FA")
-        case .degraded: Color(hex: "#FBBF24")
-        case .critical, .stale, .disconnected, .failed: Color(hex: "#FB7185")
-        case .stopped: Color.white.opacity(0.28)
-        }
-    }
-
-    private var helpText: String {
-        let percent = Int(((snapshot.audioLevel ?? 0) * 100).rounded())
-        if snapshot.track == .microphone || snapshot.track == .systemAudio {
-            return QreataL10n.format("capture.health.audioHelp", trackName, percent)
-        }
-        return QreataL10n.format("capture.health.videoHelp", trackName,
-                                 String(format: "%.1f", snapshot.droppedSampleRate * 100))
-    }
 }
 
 /// The bubble's background picker — flat light card per Theme.Launcher's web canon (`#F7F3EE`

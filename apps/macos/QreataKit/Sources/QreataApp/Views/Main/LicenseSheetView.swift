@@ -81,34 +81,23 @@ struct LicenseSheetView: View {
         }
     }
 
-    /// Rounded, bordered key-entry field — a real card with a placeholder, not a bare
-    /// `TextEditor` sitting in whitespace. Border tints to the accent color while
-    /// focused; the placeholder overlay only shows while `keyText` is empty.
+    /// Single-line license key field. A license key is one value, not a document.
     private var keyField: some View {
-        ZStack(alignment: .topLeading) {
-            TextEditor(text: $keyText)
-                .font(.system(size: 12, design: .monospaced))
-                .scrollContentBackground(.hidden)
-                .focused($keyFieldFocused)
-                .padding(10)
-                .frame(minHeight: 84)
-                .background(Theme.Light.surface)
-                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
-                        .strokeBorder(keyFieldFocused ? Theme.accent : Theme.Light.line,
-                                      lineWidth: keyFieldFocused ? 1.5 : 1)
-                )
-
-            if keyText.isEmpty {
-                Text(QreataL10n.tr("license.pasteKey"))
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(Theme.Light.textMuted)
-                    .padding(.horizontal, 15)
-                    .padding(.vertical, 18)
-                    .allowsHitTesting(false)
-            }
-        }
+        TextField(QreataL10n.tr("license.pasteKey"), text: $keyText)
+            .textFieldStyle(.plain)
+            .font(.system(size: 13, design: .monospaced))
+            .monospacedDigit()
+            .focused($keyFieldFocused)
+            .padding(.horizontal, Theme.Spacing.row)
+            .frame(height: 40)
+            .background(Theme.Light.surface)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
+                    .strokeBorder(keyFieldFocused ? Theme.accent : Theme.Light.line,
+                                  lineWidth: keyFieldFocused ? 1.5 : 1)
+            )
+            .onSubmit(activate)
     }
 
     private func successContent(email: String) -> some View {

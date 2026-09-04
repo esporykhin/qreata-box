@@ -108,6 +108,21 @@ public final class SessionHandleLive: SessionHandle {
         // Released on every failure path below, and in `stop()`/`cancel()`.
         acquirePowerAssertion()
 
+        if configuration.mode == .cameraOnly {
+            do {
+                try await startCameraOnly(projectURL: projectURL)
+                return
+            } catch {
+                releasePowerAssertion()
+                logFailure("startCameraOnly", error)
+                self.session = nil
+                self.camera = nil
+                self.liveHealth = nil
+                self.healthDestinationURL = nil
+                throw error
+            }
+        }
+
         do {
             try ensureScreenCaptureAccess()
         } catch {
@@ -236,6 +251,56 @@ public final class SessionHandleLive: SessionHandle {
         Self.logger.info("start: session started")
         FileLog.log("SessionHandleLive.start: session started OK")
         startCursorTracking(for: session)
+        startHealthPolling()
+    }
+
+    /// Camera-only capture deliberately avoids ScreenCaptureKit entirely. The camera
+    /// writer is assigned the project's primary `.screen` role/file so every existing
+    /// editor, timeline and exporter consumer can treat it as the main video without a
+    /// synthetic screen recording or a second encoded copy.
+    private func startCameraOnly(projectURL: URL) async throws {
+        FileLog.log("SessionHandleLive.startCameraOnly: begin format=\(configuration.cameraCanvasFormat.rawValue)")
+        let dimensions = configuration.cameraOnlyDimensions
+        let healthTracks: [CaptureTrack] = [.camera] + (configuration.captureMic ? [.microphone] : [])
+        let healthPolicy = CaptureHealthPolicy(screenBitrate: 0,
+                                               cameraBitrate: 10_000_000,
+                                               microphoneBitrate: configuration.captureMic ? RecordingConfiguration.audioBitrate : nil,
+                                               systemAudioBitrate: 0)
+        try CaptureDiskSafety.preflight(destination: projectURL, tracks: healthTracks, policy: healthPolicy)
+
+        let liveHealth = LiveCaptureHealth(tracks: healthTracks, policy: healthPolicy)
+        let healthReporter: @Sendable (CaptureHealthEvent) -> Void = { event in liveHealth.observe(event) }
+        let primaryCamera = CameraTrackRecorderLive(deviceID: cameraID, logicalTrack: .screen,
+                                                    healthTrack: .camera)
+        primaryCamera.setHealthReporter(healthReporter)
+        // In camera-only mode the preview controller switches from its compact circular
+        // screen-recording bubble to a large canvas matching `cameraCanvasFormat`.
+        if let cameraPreviewPresenter {
+            primaryCamera.previewAttachment = { session in cameraPreviewPresenter(session) }
+        }
+        if let cameraFrameSink {
+            primaryCamera.previewFrameHandler = { pixelBuffer in
+                healthReporter(.heartbeat(.camera))
+                cameraFrameSink(pixelBuffer)
+            }
+        }
+        self.camera = primaryCamera
+
+        let mic = configuration.captureMic ? MicTrackRecorderLive(deviceID: micID) : nil
+        mic?.setHealthReporter(healthReporter)
+        let tracks = RecordingTracks(screen: primaryCamera, camera: nil, mic: mic)
+        let recordingSession = RecordingSession(
+            store: store,
+            tracks: tracks,
+            configuration: configuration,
+            initialCameraLayer: nil,
+            initialCursorLayer: CursorLayer(enabled: false)
+        )
+        self.session = recordingSession
+        self.liveHealth = liveHealth
+        self.healthDestinationURL = projectURL
+        try await recordingSession.start(projectURL: projectURL, dimensions: dimensions)
+        FileLog.log("SessionHandleLive.startCameraOnly: session started OK \(dimensions.width)x\(dimensions.height)")
         startHealthPolling()
     }
 

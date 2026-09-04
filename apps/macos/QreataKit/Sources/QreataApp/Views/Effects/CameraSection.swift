@@ -7,6 +7,7 @@ import SwiftUI
 /// when the project has a camera recording (see `EffectsPanelView`).
 struct CameraSection: View {
     @ObservedObject var viewModel: EditorViewModel
+    @State private var cameraHexInput = ""
 
     /// Which of the "Фон" picker's three options is selected — derived from
     /// `CameraLayer.background`, not stored itself.
@@ -28,7 +29,7 @@ struct CameraSection: View {
             if let camera = viewModel.state.cameraLayer, camera.enabled {
                 // Root cause of Defect 2's clipping: this picker used to render its
                 // "Форма" label inline (the default for a non-`.labelsHidden()` macOS
-                // `Picker`) AND spell out "Прямоугольник" in full — together the widest
+                // picker AND spell out "Прямоугольник" in full — together the widest
                 // row in the whole panel, wide enough to overflow past the panel's right
                 // edge at both 320pt and 340pt. `.labelsHidden()` (already used by every
                 // other segmented picker in this panel — see `BackgroundSection`) plus a
@@ -39,13 +40,8 @@ struct CameraSection: View {
                     (.circle, QreataL10n.tr("effects.circle")), (.rounded, QreataL10n.tr("effects.rounded")), (.square, QreataL10n.tr("effects.rectangle"))
                 ])
 
-                HStack {
-                    Text(QreataL10n.tr("effects.size"))
-                    QreataSlider(value: cameraSizeBinding, in: 5...50, step: 1)
-                    Text("\(Int(camera.size))")
-                        .monospacedDigit()
-                        .frame(width: 30, alignment: .trailing)
-                }
+                QreataLabeledSlider(QreataL10n.tr("effects.size"), valueText: "\(Int(camera.size)) %",
+                                     value: cameraSizeBinding, in: 5...50, step: 1)
 
                 Text(QreataL10n.tr("effects.dragCameraHint"))
                     .font(.caption)
@@ -55,7 +51,7 @@ struct CameraSection: View {
                     .buttonStyle(.qreataSecondary)
                     .disabled(currentSegmentRange == nil)
 
-                Divider()
+                Theme.Light.separator
 
                 Text(QreataL10n.tr("effects.background")).font(.caption).foregroundStyle(.secondary)
 
@@ -74,13 +70,9 @@ struct CameraSection: View {
     }
 
     private var blurBackgroundControls: some View {
-        HStack {
-            Text(QreataL10n.tr("effects.intensity"))
-            QreataSlider(value: blurIntensityBinding, in: 0.3...1.0, step: 0.05)
-            Text(String(format: "%.2f", blurIntensityBinding.wrappedValue))
-                .monospacedDigit()
-                .frame(width: 36, alignment: .trailing)
-        }
+        QreataLabeledSlider(QreataL10n.tr("effects.intensity"),
+                             valueText: String(format: "%.2f", blurIntensityBinding.wrappedValue),
+                             value: blurIntensityBinding, in: 0.3...1.0, step: 0.05)
     }
 
     private var colorBackgroundControls: some View {
@@ -88,15 +80,13 @@ struct CameraSection: View {
             ForEach(Self.backgroundColorPresets, id: \.self) { hex in
                 backgroundColorSwatch(hex)
             }
-            ColorPicker("", selection: Binding(
-                get: { Color(hex: backgroundColorHex) },
-                set: { color in
-                    let hex = color.hexString
-                    updateCameraLayer { $0.background = .color(hex: hex.isEmpty ? "#000000" : hex) }
-                }
-            ))
-            .labelsHidden()
+            TextField("#1A1A2E", text: $cameraHexInput)
+                .qreataField()
+                .frame(width: 104)
+                .monospacedDigit()
+                .onSubmit { commitCameraHex() }
         }
+        .onAppear { cameraHexInput = backgroundColorHex.uppercased() }
     }
 
     private func backgroundColorSwatch(_ hex: String) -> some View {
@@ -116,12 +106,22 @@ struct CameraSection: View {
         .pointingCursor()
     }
 
-    /// The color swatch/`ColorPicker` currently shown for `.color` — the layer's stored
+    /// The custom color field currently shown for `.color` — the layer's stored
     /// hex when the effect is already `.color`, otherwise the first preset (used as the
     /// picker's starting point right after switching from "Нет"/"Размытие").
     private var backgroundColorHex: String {
         if case .color(let hex) = viewModel.state.cameraLayer?.background { return hex }
         return Self.backgroundColorPresets[0]
+    }
+
+    private func commitCameraHex() {
+        let normalized = cameraHexInput.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard normalized.range(of: "^#[0-9A-F]{6}$", options: .regularExpression) != nil else {
+            cameraHexInput = backgroundColorHex.uppercased()
+            return
+        }
+        cameraHexInput = normalized
+        updateCameraLayer { $0.background = .color(hex: normalized) }
     }
 
     private var cameraEnabledBinding: Binding<Bool> {

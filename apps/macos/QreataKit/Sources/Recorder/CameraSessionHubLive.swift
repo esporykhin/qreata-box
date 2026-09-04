@@ -214,15 +214,37 @@ public final class CameraSessionHubLive {
         let queue = frameQueue
         let movieOutputToAttach = movieOutput ?? AVCaptureMovieFileOutput()
         let hadMovieOutput = movieOutput != nil
-        let box = UncheckedSendableBox((session: session, input: input, previousInput: previousInput,
+        let box = UncheckedSendableBox((session: session, device: device, input: input, previousInput: previousInput,
                                          output: output, delegate: delegate, queue: queue,
                                          movieOutput: movieOutputToAttach))
         let movieOutputAttached: Bool = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             sessionQueue.async {
-                let (session, input, previousInput, output, delegate, queue, movieOutput) = box.value
+                let (session, device, input, previousInput, output, delegate, queue, movieOutput) = box.value
                 let beginAt = CACurrentMediaTime()
                 session.beginConfiguration()
-                session.sessionPreset = .high
+                // `.high` negotiated the built-in FaceTime camera down to 1280×720 even
+                // when a better mode was available on Continuity/external cameras. Pick
+                // the highest native format that can sustain 30 fps, then make that input
+                // format authoritative for the session.
+                let bestFormat = device.formats
+                    .filter { format in
+                        format.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= 30 && $0.maxFrameRate >= 30 }
+                    }
+                    .max { lhs, rhs in
+                        let l = CMVideoFormatDescriptionGetDimensions(lhs.formatDescription)
+                        let r = CMVideoFormatDescriptionGetDimensions(rhs.formatDescription)
+                        return Int64(l.width) * Int64(l.height) < Int64(r.width) * Int64(r.height)
+                    }
+                var selectedDimensions: CMVideoDimensions?
+                if let bestFormat, (try? device.lockForConfiguration()) != nil {
+                    device.activeFormat = bestFormat
+                    selectedDimensions = CMVideoFormatDescriptionGetDimensions(bestFormat.formatDescription)
+                    device.unlockForConfiguration()
+                    // On macOS setting `activeFormat` itself makes the input format
+                    // authoritative; unlike iOS, `.inputPriority` is not public here.
+                } else {
+                    session.sessionPreset = .high
+                }
                 if let previousInput, session.inputs.contains(previousInput) {
                     session.removeInput(previousInput)
                 }
@@ -247,6 +269,9 @@ public final class CameraSessionHubLive {
                     session.startRunning()
                 }
                 let afterStartRunningAt = CACurrentMediaTime()
+                if let selectedDimensions {
+                    FileLog.log("CameraSessionHubLive.reconfigure: selected native format \(selectedDimensions.width)x\(selectedDimensions.height)@30")
+                }
                 FileLog.log(String(format: """
                     CameraSessionHubLive.reconfigure: addInput+addOutputs=%.0fms commitConfiguration=%.0fms \
                     startRunning=%.0fms movieOutputAttachedNow=%@

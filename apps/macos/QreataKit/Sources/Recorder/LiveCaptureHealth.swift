@@ -89,10 +89,17 @@ public enum CaptureDiskSafety {
         while !fm.fileExists(atPath: probe.path), probe.path != "/" {
             probe.deleteLastPathComponent()
         }
-        guard let values = try? probe.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]) else {
+        guard let values = try? probe.resourceValues(forKeys: [
+            .volumeAvailableCapacityKey,
+            .volumeAvailableCapacityForImportantUsageKey
+        ]) else {
             return nil
         }
-        return values.volumeAvailableCapacityForImportantUsage
+        // Important-usage capacity may include purgeable APFS space that an active media
+        // writer cannot reclaim quickly enough. The smaller value is the safe budget.
+        let immediatelyAvailable = values.volumeAvailableCapacity.map(Int64.init)
+        let importantUsage = values.volumeAvailableCapacityForImportantUsage
+        return [immediatelyAvailable, importantUsage].compactMap { $0 }.min()
     }
 
     /// Throws before any media writer is opened. Unknown capacity is intentionally not a
@@ -107,7 +114,9 @@ public enum CaptureDiskSafety {
         let monitor = CaptureHealthMonitor(tracks: trackSet, policy: policy, now: { 0 })
         monitor.updateFreeBytes(free)
         let estimate = monitor.tick(at: 0).disk
-        guard estimate.status != .critical else { throw RecordingError.diskSpace(estimate) }
+        // Recording duration is unknown. Starting inside the warning window merely
+        // postpones a likely mid-take failure, so warning and critical both block.
+        guard estimate.status == .healthy else { throw RecordingError.diskSpace(estimate) }
         return estimate
     }
 }

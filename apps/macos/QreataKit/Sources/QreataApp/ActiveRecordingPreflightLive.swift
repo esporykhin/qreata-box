@@ -13,8 +13,10 @@ private final class ActivePreflightSnapshotBox {
 enum ActiveRecordingPreflightLive {
     static func run(configuration: RecordingConfiguration, cameraID: String?, micID: String?,
                     timeout: TimeInterval = 4) async -> ActivePreflightReport {
-        let expected: [CaptureTrack] = [.screen, .systemAudio]
-            + (configuration.captureCamera ? [.camera] : [])
+        let expected: [CaptureTrack] = configuration.mode == .cameraOnly
+            ? [.camera] + (configuration.captureMic ? [.microphone] : [])
+            : [.screen, .systemAudio]
+                + (configuration.captureCamera ? [.camera] : [])
             + (configuration.captureMic ? [.microphone] : [])
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("Qreata-Preflight-\(UUID().uuidString)", isDirectory: true)
@@ -39,7 +41,7 @@ enum ActiveRecordingPreflightLive {
                     .allSatisfy { $0.status == .ready }
                 let systemAudioObserved = report.items
                     .first(where: { $0.track == .systemAudio })?.status == .ready
-                if requiredReady && systemAudioObserved { break }
+                if requiredReady && (configuration.mode == .cameraOnly || systemAudioObserved) { break }
                 try await Task.sleep(for: .milliseconds(100))
             }
             let report = ActivePreflightEvaluator.evaluate(expectedTracks: expected,

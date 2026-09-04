@@ -41,14 +41,15 @@ public struct LauncherView: View {
 
     public var body: some View {
         Group {
-            if onboarding.shouldShowOnboarding {
-                PermissionsOnboardingView(viewModel: onboarding, onClose: onClose)
+            if onboarding.shouldShowOnboarding && viewModel.recordingMode == .screen {
+                PermissionsOnboardingView(viewModel: onboarding, onClose: onClose) {
+                    viewModel.recordingMode = .cameraOnly
+                }
             } else {
                 recorderContent
             }
         }
-        .frame(width: LauncherWindowLayout.contentSize.width,
-               height: LauncherWindowLayout.contentSize.height)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.Launcher.background)
         // Permission cards update live while the panel is open (polled here) and also the
         // instant the app regains focus — the common path for both camera/mic (TCC sheet)

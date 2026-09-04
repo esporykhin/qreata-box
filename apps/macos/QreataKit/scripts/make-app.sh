@@ -5,6 +5,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 CONFIG="${1:-debug}"
+APP_VERSION="${QREATA_VERSION:-0.1.0}"
+APP_BUILD="${QREATA_BUILD_NUMBER:-1}"
+SPARKLE_PUBLIC_KEY="${QREATA_SPARKLE_PUBLIC_KEY:-}"
+SPARKLE_FEED_URL="${QREATA_SPARKLE_FEED_URL:-https://pub-a0507e01b9a4408495567fd15bf1bf6a.r2.dev/appcast.xml}"
 case "$CONFIG" in
     debug) BUILD_FLAGS=() ;;
     release) BUILD_FLAGS=(-c release) ;;
@@ -52,7 +56,15 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
         <string>ru</string>
     </array>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.0</string>
+    <string>$APP_VERSION</string>
+    <key>CFBundleVersion</key>
+    <string>$APP_BUILD</string>
+    <key>SUFeedURL</key>
+    <string>$SPARKLE_FEED_URL</string>
+    <key>SUPublicEDKey</key>
+    <string>$SPARKLE_PUBLIC_KEY</string>
+    <key>SUEnableAutomaticChecks</key>
+    <true/>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
@@ -87,6 +99,16 @@ if [ ! -d "$RESOURCE_BUNDLE" ]; then
 fi
 PACKAGED_RESOURCE_BUNDLE="$RESOURCES_DIR/QreataKit_QreataApp.bundle"
 cp -R "$RESOURCE_BUNDLE" "$PACKAGED_RESOURCE_BUNDLE"
+
+# Sparkle is a dynamic SwiftPM binary framework. The hand-assembled application bundle
+# must carry it next to the executable for both launch-time loading and its updater helpers.
+SPARKLE_FRAMEWORK="$(find "$BIN_PATH" -type d -name Sparkle.framework -print -quit)"
+if [ -z "$SPARKLE_FRAMEWORK" ]; then
+    echo "error: Sparkle.framework not found under $BIN_PATH" >&2
+    exit 1
+fi
+mkdir -p "$CONTENTS_DIR/Frameworks"
+cp -R "$SPARKLE_FRAMEWORK" "$CONTENTS_DIR/Frameworks/Sparkle.framework"
 
 # Usage descriptions belong to the main application bundle, so AppKit/macOS
 # can localize permission prompts before SwiftPM resources are loaded.
@@ -129,7 +151,9 @@ fi
 # Prefer the stable local "Qreata Dev" identity: TCC permissions are keyed to the
 # code signature, so ad-hoc signing (new random identity every build) makes macOS
 # re-ask for Screen Recording/Camera/Mic after every rebuild. Fallback: ad-hoc.
-if security find-identity -v -p codesigning 2>/dev/null | grep -q '"Qreata Dev"'; then
+if [ -n "${QREATA_SIGNING_IDENTITY:-}" ]; then
+    codesign --force --deep --options runtime --timestamp -s "$QREATA_SIGNING_IDENTITY" "$APP_DIR"
+elif security find-identity -v -p codesigning 2>/dev/null | grep -q '"Qreata Dev"'; then
     codesign --force --deep -s "Qreata Dev" "$APP_DIR"
 else
     echo "warning: 'Qreata Dev' identity not found — ad-hoc signing (TCC prompts will repeat)" >&2

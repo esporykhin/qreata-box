@@ -22,15 +22,13 @@ public struct AppendedClipTranscription {
 
     public init(store: ProjectStore = ProjectStore(), engine: TranscriptionEngine = WhisperKitEngineLive(),
                 locale: String? = nil) {
-        let resolvedLocale = locale
-            ?? AppSettings().appLanguage.locale?.identifier
-            ?? Locale.current.identifier
+        let resolvedLocale = locale ?? "auto"
         self.init(store: store, engine: engine, locale: resolvedLocale,
                   materializeMicrophone: MicrophoneTimelineMaterializer.url)
     }
 
     init(store: ProjectStore = ProjectStore(), engine: TranscriptionEngine = WhisperKitEngineLive(),
-         locale: String = "ru-RU", materializeMicrophone: @escaping MaterializeMicrophone) {
+         locale: String = "auto", materializeMicrophone: @escaping MaterializeMicrophone) {
         self.store = store
         self.engine = engine
         self.locale = locale

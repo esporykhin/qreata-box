@@ -73,8 +73,8 @@ public struct EditorWindowView: View {
     @State private var isScriptPanelOpen = true
 
     private static let autosaveInterval: Duration = .seconds(2)
-    private static let contextualPanelWidth: CGFloat = 300
-    private static let scriptPanelWidth: CGFloat = 280
+    private static let contextualPanelWidth: CGFloat = 320
+    private static let scriptPanelWidth: CGFloat = 320
 
     public init(model: MainWindowModel, viewModel: EditorViewModel, player: PlayerController,
                 driveController: GoogleDriveController,
@@ -97,23 +97,28 @@ public struct EditorWindowView: View {
     }
 
     public var body: some View {
-        HStack(spacing: 0) {
-            EditorToolRail(tools: availableTools, selection: $selectedTool)
+        GeometryReader { proxy in
+            let compactPanelWidth: CGFloat = proxy.size.width < 1_100 ? 280 : Self.contextualPanelWidth
+            let scriptVisible = isScriptPanelOpen
+                && (proxy.size.width >= 1_180 || (selectedTool == nil && proxy.size.width >= 920))
 
-            if let selectedTool {
-                contextualPanel(for: selectedTool)
-                    .frame(width: Self.contextualPanelWidth)
-            }
+            HStack(spacing: 0) {
+                EditorToolRail(tools: availableTools, selection: $selectedTool)
 
-            centerColumn
+                if let selectedTool {
+                    contextualPanel(for: selectedTool)
+                        .frame(width: compactPanelWidth)
+                }
 
-            if isScriptPanelOpen {
-                ScriptPanelView(transcription: transcriptionViewModel, editor: viewModel, player: player,
-                                 onClose: { isScriptPanelOpen = false })
-                    .frame(width: Self.scriptPanelWidth)
+                centerColumn(showScriptToggle: !scriptVisible)
+
+                if scriptVisible {
+                    ScriptPanelView(transcription: transcriptionViewModel, editor: viewModel, player: player,
+                                     onClose: { isScriptPanelOpen = false })
+                        .frame(width: proxy.size.width < 1_300 ? 280 : Self.scriptPanelWidth)
+                }
             }
         }
-        .frame(minWidth: 1320, minHeight: 720)
         .background(Theme.Light.background)
         .task {
             transcriptionViewModel.start()
@@ -147,24 +152,25 @@ public struct EditorWindowView: View {
 
     // MARK: - Center column (preview + transport row + timeline)
 
-    private var centerColumn: some View {
+    private func centerColumn(showScriptToggle: Bool) -> some View {
         VStack(spacing: 0) {
             ZStack {
                 Theme.Light.canvas
 
-                PreviewPlayerView(viewModel: viewModel, player: player)
-                    .frame(minWidth: 380, minHeight: 214)
+                PreviewPlayerView(viewModel: viewModel, player: player,
+                                  transcript: currentTranscript)
+                    .frame(minWidth: 260, minHeight: 160)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
                             .stroke(Theme.Light.line, lineWidth: 1)
                     )
-                    .shadow(color: Theme.Light.shadowColor, radius: 32, y: 12)
-                    .padding(28)
+                    .shadow(color: Theme.Light.Shadow.level2, radius: 16, y: 8)
+                    .padding(Theme.Spacing.lg)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .topTrailing) {
-                if !isScriptPanelOpen {
+                if showScriptToggle {
                     scriptPanelToggle
                         .padding(Theme.Spacing.md)
                 }
@@ -190,6 +196,11 @@ public struct EditorWindowView: View {
         guard let selectedReplaceRange else { return nil }
         return ReplaceTakeSelectionResolver.resolve(editedRange: selectedReplaceRange,
                                                     segments: viewModel.state.segments)
+    }
+
+    private var currentTranscript: Transcript? {
+        if case .done(let transcript) = transcriptionViewModel.phase { return transcript }
+        return nil
     }
 
     private func replaceSelectedTake() {
@@ -220,20 +231,7 @@ public struct EditorWindowView: View {
 
     private func contextualPanel(for tool: EditorTool) -> some View {
         VStack(spacing: 0) {
-            HStack {
-                Text(tool.title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Theme.Light.textPrimary)
-                Spacer()
-                Button {
-                    selectedTool = nil
-                } label: {
-                    Image(systemName: "xmark")
-                }
-                .buttonStyle(.qreataCircularSecondary)
-                .help(QreataL10n.tr("editor.closePanel"))
-            }
-            .padding(Theme.Spacing.md)
+            QreataPanelHeader(title: tool.title, onClose: { selectedTool = nil })
 
             Rectangle().fill(Theme.Light.line).frame(height: 1)
 

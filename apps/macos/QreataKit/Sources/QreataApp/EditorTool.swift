@@ -19,8 +19,8 @@ public enum EditorTool: String, CaseIterable, Identifiable {
     case style
     /// «Курсор» — `CursorSection`. Only available when the project has a cursor track.
     case cursor
-    /// «Аудио» — mic on/off info (v1 placeholder; volume isn't editable yet). Only
-    /// available when the project has a mic recording.
+    /// «Аудио» — independent microphone/system-audio gain and mute controls. Only
+    /// available when the project has a microphone recording.
     case audio
 
     public var id: String { rawValue }

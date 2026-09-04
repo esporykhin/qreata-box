@@ -49,7 +49,7 @@ private struct EditorToolRailButtonStyle: ButtonStyle {
         configuration.label
             .foregroundStyle(isSelected || isHovered ? Theme.accent : Theme.Light.textMuted)
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
                     .fill(isSelected ? Theme.Light.accentSoft
                           : (isHovered ? Theme.Light.accentSoft.opacity(0.55) : .clear))
             )

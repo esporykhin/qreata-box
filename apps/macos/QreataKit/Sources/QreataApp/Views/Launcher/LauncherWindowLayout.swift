@@ -4,10 +4,10 @@ import CoreGraphics
 /// configure the recorded camera bubble, not this settings window: keeping this surface a
 /// predictable rectangle leaves enough room for device controls in every selection.
 enum LauncherWindowLayout {
-    static let contentSize = CGSize(width: 360, height: 430)
-    static let cornerRadius: CGFloat = 20
-    static let contentHorizontalInset: CGFloat = 12
-    static let contentVerticalInset: CGFloat = 12
+    static let contentSize = CGSize(width: 1040, height: 620)
+    static let cornerRadius: CGFloat = 12
+    static let contentHorizontalInset: CGFloat = 20
+    static let contentVerticalInset: CGFloat = 20
     static let overlayHorizontalInset: CGFloat = 16
     static let overlayVerticalInset: CGFloat = 18
     static let overlayMaximumWidth: CGFloat = 304
@@ -16,7 +16,7 @@ enum LauncherWindowLayout {
     static let selfViewPanelPadding: CGFloat = 10
     static let controlSpacing: CGFloat = 4
     static let bottomControlSpacing: CGFloat = 6
-    static let previewStageHeight: CGFloat = 176
+    static let previewStageHeight: CGFloat = 500
 
     static var contentWidth: CGFloat {
         contentSize.width - contentHorizontalInset * 2

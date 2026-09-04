@@ -29,15 +29,9 @@ struct LibraryScreenView: View {
     @State private var animatedEntryIDs: Set<RecordingEntry.ID> = []
     @FocusState private var searchFieldFocused: Bool
 
-    private let columns = [
-        GridItem(.adaptive(minimum: 224, maximum: 280), spacing: Theme.Spacing.md)
-    ]
-
     var body: some View {
         VStack(spacing: 0) {
             header
-            LibraryDashboardView(statistics: RecordingsLibraryModel.statistics(for: entries))
-            searchField
             if isSelecting {
                 LibrarySelectionToolbar(
                     selectedCount: selectedEntryIDs.count,
@@ -47,7 +41,7 @@ struct LibraryScreenView: View {
                     onDelete: requestSelectedDeletion
                 )
             }
-            Divider().overlay(Theme.Light.line)
+            Theme.Light.separator
             gridOrEmptyState
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -80,11 +74,12 @@ struct LibraryScreenView: View {
     }
 
     private var header: some View {
-        HStack {
+        HStack(spacing: Theme.Spacing.row) {
             Text(QreataL10n.tr("library.myRecordings"))
-                .font(.system(size: 20, weight: .semibold))
+                .font(.system(size: 24, weight: .semibold))
                 .foregroundStyle(Theme.Light.textPrimary)
             Spacer()
+            searchField
             if !entries.isEmpty {
                 Button(isSelecting ? QreataL10n.tr("library.done") : QreataL10n.tr("library.select")) {
                     isSelecting.toggle()
@@ -92,16 +87,22 @@ struct LibraryScreenView: View {
                 }
                 .buttonStyle(.qreataCompact)
             }
+            Button {
+                onRecordNew()
+            } label: {
+                Label(QreataL10n.tr("launcher.record"), systemImage: "record.circle")
+            }
+            .buttonStyle(.qreataPrimary)
+            .fixedSize()
         }
             .padding(.horizontal, Theme.Spacing.lg)
-            .padding(.top, Theme.Spacing.lg)
-            .padding(.bottom, Theme.Spacing.md)
+            .frame(height: 64)
     }
 
     private var searchField: some View {
         HStack(spacing: Theme.Spacing.sm) {
             Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.Light.textMuted)
             TextField(QreataL10n.tr("library.search"), text: $query)
                 .textFieldStyle(.plain)
                 .focused($searchFieldFocused)
@@ -115,8 +116,7 @@ struct LibraryScreenView: View {
                 .strokeBorder(searchFieldFocused ? Theme.accent.opacity(0.6) : Theme.Light.line, lineWidth: 1.5)
         )
         .animation(.easeOut(duration: 0.15), value: searchFieldFocused)
-        .padding(.horizontal, Theme.Spacing.lg)
-        .padding(.bottom, Theme.Spacing.md)
+        .frame(width: 240)
     }
 
     @ViewBuilder
@@ -129,32 +129,29 @@ struct LibraryScreenView: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            ScrollView {
-                LazyVGrid(columns: columns, spacing: Theme.Spacing.md) {
-                    ForEach(Array(visibleEntries.enumerated()), id: \.element.id) { index, entry in
-                        recordingCard(entry, index: index)
+            GeometryReader { proxy in
+                ScrollView {
+                    LazyVGrid(columns: LibraryGridLayout.columns(for: proxy.size.width),
+                              spacing: Theme.Spacing.md) {
+                        ForEach(Array(visibleEntries.enumerated()), id: \.element.id) { index, entry in
+                            recordingCard(entry, index: index)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     }
+                    .padding(Theme.Spacing.lg)
                 }
-                .padding(Theme.Spacing.lg)
             }
         }
     }
 
     private var emptyLibraryState: some View {
-        VStack(spacing: Theme.Spacing.sm) {
-            Image(systemName: "video.badge.plus")
-                .font(.system(size: 40))
-                .foregroundStyle(.secondary)
-            Text(QreataL10n.tr("library.noRecordings"))
-                .font(.system(size: 15, weight: .medium))
-            Text(QreataL10n.tr("library.recordFirstHint"))
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-            Button(QreataL10n.tr("library.recordFirst"), action: onRecordNew)
-                .buttonStyle(.qreataRecord)
-                .fixedSize()
-                .padding(.top, Theme.Spacing.sm)
-        }
+        QreataEmptyState(
+            icon: "video.badge.plus",
+            title: QreataL10n.tr("library.noRecordings"),
+            message: QreataL10n.tr("library.recordFirstHint"),
+            actionTitle: QreataL10n.tr("library.recordFirst"),
+            action: onRecordNew
+        )
     }
 
     private var visibleEntries: [RecordingEntry] {
@@ -260,6 +257,25 @@ struct LibraryScreenView: View {
 
     private var deletionMessage: String {
         QreataL10n.tr("library.permanentDeleteHint")
+    }
+}
+
+/// Explicit responsive columns avoid `GridItem.adaptive` handing a child an ambiguous
+/// ideal width. Thumbnail images have their own aspect ratio, and under a narrow window
+/// that ambiguity let them render wider than the grid cell and overlap their neighbour.
+enum LibraryGridLayout {
+    static let minimumCardWidth: CGFloat = 240
+
+    static func columnCount(for availableWidth: CGFloat) -> Int {
+        let contentWidth = max(0, availableWidth - Theme.Spacing.lg * 2)
+        let stride = minimumCardWidth + Theme.Spacing.md
+        return max(1, Int((contentWidth + Theme.Spacing.md) / stride))
+    }
+
+    static func columns(for availableWidth: CGFloat) -> [GridItem] {
+        Array(repeating: GridItem(.flexible(minimum: 0, maximum: .infinity),
+                                  spacing: Theme.Spacing.md),
+              count: columnCount(for: availableWidth))
     }
 }
 

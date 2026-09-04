@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import Licensing
 import Recorder
+import Sparkle
 import SwiftUI
 
 /// Owns the app's whole non-scene lifecycle: the menu-bar status item, the single main
@@ -25,6 +26,11 @@ import SwiftUI
 /// moment with both the main window AND the floating camera bubble/HUD visible at once.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let updaterController = SPUStandardUpdaterController(
+        startingUpdater: true,
+        updaterDelegate: nil,
+        userDriverDelegate: nil
+    )
     private var recorderViewModel: RecorderViewModel!
     private var cameraPreviewController: CameraPreviewWindowController!
     private var statusItemController: StatusItemController!
@@ -207,7 +213,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        NSApp.mainMenu = Self.buildMainMenu(mainWindowController: mainController, windowModel: windowModel)
+        NSApp.mainMenu = Self.buildMainMenu(mainWindowController: mainController,
+                                            windowModel: windowModel,
+                                            updaterController: updaterController)
 
         openLatestRecordingIfRequested(windowModel: windowModel, mainController: mainController)
         showLicenseSheetIfRequested(windowModel: windowModel, mainController: mainController)
@@ -294,7 +302,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// expected to have an App/Edit/Window menu, and text fields across the main window
     /// need the standard Edit selectors (Cut/Copy/Paste/etc.) wired up to work at all.
     private static func buildMainMenu(mainWindowController: MainWindowController,
-                                       windowModel: MainWindowModel) -> NSMenu {
+                                       windowModel: MainWindowModel,
+                                       updaterController: SPUStandardUpdaterController) -> NSMenu {
         let mainMenu = NSMenu()
 
         let appMenuItem = NSMenuItem()
@@ -306,6 +315,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: QreataL10n.tr("settings.menu"), action: #selector(AppMenuTarget.showSettings),
                          keyEquivalent: ",")
+        let updateItem = appMenu.addItem(withTitle: "Check for Updates…",
+                                         action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)),
+                                         keyEquivalent: "")
+        updateItem.target = updaterController
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: QreataL10n.tr("launcher.quit"), action: #selector(NSApplication.terminate(_:)),
                          keyEquivalent: "q")

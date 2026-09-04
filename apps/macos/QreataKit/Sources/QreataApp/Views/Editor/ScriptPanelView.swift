@@ -138,7 +138,7 @@ struct ScriptPanelView: View {
         let hasWords = !entries.isEmpty
 
         return VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-            if !hasWords, !transcript.segments.isEmpty {
+            if !transcript.segments.isEmpty {
                 Button {
                     selectedWordIDs = []
                     selectionAnchor = nil
@@ -147,7 +147,8 @@ struct ScriptPanelView: View {
                     Label(QreataL10n.tr("editor.refreshTranscript"), systemImage: "arrow.clockwise")
                 }
                 .buttonStyle(.qreataSecondary)
-                .help(QreataL10n.tr("editor.transcriptNeedsRefresh"))
+                .help(hasWords ? QreataL10n.tr("editor.redetectTranscriptLanguage")
+                               : QreataL10n.tr("editor.transcriptNeedsRefresh"))
             }
 
             VStack(alignment: .leading, spacing: 10) {
@@ -176,6 +177,12 @@ struct ScriptPanelView: View {
             // live-window bug this replaces). `ScriptPanelActionButtonStyle` also keeps
             // each label single-line via `.lineLimit(1)`/`.fixedSize`.
             VStack(spacing: Theme.Spacing.sm) {
+                Toggle(isOn: Binding(get: { editor.captionsEnabled },
+                                     set: { editor.setCaptionsEnabled($0) })) {
+                    Label(QreataL10n.tr("editor.videoCaptions"), systemImage: "captions.bubble")
+                }
+                .toggleStyle(QreataToggleStyle())
+
                 Button(action: {
                     FileLog.log("ScriptPanelView: «Копировать текст» tapped")
                     copyFullText(transcript)

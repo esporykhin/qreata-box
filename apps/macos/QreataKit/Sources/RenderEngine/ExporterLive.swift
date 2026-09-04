@@ -1,6 +1,7 @@
 import AVFoundation
 import EditModel
 import Foundation
+import Transcription
 
 /// Everything one export needs: the project to read from, the edit to apply, the
 /// manifest describing its source files/geometry, and where to write the final `.mp4`.
@@ -55,6 +56,7 @@ public final class Exporter {
         // all degrade to an empty timeline — same "never fails the export" policy as
         // everything else optional in this pipeline.
         let cursorTimeline = loadCursorTimeline(projectURL: request.projectURL, manifest: request.manifest)
+        let transcript = loadTranscript(projectURL: request.projectURL)
 
         let insertions = AudioMixPlanner.insertions(plan: renderPlan)
         let stages = ExportStages.plan(hasAudioInsertions: !insertions.isEmpty)
@@ -65,6 +67,7 @@ public final class Exporter {
         let videoURL = tempDirectory.appendingPathComponent("video.mp4")
         try await renderVideo(plan: renderPlan, state: request.state, background: backgroundSpec,
                                screenAsset: screenAsset, cameraAsset: cameraAsset, cursorTimeline: cursorTimeline,
+                               transcript: transcript,
                                outputURL: videoURL, stageRange: stages.videoRange, progress: progress)
 
         guard let audioRange = stages.audioRange, let muxRange = stages.muxRange else {
@@ -88,10 +91,12 @@ public final class Exporter {
     // MARK: - Stages
 
     private func renderVideo(plan: RenderPlan, state: EditState, background: BackgroundSpec,
-                              screenAsset: AVAsset, cameraAsset: AVAsset?, cursorTimeline: CursorTimeline, outputURL: URL,
+                              screenAsset: AVAsset, cameraAsset: AVAsset?, cursorTimeline: CursorTimeline,
+                              transcript: Transcript?, outputURL: URL,
                               stageRange: ClosedRange<Double>, progress: @escaping (Double) -> Void) async throws {
         try await RenderLoopLive.render(plan: plan, state: state, background: background,
                                          screenAsset: screenAsset, cameraAsset: cameraAsset, cursorTimeline: cursorTimeline,
+                                         transcript: transcript,
                                          outputURL: outputURL,
                                          progress: { fraction in
             progress(ProgressMap.stage(fraction, into: stageRange))
@@ -108,6 +113,12 @@ public final class Exporter {
             return CursorTimeline(events: [])
         }
         return timeline
+    }
+
+    private func loadTranscript(projectURL: URL) -> Transcript? {
+        let url = projectURL.appendingPathComponent("transcript.json")
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(Transcript.self, from: data)
     }
 
     private func mixAudio(insertions: [AudioInsertion], screenAsset: AVAsset, micAsset: AVAsset?,

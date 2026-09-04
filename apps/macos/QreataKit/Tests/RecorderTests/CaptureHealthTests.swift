@@ -191,6 +191,22 @@ final class CaptureHealthTests: XCTestCase {
                                                           availableBytes: { _ in 1_000 }))
     }
 
+    func testDiskPreflightBlocksWarningBecauseRecordingDurationIsUnknown() {
+        var p = policy()
+        p.diskReserveBytes = 0
+        p.diskWarningSeconds = 300
+        p.diskCriticalSeconds = 30
+        p.diskCriticalFreeBytesCap = 100
+        p.diskCriticalMinimumSeconds = 100
+        p.screenBitrate = 8
+        let destination = URL(fileURLWithPath: "/tmp/future.qreataproj")
+
+        XCTAssertThrowsError(try CaptureDiskSafety.preflight(
+            destination: destination, tracks: [.screen], policy: p,
+            availableBytes: { _ in 150 }
+        ))
+    }
+
     func testAudioPeakMeterClampsPCMValues() {
         XCTAssertEqual(CaptureHealthAudioLevel.peak(bytes: [0, 0, 255, 127], bitsPerSample: 16, isFloat: false), 1)
         XCTAssertEqual(CaptureHealthAudioLevel.peak(bytes: [0, 0, 0, 63], bitsPerSample: 32, isFloat: true), 0.5)

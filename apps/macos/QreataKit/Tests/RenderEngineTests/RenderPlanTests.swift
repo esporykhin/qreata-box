@@ -4,6 +4,16 @@ import EditModel
 
 final class RenderPlanTests: XCTestCase {
 
+    func testCameraOnlyPrimaryVideoUsesAspectFill() {
+        let manifest = ProjectManifest.standard(duration: 1, width: 1080, height: 1920, fps: 30,
+                                                hasCamera: false, hasMic: true, hasCursor: false,
+                                                now: "now", recordingMode: .cameraOnly,
+                                                cameraCanvasFormat: .portrait)
+        let plan = RenderPlan(state: .initial(duration: 1, now: "now"), manifest: manifest)
+        XCTAssertTrue(plan.primaryVideoFillsFrame)
+        XCTAssertTrue(manifest.isCameraOnly)
+    }
+
     // MARK: - TrackLeadIns
 
     func test_leadIns_computedFromRealisticAnchors() {

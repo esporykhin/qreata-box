@@ -282,6 +282,14 @@ public final class EditorViewModel: ObservableObject {
         commit(next)
     }
 
+    public var captionsEnabled: Bool { state.captionsEnabled ?? false }
+
+    public func setCaptionsEnabled(_ enabled: Bool) {
+        var next = state
+        next.captionsEnabled = enabled
+        commit(next)
+    }
+
     // MARK: - Undo / redo
 
     public var canUndo: Bool { history.canUndo }

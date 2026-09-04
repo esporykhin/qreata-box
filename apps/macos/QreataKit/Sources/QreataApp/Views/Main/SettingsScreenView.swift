@@ -64,17 +64,8 @@ struct SettingsScreenView: View {
     }
 
     private var recordingsDirectoryRow: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
-            Text(QreataL10n.tr("settings.recordingsFolder"))
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Theme.Light.textPrimary)
+        QreataSettingRow(QreataL10n.tr("settings.recordingsFolder"), value: effectiveDirectoryPath) {
             HStack(spacing: Theme.Spacing.sm) {
-                Text(effectiveDirectoryPath)
-                    .font(.system(size: 12))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .foregroundStyle(Theme.Light.textMuted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 Button(QreataL10n.tr("settings.change"), action: chooseDirectory)
                     .buttonStyle(.qreataSecondary)
                     .fixedSize()
@@ -88,18 +79,13 @@ struct SettingsScreenView: View {
     }
 
     private var countdownRow: some View {
-        HStack {
-            Text(QreataL10n.tr("settings.countdown"))
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Theme.Light.textPrimary)
-            Spacer()
-            Picker("", selection: $countdownSeconds) {
-                Text(QreataL10n.tr("settings.off")).tag(0)
-                Text(QreataL10n.format("settings.seconds", 3)).tag(3)
-                Text(QreataL10n.format("settings.seconds", 5)).tag(5)
-            }
-            .labelsHidden()
-            .frame(width: 120)
+        QreataSettingRow(QreataL10n.tr("settings.countdown")) {
+            QreataSegmentedPicker(selection: $countdownSeconds, options: [
+                (0, QreataL10n.tr("settings.off")),
+                (3, QreataL10n.format("settings.seconds", 3)),
+                (5, QreataL10n.format("settings.seconds", 5))
+            ])
+            .frame(width: 210)
             .onChange(of: countdownSeconds) { _, newValue in
                 settings.countdownSeconds = newValue
             }
@@ -107,18 +93,12 @@ struct SettingsScreenView: View {
     }
 
     private var languageRow: some View {
-        HStack {
-            Text(QreataL10n.tr("settings.language"))
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Theme.Light.textPrimary)
-            Spacer()
-            Picker("", selection: $appLanguage) {
-                ForEach(AppLanguage.allCases, id: \.self) { language in
-                    Text(language.title).tag(language)
-                }
-            }
-            .labelsHidden()
-            .frame(width: 170)
+        QreataSettingRow(QreataL10n.tr("settings.language")) {
+            QreataSegmentedPicker(
+                selection: $appLanguage,
+                options: AppLanguage.allCases.map { ($0, $0.title) }
+            )
+            .frame(width: 270)
             .onChange(of: appLanguage) { _, newValue in
                 settings.appLanguage = newValue
                 NotificationCenter.default.post(name: QreataL10n.languageDidChangeNotification, object: nil)
@@ -165,10 +145,15 @@ struct SettingsScreenView: View {
                             .foregroundStyle(Theme.Light.textMuted)
                     }
                     Spacer()
-                    settingsSwitch(isOn: focusReminderEnabled) {
-                        focusReminderEnabled.toggle()
-                        settings.focusReminderEnabled = focusReminderEnabled
-                    }
+                    Toggle("", isOn: Binding(
+                        get: { focusReminderEnabled },
+                        set: { value in
+                            focusReminderEnabled = value
+                            settings.focusReminderEnabled = value
+                        }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.qreata)
                 }
 
                 Theme.Light.separator
@@ -196,25 +181,6 @@ struct SettingsScreenView: View {
                 }
             }
         }
-    }
-
-    private func settingsSwitch(isOn: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Capsule()
-                .fill(isOn ? Theme.accent : Theme.Light.line)
-                .frame(width: 40, height: 22)
-                .overlay(alignment: isOn ? .trailing : .leading) {
-                    Circle()
-                        .fill(Color.white)
-                        .frame(width: 18, height: 18)
-                        .padding(2)
-                        .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
-                }
-        }
-        .buttonStyle(.plain)
-        .pointingCursor()
-        .accessibilityLabel(QreataL10n.tr("settings.focusReminder"))
-        .accessibilityValue(isOn ? QreataL10n.tr("settings.on") : QreataL10n.tr("settings.off"))
     }
 
     private var privacyApplications: [CaptureApplicationSource] {

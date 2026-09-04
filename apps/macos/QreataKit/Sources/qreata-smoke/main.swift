@@ -462,7 +462,7 @@ func runTranscribe(_ args: [String]) async throws {
         textDecoderCompute: textCompute?.mlComputeUnits ?? defaultCompute.textDecoderCompute)
     let engine = WhisperKitEngineLive(model: model, bundledResourcesFolder: bundledResourcesFolder,
                                        computeOptions: computeOptions)
-    let locale = "ru-RU"
+    let locale = "auto"
 
     print("Engine: WhisperKitEngineLive (WhisperKit, CoreML, on-device)")
     print("Model: \(model), locale \(locale), models cached at \(engine.modelFolder.path)")

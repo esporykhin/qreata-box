@@ -11,6 +11,7 @@ private final class FakeSessionHandle: SessionHandle {
     var startError: Error?
     var stopURL = URL(fileURLWithPath: "/tmp/does-not-matter.qreataproj")
     var stopError: Error?
+    var stopCallCount = 0
     var cancelCalled = false
     var elapsedValue: Double = 0
     /// Called at the very start of `stop()`/`cancel()`, before either does anything else —
@@ -25,6 +26,7 @@ private final class FakeSessionHandle: SessionHandle {
     }
 
     func stop() async throws -> URL {
+        stopCallCount += 1
         onStopBegin?()
         if let stopError { throw stopError }
         return stopURL
@@ -52,6 +54,16 @@ private final class FakeSessionHandle: SessionHandle {
     func resume() async {
         resumeCallCount += 1
         isPaused = false
+    }
+
+    private var healthHandler: ((CaptureHealthSnapshot) -> Void)?
+
+    func setHealthSnapshotHandler(_ handler: @escaping (CaptureHealthSnapshot) -> Void) {
+        healthHandler = handler
+    }
+
+    func emitHealth(_ snapshot: CaptureHealthSnapshot) {
+        healthHandler?(snapshot)
     }
 }
 
@@ -89,6 +101,33 @@ final class RecorderViewModelTests: XCTestCase {
         XCTAssertEqual(sut.lastProjectURL, fake.stopURL)
 
         try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func testLowDiskHealthTickStopsOnceAndOpensPreservedRecording() async {
+        let tempDir = makeTempDirectory()
+        let fake = FakeSessionHandle()
+        let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        var openedURL: URL?
+        sut.openEditorAfterStop = { openedURL = $0 }
+        await sut.startRecording()
+
+        let lowDisk = CaptureHealthSnapshot(
+            timestamp: 1,
+            status: .degraded,
+            tracks: [TrackHealthSnapshot(track: .screen)],
+            disk: CaptureDiskEstimate(status: .warning, freeBytes: 300_000_000,
+                                      estimatedBytesPerSecond: 2_000_000,
+                                      estimatedSecondsRemaining: 20)
+        )
+        fake.emitHealth(lowDisk)
+        fake.emitHealth(lowDisk)
+        for _ in 0..<10 where fake.stopCallCount == 0 { await Task.yield() }
+
+        XCTAssertEqual(fake.stopCallCount, 1)
+        XCTAssertEqual(openedURL, fake.stopURL)
+        XCTAssertEqual(sut.phase, .idle)
+        XCTAssertEqual(sut.lastRecordingWarning,
+                       QreataL10n.tr("recording.lowDiskAutoStopped"))
     }
 
     func test_addClip_stopAppendsFinalizedTakeAndReturnsOriginalProject() async {

@@ -28,7 +28,15 @@ struct ExportSheetView: View {
             } else {
                 switch viewModel.phase {
                 case .idle:
-                    EmptyView()
+                    VStack(spacing: Theme.Spacing.md) {
+                        Text(QreataL10n.tr("export.video"))
+                            .font(.system(size: 17, weight: .semibold))
+                        Text(QreataL10n.tr("export.preparing"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.Light.textSecondary)
+                        Button(QreataL10n.tr("export.close")) { dismiss() }
+                            .buttonStyle(.qreataSecondary)
+                    }
                 case .exporting(let progress):
                     exportingContent(progress: progress)
                 case .done(let url):
@@ -60,8 +68,7 @@ struct ExportSheetView: View {
         VStack(spacing: Theme.Spacing.md) {
             Text(QreataL10n.tr("export.video"))
                 .font(.headline)
-            ProgressView(value: progress)
-                .tint(Theme.accent)
+            QreataProgressBar(title: QreataL10n.tr("export.renderingFrames"), progress: progress)
             Button(QreataL10n.tr("export.cancelAction")) { viewModel.cancel() }
                 .buttonStyle(.qreataSecondary)
         }
@@ -119,8 +126,7 @@ struct ExportSheetView: View {
             }
         case .running(let fraction):
             VStack(spacing: Theme.Spacing.sm) {
-                ProgressView(value: fraction)
-                    .tint(Theme.accent)
+                QreataProgressBar(title: QreataL10n.tr("export.uploadDrive"), progress: fraction)
                 Button(QreataL10n.tr("settings.cancel")) {
                     uploadTask?.cancel()
                 }

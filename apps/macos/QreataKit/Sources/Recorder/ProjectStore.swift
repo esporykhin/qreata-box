@@ -41,13 +41,15 @@ public struct ProjectStore {
     /// editor's "Камера" section. `initialCursorLayer` does the same for `cursorLayer`
     /// (see `RecorderViewModel.cursorEnabled`).
     public func create(at url: URL, manifest: ProjectManifest, initialCameraLayer: CameraLayer? = nil,
-                       initialCursorLayer: CursorLayer? = nil) throws {
+                       initialCursorLayer: CursorLayer? = nil,
+                       captionsEnabled: Bool? = nil) throws {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         try saveManifest(manifest, to: url)
         let state = EditState.initial(duration: manifest.durationSeconds,
                                       now: manifest.createdAt,
                                       cameraLayer: initialCameraLayer,
-                                      cursorLayer: initialCursorLayer)
+                                      cursorLayer: initialCursorLayer,
+                                      captionsEnabled: captionsEnabled)
         try saveEditState(state, to: url)
     }
 
@@ -70,13 +72,15 @@ public struct ProjectStore {
     public func beginRecording(at url: URL,
                                journal: RecordingJournal,
                                initialCameraLayer: CameraLayer? = nil,
-                               initialCursorLayer: CursorLayer? = nil) throws {
+                               initialCursorLayer: CursorLayer? = nil,
+                               captionsEnabled: Bool? = nil) throws {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         try writeAtomically(journal, to: url.appendingPathComponent("recording.json"))
         let state = EditState.initial(duration: journal.durationSeconds ?? 0,
                                       now: journal.createdAt,
                                       cameraLayer: initialCameraLayer,
-                                      cursorLayer: initialCursorLayer)
+                                      cursorLayer: initialCursorLayer,
+                                      captionsEnabled: captionsEnabled)
         try saveEditState(state, to: url)
         try saveCursorTimeline(CursorTimeline(events: []), to: url)
     }

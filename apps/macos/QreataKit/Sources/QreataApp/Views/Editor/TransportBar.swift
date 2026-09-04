@@ -25,6 +25,22 @@ struct TransportBar: View {
     private static let rowHeight: CGFloat = 44
 
     var body: some View {
+        GeometryReader { proxy in
+            if proxy.size.width < 760 {
+                compactControls
+            } else {
+                fullControls
+            }
+        }
+        .frame(height: Self.rowHeight)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(Theme.Light.surface)
+        .overlay(alignment: .top) {
+            Rectangle().fill(Theme.Light.line).frame(height: 1)
+        }
+    }
+
+    private var fullControls: some View {
         HStack(spacing: Theme.Spacing.sm) {
             transportControls
             speedMenu
@@ -36,12 +52,22 @@ struct TransportBar: View {
             zoomSlider
         }
         .padding(.horizontal, Theme.Spacing.md)
-        .frame(height: Self.rowHeight)
-        .fixedSize(horizontal: false, vertical: true)
-        .background(Theme.Light.surface)
-        .overlay(alignment: .top) {
-            Rectangle().fill(Theme.Light.line).frame(height: 1)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var compactControls: some View {
+        HStack(spacing: Theme.Spacing.sm) {
+            transportControls
+            speedMenu
+            timeReadout
+            Spacer(minLength: 4)
+            splitDeleteControls
+            if selectedReplaceRange != nil {
+                replaceControls
+            }
         }
+        .padding(.horizontal, Theme.Spacing.sm)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder
@@ -205,14 +231,19 @@ struct TransportBar: View {
 
     private var zoomSlider: some View {
         HStack(spacing: Theme.Spacing.sm) {
-            Image(systemName: "minus.magnifyingglass")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-            Slider(value: $timelineScale, in: 1...4, step: 0.5)
+            Text(QreataL10n.tr("effects.zoom"))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Theme.Light.textSecondary)
+            QreataSlider(value: Binding(
+                get: { Double(timelineScale) },
+                set: { timelineScale = CGFloat($0) }
+            ), in: 1...4, step: 0.5)
                 .frame(width: 84)
-            Image(systemName: "plus.magnifyingglass")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+            Text(String(format: "%.1f×", timelineScale))
+                .font(.system(size: 11, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(Theme.Light.textSecondary)
+                .frame(width: 38, alignment: .trailing)
         }
     }
 

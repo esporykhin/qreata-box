@@ -21,12 +21,13 @@ let package = Package(
         // unlike `Speech`/`SFSpeechRecognizer`, which hard-crashes any process lacking
         // an `NSSpeechRecognitionUsageDescription` (see `transcription-report.md`).
         // Pinned to an exact version per the transcription task's SPM-dependency rule.
-        .package(url: "https://github.com/argmaxinc/WhisperKit.git", exact: "1.1.0")
+        .package(url: "https://github.com/argmaxinc/WhisperKit.git", exact: "1.1.0"),
+        .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.9.2")
     ],
     targets: [
         .target(name: "EditModel"),
         .target(name: "Recorder", dependencies: ["EditModel", "Transcription"]),
-        .target(name: "RenderEngine", dependencies: ["EditModel"]),
+        .target(name: "RenderEngine", dependencies: ["EditModel", "Transcription"]),
         .target(name: "Transcription", dependencies: [
             "EditModel",
             .product(name: "WhisperKit", package: "WhisperKit")
@@ -41,8 +42,11 @@ let package = Package(
                           ]),
         .target(name: "Licensing"),
         .target(name: "CloudUpload"),
-        .executableTarget(name: "QreataApp", dependencies: ["EditModel", "Recorder", "RenderEngine", "Transcription", "Licensing", "CloudUpload"],
-                          resources: [.process("Resources")]),
+        .executableTarget(name: "QreataApp", dependencies: [
+            "EditModel", "Recorder", "RenderEngine", "Transcription", "Licensing", "CloudUpload",
+            .product(name: "Sparkle", package: "Sparkle")
+        ], resources: [.process("Resources")],
+           linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]),
         .executableTarget(name: "qreata-license", dependencies: ["Licensing"]),
         .testTarget(name: "EditModelTests", dependencies: ["EditModel"]),
         .testTarget(name: "RecorderTests", dependencies: ["Recorder", "EditModel"]),

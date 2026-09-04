@@ -15,6 +15,21 @@ struct AccountsScreenView: View {
         ScreenPageContainer(title: QreataL10n.tr("accounts.title")) {
             ScreenSectionCard(title: QreataL10n.tr("accounts.googleDrive")) {
                 VStack(alignment: .leading, spacing: Theme.Spacing.md) {
+                    HStack(spacing: Theme.Spacing.row) {
+                        Text("G")
+                            .font(.system(size: 14, weight: .semibold))
+                            .frame(width: 36, height: 36)
+                            .background(Theme.Light.sunken)
+                            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+                        VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                            Text(QreataL10n.tr("accounts.googleDrive"))
+                                .font(.system(size: 14, weight: .semibold))
+                            Text(QreataL10n.tr("accounts.driveHint"))
+                                .font(.system(size: 12))
+                                .foregroundStyle(Theme.Light.textSecondary)
+                        }
+                    }
+                    Theme.Light.separator
                     driveConnectionRow
                     if let connectError = driveController.connectError {
                         Text(connectError)

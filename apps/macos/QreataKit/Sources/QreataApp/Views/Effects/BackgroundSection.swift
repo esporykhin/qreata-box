@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 struct BackgroundSection: View {
     @ObservedObject var viewModel: EditorViewModel
     @State private var photoError: String?
+    @State private var solidHexInput = ""
 
     /// Solid-color presets, verbatim from `apps/web/components/effects-panel.tsx`.
     private static let presetColors = [
@@ -77,13 +78,14 @@ struct BackgroundSection: View {
                     }
                 }
             }
-            ColorPicker(QreataL10n.tr("effects.customColor"), selection: Binding(
-                get: { Color(hex: viewModel.state.background.color ?? "#000000") },
-                set: { color in
-                    let hex = color.hexString
-                    updateBackground { $0.color = hex.isEmpty ? "#000000" : hex }
-                }
-            ))
+            QreataSettingRow(QreataL10n.tr("effects.customColor")) {
+                TextField("#1A1A2E", text: $solidHexInput)
+                    .qreataField()
+                    .frame(width: 112)
+                    .monospacedDigit()
+                    .onSubmit { commitSolidHex() }
+            }
+            .onAppear { solidHexInput = (viewModel.state.background.color ?? "#000000").uppercased() }
         }
     }
 
@@ -94,13 +96,9 @@ struct BackgroundSection: View {
                     gradientSwatch(preset)
                 }
             }
-            HStack {
-                Text(QreataL10n.tr("effects.angle"))
-                QreataSlider(value: angleBinding, in: 0...360, step: 1)
-                Text("\(Int(viewModel.state.background.gradientAngle ?? 135))°")
-                    .monospacedDigit()
-                    .frame(width: 40, alignment: .trailing)
-            }
+            QreataLabeledSlider(QreataL10n.tr("effects.angle"),
+                                 valueText: "\(Int(viewModel.state.background.gradientAngle ?? 135))°",
+                                 value: angleBinding, in: 0...360, step: 1)
         }
     }
 
@@ -112,15 +110,9 @@ struct BackgroundSection: View {
     }
 
     private var blurBackgroundControls: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(QreataL10n.tr("effects.blurStrength"))
-                QreataSlider(value: blurBinding, in: 5...50, step: 1)
-                Text("\(Int(viewModel.state.background.blurAmount ?? 20))")
-                    .monospacedDigit()
-                    .frame(width: 30, alignment: .trailing)
-            }
-        }
+        QreataLabeledSlider(QreataL10n.tr("effects.blurStrength"),
+                             valueText: "\(Int(viewModel.state.background.blurAmount ?? 20))",
+                             value: blurBinding, in: 5...50, step: 1)
     }
 
     private var blurBinding: Binding<Double> {
@@ -128,6 +120,16 @@ struct BackgroundSection: View {
             get: { viewModel.state.background.blurAmount ?? 20 },
             set: { amount in updateBackground { $0.blurAmount = amount } }
         )
+    }
+
+    private func commitSolidHex() {
+        let normalized = solidHexInput.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard normalized.range(of: "^#[0-9A-F]{6}$", options: .regularExpression) != nil else {
+            solidHexInput = (viewModel.state.background.color ?? "#000000").uppercased()
+            return
+        }
+        solidHexInput = normalized
+        updateBackground { $0.color = normalized }
     }
 
     private var imageBackgroundControls: some View {
@@ -248,7 +250,7 @@ struct BackgroundSection: View {
 
 extension Color {
     /// Encodes as `#rrggbb`; returns `""` if the color can't be represented in the
-    /// device RGB space (practically never, for colors produced by `ColorPicker`).
+    /// device RGB space.
     var hexString: String {
         guard let ns = NSColor(self).usingColorSpace(.deviceRGB) else { return "" }
         let r = Int(round(ns.redComponent * 255))

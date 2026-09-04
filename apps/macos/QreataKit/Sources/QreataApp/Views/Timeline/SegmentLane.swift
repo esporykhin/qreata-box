@@ -58,14 +58,15 @@ struct SegmentLane: View {
                     } else {
                         Theme.Light.line
                     }
-                    segmentTint(selected: isSelected)
                 }
                 .frame(width: clippedWidth, height: item.rect.height)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.segment, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: Theme.Radius.segment, style: .continuous)
-                        .stroke(Theme.accent.opacity(isSelected ? 0.9 : 0), lineWidth: 1.5)
+                        .stroke(isSelected ? Theme.accent : Theme.Light.line,
+                                lineWidth: isSelected ? 2 : 1)
                 )
+                .shadow(color: isSelected ? Theme.accent.opacity(0.22) : .clear, radius: 3)
                 .position(x: item.rect.midX, y: item.rect.midY)
                 .onTapGesture { selectedSegmentID = item.id }
             }
@@ -125,15 +126,6 @@ struct SegmentLane: View {
             }
         }
         .frame(height: height, alignment: .leading)
-    }
-
-    /// Flat `Theme.accent` tint over the filmstrip underneath (no gradients anywhere in
-    /// the UI — matches the web app's flat style) — dimmed further when the segment isn't
-    /// selected, and light enough that the thumbnail frames underneath stay legible.
-    private func segmentTint(selected: Bool) -> some View {
-        let opacity: Double = selected ? 0.38 : 0.18
-        return Theme.accent.opacity(opacity)
-            .allowsHitTesting(false)
     }
 
     /// Draggable handle at the outer edge of the very first/last segment. Only the

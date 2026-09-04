@@ -47,6 +47,8 @@ scripts/               documentation tooling
   status of completed, partial and planned macOS features.
 - [macOS screen recorder user research](docs/research/MACOS_SCREEN_RECORDER_USER_RESEARCH_RU.md) —
   user problems, competitive analysis and rationale behind roadmap priorities.
+- [Automated macOS releases and updates](docs/macos-release.md) — GitHub Releases,
+  Apple notarization, Sparkle appcast and the stable R2 download.
 
 ## License
 

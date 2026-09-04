@@ -31,6 +31,8 @@ public struct RecordingJournal: Codable, Equatable, Sendable {
     public var screenStartHostTime: Double?
     public var cameraStartHostTime: Double?
     public var micStartHostTime: Double?
+    public var recordingMode: RecordingMode?
+    public var cameraCanvasFormat: CameraCanvasFormat?
     public var chunks: [TrackChunk]
 
     public init(version: Int = RecordingJournal.currentVersion,
@@ -46,6 +48,8 @@ public struct RecordingJournal: Codable, Equatable, Sendable {
                 screenStartHostTime: Double? = nil,
                 cameraStartHostTime: Double? = nil,
                 micStartHostTime: Double? = nil,
+                recordingMode: RecordingMode? = nil,
+                cameraCanvasFormat: CameraCanvasFormat? = nil,
                 chunks: [TrackChunk]) {
         self.version = version
         self.sessionID = sessionID
@@ -60,13 +64,15 @@ public struct RecordingJournal: Codable, Equatable, Sendable {
         self.screenStartHostTime = screenStartHostTime
         self.cameraStartHostTime = cameraStartHostTime
         self.micStartHostTime = micStartHostTime
+        self.recordingMode = recordingMode
+        self.cameraCanvasFormat = cameraCanvasFormat
         self.chunks = chunks
     }
 
     private enum CodingKeys: String, CodingKey {
         case version, sessionID, lifecycle, createdAt, updatedAt, durationSeconds
         case width, height, fps, sessionStartHostTime, screenStartHostTime
-        case cameraStartHostTime, micStartHostTime, chunks
+        case cameraStartHostTime, micStartHostTime, recordingMode, cameraCanvasFormat, chunks
     }
 
     /// The first shipped journal format briefly lacked `sessionID`.  Decode it into a
@@ -88,6 +94,8 @@ public struct RecordingJournal: Codable, Equatable, Sendable {
         screenStartHostTime = try container.decodeIfPresent(Double.self, forKey: .screenStartHostTime)
         cameraStartHostTime = try container.decodeIfPresent(Double.self, forKey: .cameraStartHostTime)
         micStartHostTime = try container.decodeIfPresent(Double.self, forKey: .micStartHostTime)
+        recordingMode = try container.decodeIfPresent(RecordingMode.self, forKey: .recordingMode)
+        cameraCanvasFormat = try container.decodeIfPresent(CameraCanvasFormat.self, forKey: .cameraCanvasFormat)
         chunks = try container.decode([TrackChunk].self, forKey: .chunks)
     }
 
@@ -99,18 +107,22 @@ public struct RecordingJournal: Codable, Equatable, Sendable {
                                fps: Int,
                                hasCamera: Bool,
                                hasMic: Bool,
+                               hasSystemAudio: Bool = true,
+                               recordingMode: RecordingMode = .screen,
+                               cameraCanvasFormat: CameraCanvasFormat? = nil,
                                sessionID: String = UUID().uuidString,
                                now: String) -> RecordingJournal {
         // ScreenCaptureKit audio is always requested alongside screen capture, but it is
         // persisted separately.  An empty/open entry is intentionally not recoverable;
         // only a sealed `.m4a` is advertised after a crash.
-        var chunks = [TrackChunk(track: .screen, file: "screen.mp4"),
-                      TrackChunk(track: .systemAudio, file: "system-audio.m4a")]
+        var chunks = [TrackChunk(track: .screen, file: "screen.mp4")]
+        if hasSystemAudio { chunks.append(TrackChunk(track: .systemAudio, file: "system-audio.m4a")) }
         if hasCamera { chunks.append(TrackChunk(track: .camera, file: "camera.mp4")) }
         if hasMic { chunks.append(TrackChunk(track: .microphone, file: "mic.m4a")) }
         return RecordingJournal(sessionID: sessionID, lifecycle: .recording, createdAt: now, updatedAt: now,
                                 width: dimensions.width, height: dimensions.height,
-                                fps: fps, chunks: chunks)
+                                fps: fps, recordingMode: recordingMode,
+                                cameraCanvasFormat: cameraCanvasFormat, chunks: chunks)
     }
 }
 

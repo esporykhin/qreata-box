@@ -5,12 +5,14 @@ import EditModel
 import Recorder
 import RenderEngine
 import SwiftUI
+import Transcription
 
 /// Layered preview: background, the screen video (scaled/panned per the active zoom
 /// region), and an optional draggable camera bubble on top.
 public struct PreviewPlayerView: View {
     @ObservedObject var viewModel: EditorViewModel
     @ObservedObject var player: PlayerController
+    let transcript: Transcript?
 
     /// Remembers the camera bubble's `x`/`y` (in frame %) at the start of an in-flight
     /// drag, so `onChanged` can apply the gesture's translation as a delta instead of
@@ -18,9 +20,10 @@ public struct PreviewPlayerView: View {
     /// the preview frame's).
     @State private var cameraDragStartPercent: CGPoint?
 
-    public init(viewModel: EditorViewModel, player: PlayerController) {
+    public init(viewModel: EditorViewModel, player: PlayerController, transcript: Transcript? = nil) {
         self.viewModel = viewModel
         self.player = player
+        self.transcript = transcript
     }
 
     public var body: some View {
@@ -79,6 +82,10 @@ public struct PreviewPlayerView: View {
                 // ordering (`RenderLoopLive` draws the cursor after bubble compositing).
                 if viewModel.effectiveCursorLayer.enabled {
                     cursorOverlay
+                }
+
+                if viewModel.captionsEnabled, let transcript {
+                    VideoCaptionOverlay(transcript: transcript, sourceTime: viewModel.playheadSource)
                 }
             }
             // Everything above is laid out in `outputFrame`-LOCAL coordinates (same
@@ -182,7 +189,8 @@ public struct PreviewPlayerView: View {
         // exactly fills it either way — this is defensive, so a future geometry change
         // scales instead of silently cropping again rather than relying on the aspects
         // happening to match.
-        PlayerLayerView(player: player.screenPlayer, videoGravity: .resizeAspect,
+        PlayerLayerView(player: player.screenPlayer,
+                        videoGravity: viewModel.manifest.isCameraOnly ? .resizeAspectFill : .resizeAspect,
                         cornerRadius: layout.cornerRadius)
             .frame(width: layout.videoRect.width, height: layout.videoRect.height)
             .scaleEffect(layout.zoomScale, anchor: .center)

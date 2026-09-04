@@ -239,7 +239,9 @@ public final class RecoveryCoordinator: @unchecked Sendable {
             hasCamera: hasCamera,
             hasMic: hasMic,
             hasCursor: hasCursor,
-            now: journal.createdAt)
+            now: journal.createdAt,
+            recordingMode: journal.recordingMode ?? .screen,
+            cameraCanvasFormat: journal.cameraCanvasFormat)
         manifest.screenFile = contiguousScreen.first?.relativePath ?? manifest.screenFile
         if hasCamera { manifest.cameraFile = descriptors[.camera]?.first?.relativePath ?? "camera.mp4" }
         if hasMic { manifest.micFile = descriptors[.microphone]?.first?.relativePath ?? "mic.m4a" }

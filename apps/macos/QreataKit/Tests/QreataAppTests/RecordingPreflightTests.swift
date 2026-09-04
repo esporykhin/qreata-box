@@ -30,6 +30,17 @@ final class RecordingPreflightTests: XCTestCase {
         XCTAssertEqual(report.items.first(where: { $0.check == .microphonePermission })?.status, .blocked)
     }
 
+    func testCameraOnlyDoesNotRequireScreenPermissionOrCaptureTarget() {
+        let config = RecordingConfiguration(mode: .cameraOnly, cameraCanvasFormat: .portrait,
+                                            captureCamera: true, captureMic: true)
+        let report = evaluate(configuration: config) { kind in
+            kind == .screen ? .denied : .granted
+        }
+
+        XCTAssertTrue(report.canRecord)
+        XCTAssertEqual(report.items.map(\.check), [.cameraPermission, .microphonePermission, .diskSpace])
+    }
+
     func testMissingExactSourceBlocksInsteadOfFallingBack() {
         let missing = RecordingConfiguration(captureTarget: .display(.init(displayID: 404)))
         let report = evaluate(configuration: missing) { _ in .granted }
@@ -42,6 +53,15 @@ final class RecordingPreflightTests: XCTestCase {
 
     func testCriticalDiskSpaceBlocksRecording() {
         let report = evaluate(configuration: configuration(), freeBytes: 1) { _ in .granted }
+
+        XCTAssertFalse(report.canRecord)
+        XCTAssertEqual(report.items.first(where: { $0.check == .diskSpace })?.status, .blocked)
+    }
+
+    func testWarningDiskSpaceAlsoBlocksRecording() {
+        // Default policy: 1 MB/s screen estimate, 256 MiB reserve, warning below 120s.
+        let freeBytes = Int64(256 * 1024 * 1024 + 60 * 1_000_000)
+        let report = evaluate(configuration: configuration(), freeBytes: freeBytes) { _ in .granted }
 
         XCTAssertFalse(report.canRecord)
         XCTAssertEqual(report.items.first(where: { $0.check == .diskSpace })?.status, .blocked)

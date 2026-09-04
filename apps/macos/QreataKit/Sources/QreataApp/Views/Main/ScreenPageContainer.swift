@@ -15,7 +15,7 @@ struct ScreenPageContainer<Content: View>: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.lg) {
                 Text(title)
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(.system(size: 24, weight: .semibold))
                     .foregroundStyle(Theme.Light.textPrimary)
 
                 VStack(alignment: .leading, spacing: Theme.Spacing.md) {
@@ -31,26 +31,24 @@ struct ScreenPageContainer<Content: View>: View {
     }
 }
 
-/// A flat white card with a small uppercase-free section title above its content — the
-/// "web-flat card" building block every sidebar screen's sections use.
+/// A labeled group with exactly one framed surface.
 struct ScreenSectionCard<Content: View>: View {
     let title: String
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.md) {
-            Text(title)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Theme.Light.textPrimary)
+        VStack(alignment: .leading, spacing: Theme.Spacing.row) {
+            QreataGroupLabel(title)
             content
+                .padding(Theme.Spacing.md)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.Light.surface)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                        .strokeBorder(Theme.Light.line, lineWidth: 1)
+                )
         }
-        .padding(Theme.Spacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.Light.surface)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-                .strokeBorder(Theme.Light.line, lineWidth: 1)
-        )
     }
 }

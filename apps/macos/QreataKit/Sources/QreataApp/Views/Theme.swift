@@ -16,7 +16,7 @@ enum Theme {
     /// `globals.css`, tuned to read clearly on the app's flat light surfaces.
     static let danger = Color(hex: "#B91C1C")
     /// Zoom-badge amber — intentionally unrelated to the rose/orange brand pair.
-    static let amber = Color(hex: "#F5A623")
+    static let amber = Color(hex: "#C77A13")
 
     /// Rich near-black editor window background. Declared for reference only — no longer
     /// used by Main/Library/Editor views, which now render on `Theme.Light` (see below).
@@ -49,20 +49,20 @@ enum Theme {
     enum Spacing {
         static let xs: CGFloat = 4
         static let sm: CGFloat = 8
-        static let md: CGFloat = 16
-        static let lg: CGFloat = 24
+        static let row: CGFloat = 12
+        static let md: CGFloat = 20
+        static let lg: CGFloat = 32
+        static let group: CGFloat = 24
     }
 
     // MARK: - Radii
 
     enum Radius {
-        static let control: CGFloat = 10
-        static let card: CGFloat = 12
         static let swatch: CGFloat = 6
+        static let control: CGFloat = 8
+        static let card: CGFloat = 12
         static let segment: CGFloat = 8
-        /// Effects-panel section cards.
-        static let sectionCard: CGFloat = 10
-        /// Main-window search field.
+        static let sectionCard: CGFloat = 12
         static let field: CGFloat = 8
     }
 
@@ -79,26 +79,30 @@ enum Theme {
         /// `--panel-strong` — solid white, used for every card/control surface.
         static let surface = Color.white
         /// `--panel` — translucent white panel fill.
-        static let panel = Color.white.opacity(0.82)
+        static let panel = Color.white
         /// `--sidebar` — translucent white sidebar/dock fill (effects panel, timeline).
-        static let sidebar = Color.white.opacity(0.72)
+        static let sidebar = Color(hex: "#EFEAE3")
+        static let sunken = Color(hex: "#EFEAE3")
         /// Preview canvas background — a neutral, slightly darker-than-`background` tone
         /// so the video card reads as a card sitting on top of it, not blended into it.
-        static let canvas = Color(hex: "#ECE7E0")
+        static let canvas = Color(hex: "#E4DED5")
         /// `--text`.
-        static let textPrimary = Color(hex: "#191919")
+        static let textPrimary = Color(hex: "#17171A")
         /// `--muted`.
-        static let textMuted = Color(hex: "#6B7280")
+        static let textSecondary = Color(hex: "#5A5C62")
+        static let textMuted = Color(hex: "#8A8C92")
+        static let disabled = Color(hex: "#A4A6AC")
         /// `--line`: rgba(148, 163, 184, 0.20).
-        static let line = Color(red: 148.0 / 255, green: 163.0 / 255, blue: 184.0 / 255).opacity(0.20)
+        static let line = Color(hex: "#E2DDD5")
+        static let lineSoft = Color(hex: "#EFEAE3")
         /// Resting track/fill for branded toggles, sliders, and segmented controls.
-        static let controlFill = Color(hex: "#E7E1DA")
+        static let controlFill = Color(hex: "#EFEAE3")
         /// `--accent`.
         static let accent = Color(hex: "#F43F5E")
         /// `--accent-dark` — pressed/hover state for the accent fill.
         static let accentDark = Color(hex: "#BE123C")
         /// `--accent-soft` — tint background for selected/soft-accent states.
-        static let accentSoft = Color(hex: "#FFE4EA")
+        static let accentSoft = Color(hex: "#FDE7EC")
         /// `--ok`.
         static let ok = Color(hex: "#15803D")
         /// `--danger`.
@@ -108,9 +112,15 @@ enum Theme {
         /// plain controls).
         static let shadowColor = Color(red: 15.0 / 255, green: 23.0 / 255, blue: 42.0 / 255).opacity(0.10)
 
+        enum Shadow {
+            static let level1 = Color.black.opacity(0.08)
+            static let level2 = Color.black.opacity(0.12)
+            static let level3 = Color.black.opacity(0.16)
+        }
+
         enum Radius {
-            static let control: CGFloat = 16
-            static let card: CGFloat = 22
+            static let control: CGFloat = 8
+            static let card: CGFloat = 12
             static let pill: CGFloat = 999
         }
 
@@ -190,13 +200,11 @@ enum Theme {
     static func sectionHeader(_ title: String, icon: String) -> some View {
         HStack(spacing: 9) {
             Image(systemName: icon)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Light.accent)
-                .frame(width: 26, height: 26)
-                .background(Light.accentSoft)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(Light.textSecondary)
+                .frame(width: 18, height: 18)
             Text(title)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Light.textPrimary)
         }
     }
@@ -290,13 +298,7 @@ extension View {
     /// wrapper, no behavior.
     func qreataSectionCard() -> some View {
         self
-            .padding(16)
-            .background(Theme.Light.surface)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(Theme.Light.line, lineWidth: 1)
-            )
+            .padding(.vertical, Theme.Spacing.sm)
     }
 
     /// Branded field chrome used instead of AppKit's system rounded-border appearance.
@@ -308,9 +310,9 @@ extension View {
             .padding(.horizontal, 12)
             .frame(height: 36)
             .background(Theme.Light.background)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.field, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.field, style: .continuous)
                     .strokeBorder(Theme.Light.line, lineWidth: 1)
             )
     }
@@ -337,7 +339,7 @@ struct QreataToggleStyle: ToggleStyle {
                 ZStack(alignment: configuration.isOn ? .trailing : .leading) {
                     Capsule()
                         .fill(configuration.isOn
-                              ? (isHovered ? Theme.Light.accentDark : Theme.Light.accent)
+                              ? Theme.Light.textPrimary
                               : (isHovered ? Theme.Light.textMuted.opacity(0.28) : Theme.Light.controlFill))
                         .frame(width: 38, height: 22)
                     Circle()
@@ -349,7 +351,7 @@ struct QreataToggleStyle: ToggleStyle {
                 .animation(.easeOut(duration: 0.16), value: configuration.isOn)
             }
             .contentShape(Rectangle())
-            .background(isHovered ? Theme.Light.accentSoft.opacity(0.35) : .clear)
+            .background(isHovered ? Theme.Light.sunken.opacity(0.65) : .clear)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -388,12 +390,12 @@ struct QreataSlider: View {
                     .fill(Theme.Light.controlFill)
                     .frame(height: 5)
                 Capsule()
-                    .fill(Theme.Light.accent)
+                    .fill(Theme.Light.textPrimary)
                     .frame(width: max(5, width * progress), height: 5)
                 Circle()
                     .fill(Theme.Light.surface)
                     .frame(width: 18, height: 18)
-                    .overlay(Circle().strokeBorder(Theme.Light.accent.opacity(isHovered ? 0.85 : 0.18), lineWidth: 1))
+                    .overlay(Circle().strokeBorder(isHovered ? Theme.Light.textPrimary : Theme.Light.line, lineWidth: 1))
                     .shadow(color: .black.opacity(isHovered ? 0.18 : 0.12), radius: isHovered ? 4 : 3, y: 1)
                     .scaleEffect(isHovered ? 1.08 : 1)
                     .offset(x: min(max(0, width * progress - 9), max(0, width - 18)))
@@ -461,10 +463,10 @@ struct QreataSegmentedPicker<Value: Hashable>: View {
             }
         }
         .padding(3)
-        .background(Theme.Light.background)
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .background(Theme.Light.controlFill)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
                 .strokeBorder(Theme.Light.line, lineWidth: 1)
         )
     }
@@ -489,18 +491,19 @@ private struct QreataSegmentButtonStyle: ButtonStyle {
             .lineLimit(1)
             .minimumScaleFactor(0.78)
             .padding(.horizontal, 4)
-            .foregroundStyle(isSelected ? .white : (isHovered ? Theme.Light.accent : Theme.Light.textMuted))
+            .foregroundStyle(isSelected ? Theme.Light.textPrimary : Theme.Light.textSecondary)
             .frame(maxWidth: .infinity, minHeight: 30)
             .background(segmentBackground)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.swatch, style: .continuous))
+            .shadow(color: isSelected ? Theme.Light.shadowColor.opacity(0.72) : .clear, radius: 3, y: 1)
             .opacity(configuration.isPressed ? 0.78 : 1)
             .onHover { isHovered = $0 }
             .pointingCursor()
     }
 
     private var segmentBackground: Color {
-        if isSelected { return isHovered ? Theme.Light.accentDark : Theme.Light.accent }
-        return isHovered ? Theme.Light.accentSoft : .clear
+        if isSelected { return Theme.Light.surface }
+        return isHovered ? Theme.Light.surface.opacity(0.58) : .clear
     }
 }
 

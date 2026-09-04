@@ -175,13 +175,18 @@ public final class RecordingSession {
                                                fps: configuration.fps,
                                                hasCamera: tracks.camera != nil,
                                                hasMic: tracks.mic != nil,
+                                               hasSystemAudio: configuration.mode == .screen,
+                                               recordingMode: configuration.mode,
+                                               cameraCanvasFormat: configuration.mode == .cameraOnly
+                                                   ? configuration.cameraCanvasFormat : nil,
                                                now: now())
         // The recovery skeleton lands before a single media writer is touched.  If any
         // track then fails to start, the partial project remains discoverable instead of
         // disappearing just because `project.json` has not been created yet.
         try store.beginRecording(at: projectURL, journal: journal,
                                  initialCameraLayer: initialCameraLayer,
-                                 initialCursorLayer: initialCursorLayer)
+                                 initialCursorLayer: initialCursorLayer,
+                                 captionsEnabled: configuration.mode == .cameraOnly ? true : nil)
         let coordinator = RecordingJournalCoordinator(store: store, projectURL: projectURL,
                                                        journal: journal, now: now)
         recordingJournalCoordinator = coordinator
@@ -304,7 +309,9 @@ public final class RecordingSession {
             cameraStartHostTime: tracks.camera?.startedAtHostTime,
             micStartHostTime: tracks.mic?.startedAtHostTime,
             sessionStartHostTime: startTime,
-            screenContinuations: tracks.screen.screenContinuations)
+            screenContinuations: tracks.screen.screenContinuations,
+            recordingMode: configuration.mode,
+            cameraCanvasFormat: configuration.mode == .cameraOnly ? configuration.cameraCanvasFormat : nil)
         var mediaTracks: [MediaTrackDescriptor] = []
         if let screenTrack = await finalizedMediaTrack(projectURL: projectURL,
                                                         recordingTrack: .screen, role: .screen) {
@@ -324,7 +331,8 @@ public final class RecordingSession {
         }
         manifest.mediaTracks = mediaTracks.isEmpty ? nil : mediaTracks
         try store.create(at: projectURL, manifest: manifest, initialCameraLayer: initialCameraLayer,
-                         initialCursorLayer: initialCursorLayer)
+                         initialCursorLayer: initialCursorLayer,
+                         captionsEnabled: configuration.mode == .cameraOnly ? true : nil)
         try store.saveCursorTimeline(cursor.timeline, to: projectURL)
         logSyncCheckVerdict(manifest: manifest, fileDurations: fileDurations)
 

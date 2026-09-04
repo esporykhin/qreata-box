@@ -98,6 +98,21 @@ public final class RecorderViewModel: ObservableObject {
     }
     @Published public var phase: RecorderPhase = .idle
     @Published public var preset: QualityPreset = .p1080
+    @Published public var recordingMode: RecordingMode = .screen {
+        didSet {
+            if recordingMode == .cameraOnly {
+                cameraEnabled = true
+                // A 4K canvas cannot add detail the selected webcam never captured. On
+                // current Mac/Continuity devices it only magnifies noise and wastes export
+                // bitrate, so camera-only tops out at an honest 1080p canvas.
+                if preset == .p4k { preset = .p1080 }
+            }
+            invalidateActivePreflightApproval()
+        }
+    }
+    @Published public var cameraCanvasFormat: CameraCanvasFormat = .portrait {
+        didSet { invalidateActivePreflightApproval() }
+    }
     @Published public var cameraEnabled = true
     /// Controls only the launcher's live self-preview. It is intentionally independent
     /// from `cameraEnabled`: enabling camera *recording* must not open the physical camera
@@ -176,6 +191,8 @@ public final class RecorderViewModel: ObservableObject {
     /// Current recording-health state, updated by the live session every 500 ms. `nil`
     /// outside recording so stale warnings never leak into the next take.
     @Published public private(set) var captureHealth: CaptureHealthSnapshot?
+    /// Deduplicates the emergency stop requested by repeated low-disk health ticks.
+    private var lowDiskStopInProgress = false
 
     /// Shows/hides the floating camera preview bubble. Injected rather than called
     /// directly so the view model stays testable without AppKit; `QreataApp` wires the
@@ -418,6 +435,7 @@ public final class RecorderViewModel: ObservableObject {
 
         phase = .preparing
         captureHealth = nil
+        lowDiskStopInProgress = false
         // Recording is allowed to take over the camera, but the idle preview is not. In
         // particular, do not let the preview restart when this recording returns to idle.
         cameraPreviewEnabled = false
@@ -438,8 +456,20 @@ public final class RecorderViewModel: ObservableObject {
             // `DisplayInfo`, an async system call the view model must not depend on to stay
             // testable); this placeholder only exists to satisfy the protocol shape.
             try await handle.start(projectURL: projectURL, dimensions: Dimensions(width: 0, height: 0))
-            handle.setHealthSnapshotHandler { [weak self] snapshot in
-                self?.captureHealth = snapshot
+            handle.setHealthSnapshotHandler { [weak self, weak handle] snapshot in
+                guard let self else { return }
+                self.captureHealth = snapshot
+                guard let handle, self.session === handle, !self.lowDiskStopInProgress,
+                      snapshot.disk.status == .warning || snapshot.disk.status == .critical else { return }
+                self.lowDiskStopInProgress = true
+                FileLog.log("RecorderViewModel: low disk detected during recording; stopping safely")
+                Task { @MainActor [weak self, weak handle] in
+                    guard let self, let handle, self.session === handle else { return }
+                    if let url = await self.stopRecording() {
+                        self.lastRecordingWarning = QreataL10n.tr("recording.lowDiskAutoStopped")
+                        self.openEditorAfterStop?(url)
+                    }
+                }
             }
             session = handle
             lastErrorKind = nil
@@ -470,10 +500,12 @@ public final class RecorderViewModel: ObservableObject {
     /// subtly different configuration a moment later.
     public var currentRecordingConfiguration: RecordingConfiguration {
         RecordingConfiguration(preset: preset, fps: 30,
-                               captureCamera: cameraEnabled,
+                               mode: recordingMode,
+                               cameraCanvasFormat: cameraCanvasFormat,
+                               captureCamera: recordingMode == .cameraOnly ? true : cameraEnabled,
                                captureMic: micEnabled,
-                               cameraBackground: cameraEnabled ? cameraBackground : nil,
-                               cursorEnabled: cursorEnabled,
+                               cameraBackground: recordingMode == .screen && cameraEnabled ? cameraBackground : nil,
+                               cursorEnabled: recordingMode == .screen && cursorEnabled,
                                cameraShape: launcherShape.cameraShape,
                                captureTarget: captureTarget,
                                capturePrivacyPolicy: capturePrivacyPolicy)
@@ -485,6 +517,7 @@ public final class RecorderViewModel: ObservableObject {
         cancelReplacementAutoStop()
         guard let session else { return nil }
         self.session = nil
+        lowDiskStopInProgress = false
         captureHealth = nil
         cameraPreviewEnabled = false
         // IMPORTANT: must run before `session.stop()` below, not after. The preview bubble's
@@ -561,6 +594,7 @@ public final class RecorderViewModel: ObservableObject {
             return
         }
         self.session = nil
+        lowDiskStopInProgress = false
         captureHealth = nil
         cameraPreviewEnabled = false
         // Same ordering requirement as `stopRecording()` above — detach the preview layer

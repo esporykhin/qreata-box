@@ -3,9 +3,9 @@ import XCTest
 
 final class LauncherWindowLayoutTests: XCTestCase {
     func test_contentSize_isLargeEnoughForControls() {
-        XCTAssertGreaterThanOrEqual(LauncherWindowLayout.contentSize.width, 360)
-        XCTAssertLessThanOrEqual(LauncherWindowLayout.contentSize.height, 440)
-        XCTAssertEqual(LauncherWindowLayout.contentSize, CGSize(width: 360, height: 430))
+        XCTAssertGreaterThanOrEqual(LauncherWindowLayout.contentSize.width, 1_000)
+        XCTAssertGreaterThanOrEqual(LauncherWindowLayout.contentSize.height, 600)
+        XCTAssertEqual(LauncherWindowLayout.contentSize, CGSize(width: 1_040, height: 620))
     }
 
     func test_overlayMaximumSize_staysInsideLauncherBounds() {
@@ -60,6 +60,6 @@ final class LauncherWindowLayoutTests: XCTestCase {
         XCTAssertEqual(circleSmall.width, circleSmall.height)
         XCTAssertGreaterThan(circleLarge.width, circleSmall.width)
         XCTAssertGreaterThan(rectangle.width, rectangle.height)
-        XCTAssertEqual(LauncherWindowLayout.contentSize, CGSize(width: 360, height: 430))
+        XCTAssertEqual(LauncherWindowLayout.contentSize, CGSize(width: 1_040, height: 620))
     }
 }

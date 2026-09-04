@@ -18,15 +18,16 @@ struct RecordScreenView: View {
     let onShowLibrary: () -> Void
 
     var body: some View {
-        LauncherView(viewModel: viewModel, onClose: onShowLibrary, onShowLibrary: onShowLibrary)
-            .frame(width: LauncherWindowLayout.contentSize.width,
-                   height: LauncherWindowLayout.contentSize.height)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Theme.Light.line, lineWidth: 1)
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Theme.Light.background)
+        GeometryReader { proxy in
+            LauncherView(viewModel: viewModel, onClose: onShowLibrary, onShowLibrary: onShowLibrary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                        .strokeBorder(Theme.Light.line, lineWidth: 1)
+                )
+                .padding(proxy.size.width < 860 ? Theme.Spacing.sm : Theme.Spacing.lg)
+        }
+        .background(Theme.Light.background)
     }
 }

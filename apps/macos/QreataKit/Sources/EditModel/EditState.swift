@@ -250,6 +250,9 @@ public struct EditState: Codable, Equatable {
     public var cursorLayer: CursorLayer?
     /// `nil` in projects created before independent audio controls were introduced.
     public var audioMix: AudioMixState?
+    /// Whether recognized speech is burned into preview/export. Missing keeps captions
+    /// off for legacy projects; camera-only projects seed this to true.
+    public var captionsEnabled: Bool?
     public var updatedAt: String
 
     public init(version: Int, segments: [EditSegment], zoomRegions: [ZoomRegion],
@@ -257,6 +260,7 @@ public struct EditState: Codable, Equatable {
                 videoBorderRadius: Double, cameraLayer: CameraLayer? = nil,
                 cursorLayer: CursorLayer? = nil,
                 audioMix: AudioMixState? = nil,
+                captionsEnabled: Bool? = nil,
                 updatedAt: String) {
         self.version = version
         self.segments = segments
@@ -267,6 +271,7 @@ public struct EditState: Codable, Equatable {
         self.cameraLayer = cameraLayer
         self.cursorLayer = cursorLayer
         self.audioMix = audioMix
+        self.captionsEnabled = captionsEnabled
         self.updatedAt = updatedAt
     }
 }
@@ -281,7 +286,8 @@ extension EditState {
     /// preserves the editor's own default (opt-out cursor visibility via
     /// `CursorLayerLogic.effective`, not a stored layer) exactly.
     public static func initial(duration: Double, now: String, cameraLayer: CameraLayer? = nil,
-                               cursorLayer: CursorLayer? = nil) -> EditState {
+                               cursorLayer: CursorLayer? = nil,
+                               captionsEnabled: Bool? = nil) -> EditState {
         EditState(
             version: 1,
             segments: [EditSegment(id: "s1", start: 0, end: duration)],
@@ -294,6 +300,7 @@ extension EditState {
             cameraLayer: cameraLayer,
             cursorLayer: cursorLayer,
             audioMix: nil,
+            captionsEnabled: captionsEnabled,
             updatedAt: now)
     }
 }
