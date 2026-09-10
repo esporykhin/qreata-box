@@ -29,6 +29,16 @@ final class LicenseStoreTests: XCTestCase {
         return try LicenseKey.encode(payload, privateKey: privateKey)
     }
 
+    private func activationReceipt(for license: String, deviceID: String) throws -> String {
+        let payload = ActivationPayload(v: 1, product: "qreata-activation", licenseFingerprint: LicenseKey.sha256Hex(license), deviceHash: LicenseKey.sha256Hex(deviceID), activatedAt: "2026-09-10T00:00:00Z")
+        let data = try JSONEncoder().encode(payload)
+        let signature = try privateKey.signature(for: data)
+        func base64URL(_ value: Data) -> String {
+            value.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        }
+        return base64URL(data) + "." + base64URL(signature)
+    }
+
     func testFirstCallCreatesTrialAndReturnsSevenDaysLeft() {
         let fixedNow = Date(timeIntervalSince1970: 1_000_000)
         let store = makeStore(now: { fixedNow })
@@ -150,6 +160,20 @@ final class LicenseStoreTests: XCTestCase {
         XCTAssertTrue(masked!.hasPrefix(String(key.prefix(8))))
         XCTAssertTrue(masked!.hasSuffix(String(key.suffix(4))))
         XCTAssertTrue(masked!.contains("…"))
+    }
+
+    func testProviderKeyIsShownAndUsedForDeactivation() throws {
+        let fixedNow = Date(timeIntervalSince1970: 1_000_000)
+        let store = makeStore(now: { fixedNow })
+        let deviceID = DeviceIdentity.current()
+        let license = try LicenseKey.encode(LicensePayload(email: "buyer@example.com", issuedAt: "2026-09-10T00:00:00Z", plan: "personal", deviceLimit: 3), privateKey: privateKey)
+        let providerKey = "12345678-abcd-4321-abcd-1234567890ab"
+
+        _ = try store.activate(key: license, receipt: activationReceipt(for: license, deviceID: deviceID), deviceID: deviceID, providerKey: providerKey)
+
+        XCTAssertEqual(store.deactivationKey(), providerKey)
+        XCTAssertEqual(store.maskedStoredKey(), "12345678…90ab")
+        XCTAssertEqual(store.currentState(), .licensed(email: "buyer@example.com"))
     }
 
     func testOwnerDevelopmentLicenseMarkerIsPerpetual() throws {

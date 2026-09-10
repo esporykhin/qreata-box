@@ -1,97 +1,77 @@
 # Лицензирование Qreata для macOS
 
-Оффлайн-лицензии: приложение проверяет ключ локально, без обращения к серверу.
+Платные лицензии продаёт и хранит Lemon Squeezy. После покупки Lemon Squeezy создаёт
+уникальный ключ, отправляет его в receipt email и показывает в My Orders. Приложение
+активирует этот ключ через `https://qreata.cc/api/licenses/activate`.
 
-## Формат ключа
+## Продовая схема
 
-Лицензионный ключ — строка вида:
-
-```
-base64url(JSON-пейлоад) + "." + base64url(Ed25519-подпись)
-```
-
-Пейлоад (`LicensePayload`):
-
-```json
-{
-  "v": 1,
-  "product": "qreata-macos",
-  "email": "user@example.com",
-  "issuedAt": "2026-08-20T00:00:00Z"
-}
+```text
+Lemon Squeezy checkout
+  → license key в receipt / My Orders
+  → Qreata.app отправляет key + device ID в qreata.cc
+  → qreata.cc активирует instance через Lemon Squeezy License API
+  → qreata.cc проверяет store и variant
+  → qreata.cc возвращает подписанную Qreata license + device receipt
+  → приложение проверяет подписи локально и продолжает работать офлайн
 ```
 
-Ключ подписывается приватным ключом Ed25519 (`Curve25519.Signing.PrivateKey`, CryptoKit).
-Приложение проверяет подпись встроенным публичным ключом (`Sources/Licensing/ProductionPublicKey.swift`,
-`ProductionLicense.publicKey`) через `LicenseKey.verify`.
+В Lemon Squeezy настроены два one-time variants без срока истечения:
 
-## Где лежит приватный ключ
+- Personal — $79, до 3 активных Mac;
+- Team — $199, до 50 активных Mac.
 
-Продовый приватный ключ — **только** на Маке Евгения:
+Повторная активация того же устройства использует сохранённый Lemon Squeezy instance и не
+занимает новый слот. Деактивация в приложении вызывает
+`https://qreata.cc/api/licenses/deactivate` и освобождает слот у провайдера.
 
+## Формат внутренней лицензии
+
+Lemon Squeezy key не является офлайн-доказательством сам по себе. Gateway преобразует
+успешную онлайн-активацию в две подписанные Ed25519 строки:
+
+```text
+base64url(JSON payload) + "." + base64url(signature)
 ```
-~/Qreata-keys/qreata-private.key   (chmod 600)
-~/Qreata-keys/qreata-public.key    (chmod 600)
-~/Qreata-keys/                     (chmod 700)
+
+License payload содержит `product: qreata-macos`, email покупателя, plan и device limit.
+Activation receipt содержит fingerprint внутренней лицензии и hash локального device ID.
+Обе подписи приложение проверяет публичным ключом из
+`Sources/Licensing/ProductionPublicKey.swift`.
+
+## Секреты production
+
+В Railway web service нужны:
+
+```text
+LEMONSQUEEZY_API_KEY
+LEMONSQUEEZY_STORE_ID
+LEMONSQUEEZY_PERSONAL_VARIANT_ID
+LEMONSQUEEZY_TEAM_VARIANT_ID
+LICENSE_SIGNING_PRIVATE_KEY
+DATABASE_URL
+NEXT_PUBLIC_COMMERCE_ENABLED=true
 ```
 
-Приватный ключ **никогда** не попадает в репозиторий, в диффы, в тестовые фикстуры и никуда
-не копируется — ни на другие машины, ни в облачные хранилища, ни в чаты. Если он нужен на
-другом устройстве — значит, что-то пошло не так, см. раздел «Утеря приватного ключа».
+API key и signing private key нельзя хранить в Git, логах, клиентском приложении или
+публичных переменных `NEXT_PUBLIC_*`. В репозитории находится только публичный Ed25519 key.
 
-В репозитории закоммичен только **публичный** ключ (base64, `ProductionLicense.publicKeyBase64`) —
-он не секрет, его безопасно встраивать в билд приложения.
+## Internal и тестовые лицензии
 
-## Как выдать ключ клиенту после оплаты
+`/admin` на qreata.cc по-прежнему может выпускать собственные подписанные ключи для владельца,
+бета-тестеров и партнёров. Они хранятся в PostgreSQL и используют локальную таблицу
+`device_activations`; Lemon Squeezy в этом потоке не участвует.
+
+CLI также остаётся доступным для аварийной ручной выдачи:
 
 ```bash
 cd apps/macos/QreataKit
 swift run qreata-license issue --email client@example.com --private-key-file ~/Qreata-keys/qreata-private.key
 ```
 
-Команда печатает готовый лицензионный ключ в stdout — его нужно отправить клиенту (например,
-письмом после оплаты). `issuedAt` проставляется автоматически текущим временем.
+## Отзыв и восстановление
 
-## Как проверить ключ
-
-Локально, без запуска приложения:
-
-```bash
-swift run qreata-license verify --key "<KEY>" --public-key-file ~/Qreata-keys/qreata-public.key
-```
-
-Печатает разобранный пейлоад (v/product/email/issuedAt) при успехе или завершается с кодом 1
-и сообщением об ошибке (`malformed`, `badSignature`, `wrongProduct`, `unsupportedVersion`).
-
-Внутри приложения та же проверка выполняется через `LicenseKey.verify(_:publicKey:)` с
-`ProductionLicense.publicKey` — свежий билд собирать не нужно, публичный ключ уже встроен.
-
-## Как деактивировать лицензию у клиента
-
-Отдельного сервера отзыва ключей нет — лицензии оффлайн и не проверяются онлайн. Чтобы
-деактивировать конкретного клиента:
-
-1. Попросить клиента удалить сохранённый ключ в приложении (Settings → License → Deactivate,
-   либо вручную стереть ключ из `LicenseStore`).
-2. Если клиент не идёт на контакт — единственный вариант «жёсткого» отзыва — перевыпустить
-   ключевую пару (см. ниже) и выкатить новый билд со свежим публичным ключом. Это отзовёт
-   **все** старые ключи, включая честных клиентов, поэтому применять только в крайнем случае
-   (утечка/пиратство), заранее переиздав ключи оплатившим пользователям.
-
-## Утеря приватного ключа
-
-Если `~/Qreata-keys/qreata-private.key` утерян, скомпрометирован или засветился где-то за
-пределами Мака Евгения:
-
-1. Немедленно перевыпустить пару:
-   ```bash
-   cd apps/macos/QreataKit
-   swift run qreata-license generate-keypair --out-dir ~/Qreata-keys
-   ```
-   (старые файлы будут перезаписаны — при необходимости сначала сделать офлайн-бэкап на
-   зашифрованном носителе, не в облаке).
-2. Обновить `ProductionLicense.publicKeyBase64` в
-   `Sources/Licensing/ProductionPublicKey.swift` новым публичным ключом.
-3. Собрать и выкатить новый билд приложения — старые лицензионные ключи (подписанные утерянным
-   приватным ключом) перестанут проходить проверку.
-4. Перевыпустить ключи для всех действующих клиентов новой командой `issue` и разослать заново.
+Платный ключ отключается или перевыпускается в Lemon Squeezy Store → Licenses. Internal key
+отзывается в `/admin`. При компрометации Ed25519 private key нужно заменить ключ на Railway,
+обновить `ProductionLicense.publicKeyBase64` и выпустить новую версию приложения; старые
+внутренние лицензии и receipts после этого перестанут проходить проверку.

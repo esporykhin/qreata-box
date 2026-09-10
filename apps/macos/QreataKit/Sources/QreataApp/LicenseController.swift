@@ -59,8 +59,8 @@ public final class LicenseController: ObservableObject {
     public func activateOnline(key: String) async -> String? {
         do {
             let deviceID = DeviceIdentity.current()
-            let receipt = try await activationClient.activate(key: key, deviceID: deviceID)
-            _ = try store.activate(key: key, receipt: receipt, deviceID: deviceID)
+            let response = try await activationClient.activate(key: key, deviceID: deviceID)
+            _ = try store.activate(key: response.license, receipt: response.receipt, deviceID: deviceID, providerKey: key)
             refresh()
             return nil
         } catch let error as LicenseActivationClientError {
@@ -74,7 +74,7 @@ public final class LicenseController: ObservableObject {
 
     /// Removes the stored license key and refreshes `state` back to trial/expired.
     public func deactivate() {
-        let key = store.storedKey()
+        let key = store.deactivationKey()
         let deviceID = DeviceIdentity.current()
         if let key { Task { await activationClient.deactivate(key: key, deviceID: deviceID) } }
         try? store.deactivate()

@@ -8,6 +8,7 @@ public final class LicenseStore {
     private struct StoredLicense: Codable {
         let key: String
         let activationReceipt: String?
+        let providerKey: String?
     }
 
     private struct TrialAnchor: Codable {
@@ -65,15 +66,15 @@ public final class LicenseStore {
     public func activate(key: String) throws -> LicensePayload {
         let payload = try LicenseKey.verify(key, publicKey: publicKey)
         guard payload.plan == nil else { throw LicenseError.activationRequired }
-        try persistKey(key, activationReceipt: nil)
+        try persistKey(key, activationReceipt: nil, providerKey: nil)
         return payload
     }
 
     @discardableResult
-    public func activate(key: String, receipt: String, deviceID: String = DeviceIdentity.current()) throws -> LicensePayload {
+    public func activate(key: String, receipt: String, deviceID: String = DeviceIdentity.current(), providerKey: String? = nil) throws -> LicensePayload {
         let payload = try LicenseKey.verify(key, publicKey: publicKey)
         _ = try LicenseKey.verifyActivation(receipt, licenseKey: key, deviceID: deviceID, publicKey: publicKey)
-        try persistKey(key, activationReceipt: receipt)
+        try persistKey(key, activationReceipt: receipt, providerKey: providerKey)
         return payload
     }
 
@@ -89,7 +90,8 @@ public final class LicenseStore {
         if FileManager.default.fileExists(atPath: developmentLicenseFileURL.path) {
             return "OWNER-DEV-LICENSE"
         }
-        guard let key = readStoredLicense()?.key else { return nil }
+        guard let stored = readStoredLicense() else { return nil }
+        let key = stored.providerKey ?? stored.key
         guard key.count > 12 else { return key }
         let prefix = key.prefix(8)
         let suffix = key.suffix(4)
@@ -100,15 +102,20 @@ public final class LicenseStore {
 
     public func storedKey() -> String? { readStoredLicense()?.key }
 
+    public func deactivationKey() -> String? {
+        guard let stored = readStoredLicense() else { return nil }
+        return stored.providerKey ?? stored.key
+    }
+
     private func readStoredLicense() -> StoredLicense? {
         guard let data = try? Data(contentsOf: licenseFileURL) else { return nil }
         guard let stored = try? decoder.decode(StoredLicense.self, from: data) else { return nil }
         return stored
     }
 
-    private func persistKey(_ key: String, activationReceipt: String?) throws {
+    private func persistKey(_ key: String, activationReceipt: String?, providerKey: String?) throws {
         try ensureDirectoryExists()
-        let data = try encoder.encode(StoredLicense(key: key, activationReceipt: activationReceipt))
+        let data = try encoder.encode(StoredLicense(key: key, activationReceipt: activationReceipt, providerKey: providerKey))
         try data.write(to: licenseFileURL, options: .atomic)
     }
 
