@@ -174,6 +174,35 @@ final class RecordingsLibraryTests: XCTestCase {
         XCTAssertTrue(entry.title.contains("14:03"))
     }
 
+    func testFormattedTitleUsesEnglishMonthAndHourCycle() throws {
+        let date = try XCTUnwrap(Calendar(identifier: .gregorian).date(from: DateComponents(
+            timeZone: TimeZone(secondsFromGMT: 0), year: 2026, month: 9, day: 4, hour: 23, minute: 36
+        )))
+
+        let title = RecordingsLibrary.formattedTitle(
+            for: date,
+            locale: Locale(identifier: "en_US"),
+            timeZone: try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        )
+
+        XCTAssertEqual(title, "Sep 4, 11:36\u{202F}PM")
+        XCTAssertFalse(title.contains("сент"))
+    }
+
+    func testFormattedTitleUsesRussianMonthAndHourCycle() throws {
+        let date = try XCTUnwrap(Calendar(identifier: .gregorian).date(from: DateComponents(
+            timeZone: TimeZone(secondsFromGMT: 0), year: 2026, month: 9, day: 4, hour: 23, minute: 36
+        )))
+
+        let title = RecordingsLibrary.formattedTitle(
+            for: date,
+            locale: Locale(identifier: "ru_RU"),
+            timeZone: try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        )
+
+        XCTAssertEqual(title, "4 сент., 23:36")
+    }
+
     func test_nonEncodedFolderName_fallsBackToFilesystemDate_andStillListed() throws {
         let url = dir.appendingPathComponent("MyRecording.qreataproj")
         let manifest = ProjectManifest.standard(duration: 5, width: 1920, height: 1080, fps: 30,

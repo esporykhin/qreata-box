@@ -389,3 +389,21 @@
 "about.appMenu" = "О программе Qreata";
 "settings.menu" = "Настройки…";
 "transport.replaceTakeSelectHint" = "Shift + перетащите по таймлайну для перезаписи";
+
+// Library usability and accessible controls
+"library.subtitle" = "Ваши видео — от первой записи до готового результата.";
+"library.resultCount" = "Записей: %d";
+"library.clearSearch" = "Сбросить поиск";
+"library.loading" = "Загрузка записей…";
+"library.noResultsHint" = "Попробуйте другое название или дату либо сбросьте поиск, чтобы увидеть все записи.";
+"accessibility.on" = "Включено";
+"accessibility.off" = "Выключено";
+"cloud.upload" = "Загрузить в Qreata Cloud";
+"cloud.uploadShare" = "Загрузить и получить ссылку";
+"cloud.explanation" = "Облачное хранилище оплачивается отдельно. После загрузки видео сможет посмотреть любой, у кого есть ссылка.";
+"cloud.copyLink" = "Скопировать ссылку";
+"cloud.signOut" = "Выйти из аккаунта";
+"cloud.password" = "Пароль";
+"cloud.signIn" = "Войти";
+"cloud.createAccount" = "Создать аккаунт / установить пароль";
+"cloud.storage" = "Моё облако / тарифы";

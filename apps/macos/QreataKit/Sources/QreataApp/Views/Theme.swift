@@ -8,7 +8,7 @@ enum Theme {
     // MARK: - Colors
 
     /// Qreata brand rose — matches `--accent` in the web app's `globals.css`.
-    static let accent = Color(hex: "#F43F5E")
+    static let accent = Color(hex: "#D92D50")
     /// Supporting orange. Currently unused for UI chrome — the app has no gradients — but
     /// kept as a brand color in case a future flat-fill use needs it.
     static let accentSecondary = Color(hex: "#FB923C")
@@ -75,30 +75,30 @@ enum Theme {
     // namespace so the launcher's own look stays byte-for-byte identical.
     enum Light {
         /// `--bg` in globals.css.
-        static let background = Color(hex: "#F7F3EE")
+        static let background = Color(hex: "#F8F9FB")
         /// `--panel-strong` — solid white, used for every card/control surface.
         static let surface = Color.white
         /// `--panel` — translucent white panel fill.
         static let panel = Color.white
         /// `--sidebar` — translucent white sidebar/dock fill (effects panel, timeline).
-        static let sidebar = Color(hex: "#EFEAE3")
-        static let sunken = Color(hex: "#EFEAE3")
+        static let sidebar = Color(hex: "#EEF0F4")
+        static let sunken = Color(hex: "#EEF0F4")
         /// Preview canvas background — a neutral, slightly darker-than-`background` tone
         /// so the video card reads as a card sitting on top of it, not blended into it.
-        static let canvas = Color(hex: "#E4DED5")
+        static let canvas = Color(hex: "#E4E7ED")
         /// `--text`.
         static let textPrimary = Color(hex: "#17171A")
         /// `--muted`.
         static let textSecondary = Color(hex: "#5A5C62")
-        static let textMuted = Color(hex: "#8A8C92")
+        static let textMuted = Color(hex: "#656B77")
         static let disabled = Color(hex: "#A4A6AC")
         /// `--line`: rgba(148, 163, 184, 0.20).
-        static let line = Color(hex: "#E2DDD5")
-        static let lineSoft = Color(hex: "#EFEAE3")
+        static let line = Color(hex: "#DDE1E8")
+        static let lineSoft = Color(hex: "#EEF0F4")
         /// Resting track/fill for branded toggles, sliders, and segmented controls.
-        static let controlFill = Color(hex: "#EFEAE3")
+        static let controlFill = Color(hex: "#EEF0F4")
         /// `--accent`.
-        static let accent = Color(hex: "#F43F5E")
+        static let accent = Color(hex: "#D92D50")
         /// `--accent-dark` — pressed/hover state for the accent fill.
         static let accentDark = Color(hex: "#BE123C")
         /// `--accent-soft` — tint background for selected/soft-accent states.
@@ -323,6 +323,7 @@ extension View {
 /// A compact switch with explicit Qreata colors; unlike the platform checkbox it looks
 /// identical in every macOS appearance and across every effects section.
 struct QreataToggleStyle: ToggleStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
     @State private var isHovered = false
 
@@ -348,13 +349,14 @@ struct QreataToggleStyle: ToggleStyle {
                         .padding(3)
                         .shadow(color: .black.opacity(0.12), radius: 1, y: 1)
                 }
-                .animation(.easeOut(duration: 0.16), value: configuration.isOn)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: configuration.isOn)
             }
             .contentShape(Rectangle())
             .background(isHovered ? Theme.Light.sunken.opacity(0.65) : .clear)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
+        .accessibilityValue(QreataL10n.tr(configuration.isOn ? "accessibility.on" : "accessibility.off"))
         .opacity(isEnabled ? 1 : 0.42)
         .onHover { isHovered = isEnabled && $0 }
         .pointingCursor()
@@ -365,15 +367,12 @@ extension ToggleStyle where Self == QreataToggleStyle {
     static var qreata: QreataToggleStyle { QreataToggleStyle() }
 }
 
-/// Custom slider track/thumb used throughout the effects panel. The native `Slider`
-/// inherits macOS tint, tick, and focus visuals; this one stays inside the app's flat
-/// cream/rose design language while retaining keyboard accessibility actions.
+/// Native slider preserves keyboard focus, arrow-key adjustment, disabled state,
+/// and VoiceOver semantics while sharing the app accent.
 struct QreataSlider: View {
     @Binding var value: Double
     let range: ClosedRange<Double>
     let step: Double
-    @State private var isHovered = false
-
     init(value: Binding<Double>, in range: ClosedRange<Double>, step: Double = 0.01) {
         _value = value
         self.range = range
@@ -381,60 +380,11 @@ struct QreataSlider: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            let width = max(1, geometry.size.width)
-            let progress = CGFloat((clampedValue - range.lowerBound) / max(range.upperBound - range.lowerBound, 0.000_001))
-
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Theme.Light.controlFill)
-                    .frame(height: 5)
-                Capsule()
-                    .fill(Theme.Light.textPrimary)
-                    .frame(width: max(5, width * progress), height: 5)
-                Circle()
-                    .fill(Theme.Light.surface)
-                    .frame(width: 18, height: 18)
-                    .overlay(Circle().strokeBorder(isHovered ? Theme.Light.textPrimary : Theme.Light.line, lineWidth: 1))
-                    .shadow(color: .black.opacity(isHovered ? 0.18 : 0.12), radius: isHovered ? 4 : 3, y: 1)
-                    .scaleEffect(isHovered ? 1.08 : 1)
-                    .offset(x: min(max(0, width * progress - 9), max(0, width - 18)))
-            }
-            .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0).onChanged { gesture in
-                setValue(at: gesture.location.x, width: width)
-            })
-        }
-        .frame(minWidth: 70, minHeight: 22, maxHeight: 22)
-        .onHover { isHovered = $0 }
-        .accessibilityElement()
-        .accessibilityLabel(QreataL10n.tr("accessibility.value"))
-        .accessibilityValue(String(format: "%.2f", value))
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: value = quantized(value + step)
-            case .decrement: value = quantized(value - step)
-            @unknown default: break
-            }
-        }
-        .horizontalResizeCursor()
-    }
-
-    private var clampedValue: Double {
-        min(range.upperBound, max(range.lowerBound, value))
-    }
-
-    private func setValue(at x: CGFloat, width: CGFloat) {
-        let progress = min(1, max(0, Double(x / width)))
-        value = quantized(range.lowerBound + progress * (range.upperBound - range.lowerBound))
-    }
-
-    private func quantized(_ raw: Double) -> Double {
-        let clamped = min(range.upperBound, max(range.lowerBound, raw))
-        guard step > 0 else { return clamped }
-        let steps = ((clamped - range.lowerBound) / step).rounded()
-        return min(range.upperBound, max(range.lowerBound, range.lowerBound + steps * step))
+        Slider(value: $value, in: range, step: step > 0 ? step : 0.01)
+            .tint(Theme.Light.accent)
+            .controlSize(.small)
+            .frame(minWidth: 70, minHeight: 24)
+            .accessibilityLabel(QreataL10n.tr("accessibility.value"))
     }
 }
 
@@ -477,6 +427,7 @@ struct QreataSegmentedPicker<Value: Hashable>: View {
             let selected = selection == option.value
             Button(option.title) { selection = option.value }
                 .buttonStyle(QreataSegmentButtonStyle(isSelected: selected))
+                .accessibilityAddTraits(selected ? .isSelected : [])
         }
     }
 }

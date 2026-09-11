@@ -388,3 +388,21 @@
 "about.appMenu" = "About Qreata";
 "settings.menu" = "Settings…";
 "transport.replaceTakeSelectHint" = "Shift-drag on the timeline to rerecord";
+
+// Library usability and accessible controls
+"library.subtitle" = "Your recordings, ready for the next step.";
+"library.resultCount" = "Recordings: %d";
+"library.clearSearch" = "Clear search";
+"library.loading" = "Loading recordings…";
+"library.noResultsHint" = "Try another title or date, or clear the search to see all recordings.";
+"accessibility.on" = "On";
+"accessibility.off" = "Off";
+"cloud.upload" = "Upload to Qreata Cloud";
+"cloud.uploadShare" = "Upload and create link";
+"cloud.explanation" = "Cloud storage is a separate paid add-on. Uploading creates a link that anyone with the link can open.";
+"cloud.copyLink" = "Copy link";
+"cloud.signOut" = "Sign out";
+"cloud.password" = "Password";
+"cloud.signIn" = "Sign in";
+"cloud.createAccount" = "Create account / set a password";
+"cloud.storage" = "My cloud / storage plans";

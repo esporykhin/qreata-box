@@ -90,6 +90,7 @@ struct TransportBar: View {
                 }
                 .buttonStyle(CircularSecondaryButtonStyle(diameter: 24))
                 .help(QreataL10n.tr("transport.clearSelection"))
+            .accessibilityLabel(QreataL10n.tr("transport.clearSelection"))
             }
         } else {
             Text(QreataL10n.tr("transport.replaceTakeSelectHint"))
@@ -113,6 +114,7 @@ struct TransportBar: View {
             }
             .buttonStyle(.qreataCircularSecondary)
             .help(QreataL10n.tr("transport.toStart"))
+            .accessibilityLabel(QreataL10n.tr("transport.toStart"))
 
             Button {
                 if player.isPlaying {
@@ -127,6 +129,7 @@ struct TransportBar: View {
             }
             .buttonStyle(.qreataCircularAccent)
             .keyboardShortcut(.space, modifiers: [])
+            .accessibilityLabel(player.isPlaying ? QreataL10n.tr("editor.pause") : QreataL10n.tr("editor.play"))
             .help(player.isPlaying ? QreataL10n.tr("editor.pause") : QreataL10n.tr("editor.play"))
 
             Button {
@@ -138,6 +141,7 @@ struct TransportBar: View {
             }
             .buttonStyle(.qreataCircularSecondary)
             .help(QreataL10n.tr("transport.toEnd"))
+            .accessibilityLabel(QreataL10n.tr("transport.toEnd"))
         }
     }
 
@@ -172,6 +176,7 @@ struct TransportBar: View {
         .menuStyle(.borderlessButton)
         .fixedSize()
         .help(QreataL10n.tr("transport.speed"))
+            .accessibilityLabel(QreataL10n.tr("transport.speed"))
         .pointingCursor()
     }
 
@@ -239,6 +244,7 @@ struct TransportBar: View {
                 set: { timelineScale = CGFloat($0) }
             ), in: 1...4, step: 0.5)
                 .frame(width: 84)
+                .accessibilityLabel(QreataL10n.tr("effects.zoom"))
             Text(String(format: "%.1f×", timelineScale))
                 .font(.system(size: 11, design: .monospaced))
                 .monospacedDigit()

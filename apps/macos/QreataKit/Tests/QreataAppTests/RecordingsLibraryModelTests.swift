@@ -2,6 +2,20 @@ import XCTest
 @testable import QreataApp
 
 final class RecordingsLibraryModelTests: XCTestCase {
+    func testBulkDeletionExcludesSelectedProjectsHiddenBySearch() {
+        let visible = RecordingEntry(url: URL(fileURLWithPath: "/tmp/demo.qreataproj"),
+                                     title: "Demo", duration: 1, dateText: "today")
+        let hidden = RecordingEntry(url: URL(fileURLWithPath: "/tmp/private.qreataproj"),
+                                    title: "Private", duration: 1, dateText: "today")
+        let selected: Set<URL> = [visible.id, hidden.id]
+        XCTAssertEqual(RecordingsLibraryModel.selectedVisibleEntries(
+            in: [visible, hidden], query: "demo", ids: selected), [visible])
+        XCTAssertEqual(RecordingsLibraryModel.selectedVisibleEntries(
+            in: [visible, hidden], query: "no match", ids: selected), [])
+        XCTAssertEqual(RecordingsLibraryModel.selectedVisibleEntries(
+            in: [visible, hidden], query: "", ids: selected), [visible, hidden])
+    }
+
     func testStatisticsAggregatesCountSizeAndDuration() {
         let entries = [
             RecordingEntry(url: URL(fileURLWithPath: "/tmp/a.qreataproj"), title: "A",

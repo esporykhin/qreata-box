@@ -29,7 +29,8 @@ public struct RecordingEntry: Equatable, Identifiable {
     /// manifest is missing or fails to decode (still shown in the list, just without a
     /// duration suffix).
     public let duration: Double?
-    /// Human-readable Russian date/time, e.g. "12 авг, 14:03" — derived from the project's
+    /// Human-readable localized date/time, e.g. "12 авг., 14:03" or
+    /// "Aug 12, 2:03 PM" — derived from the project's
     /// folder-name timestamp (`yyyyMMdd-HHmmss.qreataproj`, see `RecorderViewModel
     /// .projectFileName`), falling back to the folder's own filesystem modification date
     /// for any project not named that way (e.g. hand-copied into the directory). This is
@@ -53,7 +54,7 @@ public struct RecordingEntry: Equatable, Identifiable {
         self.recoveryState = recoveryState
     }
 
-    /// "12 авг, 14:03 · 4,2 МБ" for the library grid's card subtitle — the size segment is
+    /// A localized "date · size" string for the library grid's card subtitle — the size segment is
     /// omitted (leaving just `dateText`) when `fileSizeBytes` is unavailable.
     public var subtitle: String {
         guard let fileSizeBytes else { return dateText }
@@ -222,16 +223,25 @@ public enum RecordingsLibrary {
         nameFormatter.date(from: String(name.prefix(15)))
     }
 
-    private static let titleFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "d MMM, HH:mm"
-        formatter.locale = Locale(identifier: "ru_RU")
-        formatter.timeZone = TimeZone.current
-        return formatter
-    }()
+    /// Uses localized templates rather than a fixed format so the month name and hour
+    /// cycle follow the language selected inside Qreata. Date and time are formatted
+    /// separately to keep the compact card punctuation consistent in every language.
+    static func formattedTitle(
+        for date: Date,
+        locale: Locale = AppSettings().appLanguage.locale ?? Locale.current,
+        timeZone: TimeZone = .current
+    ) -> String {
+        let dateFormatter = DateFormatter()
+        dateFormatter.locale = locale
+        dateFormatter.timeZone = timeZone
+        dateFormatter.setLocalizedDateFormatFromTemplate("dMMM")
 
-    private static func formattedTitle(for date: Date) -> String {
-        titleFormatter.string(from: date)
+        let timeFormatter = DateFormatter()
+        timeFormatter.locale = locale
+        timeFormatter.timeZone = timeZone
+        timeFormatter.setLocalizedDateFormatFromTemplate("jmm")
+
+        return "\(dateFormatter.string(from: date)), \(timeFormatter.string(from: date))"
     }
 
     private static func readManifest(at projectURL: URL, fileManager: FileManager) -> ProjectManifest? {

@@ -44,6 +44,8 @@ struct MainTopBar: View {
             .pointingCursor()
 
             Text(RecordingsLibrary.displayTitle(for: url))
+                .lineLimit(1)
+                .truncationMode(.middle)
                 .font(.system(size: 13, weight: .regular))
                 .foregroundStyle(Theme.Light.textMuted)
         } else if showWordmark {
@@ -77,18 +79,20 @@ struct MainTopBar: View {
             } label: {
                 Image(systemName: "arrow.uturn.backward")
             }
-            .buttonStyle(CircularSecondaryButtonStyle(diameter: 26))
+            .buttonStyle(CircularSecondaryButtonStyle(diameter: 32))
             .disabled(!(model.editorViewModel?.canUndo ?? false))
             .help(QreataL10n.tr("editor.undo"))
+            .accessibilityLabel(QreataL10n.tr("editor.undo"))
 
             Button {
                 model.editorViewModel?.redo()
             } label: {
                 Image(systemName: "arrow.uturn.forward")
             }
-            .buttonStyle(CircularSecondaryButtonStyle(diameter: 26))
+            .buttonStyle(CircularSecondaryButtonStyle(diameter: 32))
             .disabled(!(model.editorViewModel?.canRedo ?? false))
             .help(QreataL10n.tr("editor.redo"))
+            .accessibilityLabel(QreataL10n.tr("editor.redo"))
 
             Button {
                 model.editorOnAddClip()

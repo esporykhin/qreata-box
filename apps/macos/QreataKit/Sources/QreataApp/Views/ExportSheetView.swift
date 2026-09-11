@@ -20,6 +20,7 @@ struct ExportSheetView: View {
     /// something to cancel. `nil` whenever `driveController.upload` isn't `.running`.
     @State private var uploadTask: Task<Void, Never>?
     @State private var linkCopied = false
+    @State private var showCloud = false
 
     var body: some View {
         VStack(spacing: Theme.Spacing.lg) {
@@ -92,6 +93,9 @@ struct ExportSheetView: View {
             }
             .buttonStyle(.qreataPrimary)
             driveSection(url: url)
+            Button(QreataL10n.tr("cloud.upload")) { showCloud = true }
+                .buttonStyle(.qreataSecondary)
+                .sheet(isPresented: $showCloud) { QreataCloudSheet(file: url) }
             Button(QreataL10n.tr("export.close")) { viewModel.dismiss() }
                 .buttonStyle(.qreataSecondary)
         }

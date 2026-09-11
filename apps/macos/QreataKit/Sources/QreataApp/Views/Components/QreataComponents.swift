@@ -78,6 +78,8 @@ struct QreataLabeledSlider: View {
                     .frame(minWidth: 52, alignment: .trailing)
             }
             QreataSlider(value: $value, in: range, step: step)
+                .accessibilityLabel(title)
+                .accessibilityValue(valueText)
         }
     }
 }

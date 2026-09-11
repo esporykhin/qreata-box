@@ -71,7 +71,7 @@ struct MainSidebar: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             Text("Qreata")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 20, weight: .bold))
                 .foregroundStyle(Theme.Light.textPrimary)
         }
     }
@@ -106,7 +106,8 @@ struct MainSidebar: View {
             .background(isActive ? Theme.Light.accentSoft : Color.clear)
             .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SidebarButtonStyle())
+        .accessibilityAddTraits(isActive ? .isSelected : [])
         .pointingCursor()
     }
 
@@ -129,13 +130,13 @@ struct MainSidebar: View {
 
     private var footer: some View {
         VStack(spacing: 2) {
-            footerRow(title: QreataL10n.tr("sidebar.accounts"), isActive: isScreenActive(.accounts)) {
+            footerRow(title: QreataL10n.tr("sidebar.accounts"), icon: "person.crop.circle", isActive: isScreenActive(.accounts)) {
                 model.openSettingsAccountsTab()
             }
-            footerRow(title: QreataL10n.tr("settings.title"), isActive: isScreenActive(.settings)) {
+            footerRow(title: QreataL10n.tr("settings.title"), icon: "slider.horizontal.3", isActive: isScreenActive(.settings)) {
                 model.openSettings()
             }
-            footerRow(title: QreataL10n.tr("sidebar.about"), isActive: isScreenActive(.about)) {
+            footerRow(title: QreataL10n.tr("sidebar.about"), icon: "info.circle", isActive: isScreenActive(.about)) {
                 model.go(to: .about)
             }
             licenseRow
@@ -146,18 +147,18 @@ struct MainSidebar: View {
         model.screen == screen
     }
 
-    private func footerRow(title: String, isActive: Bool, action: @escaping () -> Void) -> some View {
+    private func footerRow(title: String, icon: String, isActive: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title)
-                .font(.system(size: 13, weight: .regular))
-                .foregroundStyle(isActive ? Theme.Light.textPrimary : Theme.Light.textMuted)
+            Label(title, systemImage: icon)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(isActive ? Theme.Light.accentDark : Theme.Light.textSecondary)
                 .padding(.horizontal, Theme.Spacing.sm)
-                .padding(.vertical, 6)
+                .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(isActive ? Theme.Light.accentSoft : Color.clear)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SidebarButtonStyle())
         .pointingCursor()
     }
 
@@ -172,7 +173,7 @@ struct MainSidebar: View {
                     .foregroundStyle(Theme.Light.textMuted)
             }
             .padding(.horizontal, Theme.Spacing.sm)
-            .padding(.vertical, 6)
+            .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
         case .trial:
             licenseButtonRow(color: Theme.amber, text: licenseController.trialBadgeText ?? QreataL10n.tr("settings.trial"))
@@ -192,10 +193,10 @@ struct MainSidebar: View {
                     .foregroundStyle(Theme.Light.textMuted)
             }
             .padding(.horizontal, Theme.Spacing.sm)
-            .padding(.vertical, 6)
+            .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SidebarButtonStyle())
         .pointingCursor()
     }
 
@@ -203,5 +204,17 @@ struct MainSidebar: View {
         Circle()
             .fill(color)
             .frame(width: 6, height: 6)
+    }
+}
+
+private struct SidebarButtonStyle: ButtonStyle {
+    @State private var isHovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(isHovered || configuration.isPressed ? Theme.Light.textPrimary.opacity(0.05) : .clear)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control))
+            .contentShape(Rectangle())
+            .onHover { isHovered = $0 }
     }
 }

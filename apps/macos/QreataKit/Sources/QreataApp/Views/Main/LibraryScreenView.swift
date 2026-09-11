@@ -16,6 +16,8 @@ struct LibraryScreenView: View {
     let onRecordNew: () -> Void
 
     @State private var entries: [RecordingEntry] = []
+    @State private var isLoading = true
+    @State private var reloadTask: Task<Void, Never>?
     @State private var query: String = ""
     @State private var pendingDeletion: [RecordingEntry] = []
     @State private var isSelecting = false
@@ -24,8 +26,8 @@ struct LibraryScreenView: View {
     /// Entry ids that have already played their grid-entrance animation. Lives on this
     /// view (not the per-cell modifier), so a card that's unmounted/remounted by search
     /// filtering — type then backspace — finds its id already here and appears instantly
-    /// instead of replaying the stagger. Cleared only in `reload()` (initial load, directory
-    /// change, refresh token, app-activation), never by `query` changes.
+    /// instead of replaying the stagger. Reloads retain IDs still present in the library,
+    /// so returning to the application does not replay every card's animation.
     @State private var animatedEntryIDs: Set<RecordingEntry.ID> = []
     @FocusState private var searchFieldFocused: Bool
 
@@ -35,8 +37,8 @@ struct LibraryScreenView: View {
             if isSelecting {
                 LibrarySelectionToolbar(
                     selectedCount: selectedEntryIDs.count,
-                    totalCount: entries.count,
-                    onSelectAll: { selectedEntryIDs = Set(entries.map(\.id)) },
+                    totalCount: visibleEntries.count,
+                    onSelectAll: { selectedEntryIDs = Set(visibleEntries.map(\.id)) },
                     onClear: { selectedEntryIDs.removeAll() },
                     onDelete: requestSelectedDeletion
                 )
@@ -47,6 +49,16 @@ struct LibraryScreenView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.Light.background)
         .onAppear(perform: reload)
+        .onDisappear { reloadTask?.cancel() }
+        .onChange(of: query) { _, _ in
+            selectedEntryIDs.formIntersection(Set(visibleEntries.map(\.id)))
+        }
+        .background {
+            Button("") { searchFieldFocused = true }
+                .keyboardShortcut("f", modifiers: .command)
+                .hidden()
+                .accessibilityHidden(true)
+        }
         .onChange(of: refreshToken) { _, _ in reload() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             reload()
@@ -74,29 +86,41 @@ struct LibraryScreenView: View {
     }
 
     private var header: some View {
-        HStack(spacing: Theme.Spacing.row) {
-            Text(QreataL10n.tr("library.myRecordings"))
-                .font(.system(size: 24, weight: .semibold))
-                .foregroundStyle(Theme.Light.textPrimary)
-            Spacer()
-            searchField
-            if !entries.isEmpty {
-                Button(isSelecting ? QreataL10n.tr("library.done") : QreataL10n.tr("library.select")) {
-                    isSelecting.toggle()
-                    if !isSelecting { selectedEntryIDs.removeAll() }
+        VStack(alignment: .leading, spacing: 20) {
+            HStack(spacing: Theme.Spacing.row) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(QreataL10n.tr("library.myRecordings"))
+                        .font(.system(size: 28, weight: .bold))
+                        .foregroundStyle(Theme.Light.textPrimary)
+                    Text(QreataL10n.tr("library.subtitle"))
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.Light.textSecondary)
                 }
-                .buttonStyle(.qreataCompact)
+                Spacer(minLength: 12)
+                Button(action: onRecordNew) {
+                    Label(QreataL10n.tr("launcher.record"), systemImage: "plus")
+                }
+                .buttonStyle(.qreataPrimary)
+                .fixedSize()
             }
-            Button {
-                onRecordNew()
-            } label: {
-                Label(QreataL10n.tr("launcher.record"), systemImage: "record.circle")
+            HStack(spacing: 12) {
+                searchField
+                Spacer(minLength: 0)
+                if !entries.isEmpty {
+                    Text(QreataL10n.format("library.resultCount", visibleEntries.count))
+                        .font(.system(size: 12))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.Light.textSecondary)
+                    Button(isSelecting ? QreataL10n.tr("library.done") : QreataL10n.tr("library.select")) {
+                        isSelecting.toggle()
+                        if !isSelecting { selectedEntryIDs.removeAll() }
+                    }
+                    .buttonStyle(.qreataCompact)
+                }
             }
-            .buttonStyle(.qreataPrimary)
-            .fixedSize()
         }
-            .padding(.horizontal, Theme.Spacing.lg)
-            .frame(height: 64)
+        .padding(.horizontal, Theme.Spacing.lg)
+        .padding(.vertical, 24)
     }
 
     private var searchField: some View {
@@ -106,6 +130,17 @@ struct LibraryScreenView: View {
             TextField(QreataL10n.tr("library.search"), text: $query)
                 .textFieldStyle(.plain)
                 .focused($searchFieldFocused)
+                .accessibilityLabel(QreataL10n.tr("library.search"))
+                .onExitCommand { query = "" }
+            if !query.isEmpty {
+                Button { query = ""; searchFieldFocused = true } label: {
+                    Image(systemName: "xmark.circle.fill")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.Light.textSecondary)
+                .accessibilityLabel(QreataL10n.tr("library.clearSearch"))
+                .help(QreataL10n.tr("library.clearSearch"))
+            }
         }
         .padding(.horizontal, Theme.Spacing.md)
         .padding(.vertical, Theme.Spacing.sm)
@@ -116,17 +151,25 @@ struct LibraryScreenView: View {
                 .strokeBorder(searchFieldFocused ? Theme.accent.opacity(0.6) : Theme.Light.line, lineWidth: 1.5)
         )
         .animation(.easeOut(duration: 0.15), value: searchFieldFocused)
-        .frame(width: 240)
+        .frame(minWidth: 150, maxWidth: 320)
     }
 
     @ViewBuilder
     private var gridOrEmptyState: some View {
-        if entries.isEmpty {
+        if isLoading && entries.isEmpty {
+            ProgressView(QreataL10n.tr("library.loading"))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if entries.isEmpty {
             emptyLibraryState
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if visibleEntries.isEmpty {
-            Text(QreataL10n.tr("library.noResults"))
-                .foregroundStyle(.secondary)
+            QreataEmptyState(
+                icon: "magnifyingglass",
+                title: QreataL10n.tr("library.noResults"),
+                message: QreataL10n.tr("library.noResultsHint"),
+                actionTitle: QreataL10n.tr("library.clearSearch"),
+                action: { query = ""; searchFieldFocused = true }
+            )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             GeometryReader { proxy in
@@ -191,9 +234,19 @@ struct LibraryScreenView: View {
     }
 
     private func reload() {
-        entries = RecordingsLibrary.allEntries(in: directoryProvider())
-        selectedEntryIDs.formIntersection(Set(entries.map(\.id)))
-        animatedEntryIDs.removeAll()
+        reloadTask?.cancel()
+        let directory = directoryProvider()
+        isLoading = true
+        reloadTask = Task { @MainActor in
+            let loaded = await Task.detached(priority: .userInitiated) {
+                RecordingsLibrary.allEntries(in: directory)
+            }.value
+            guard !Task.isCancelled else { return }
+            entries = loaded
+            selectedEntryIDs.formIntersection(Set(visibleEntries.map(\.id)))
+            animatedEntryIDs.formIntersection(Set(entries.map(\.id)))
+            isLoading = false
+        }
     }
 
     private func rename(_ entry: RecordingEntry, to newName: String) {
@@ -222,7 +275,7 @@ struct LibraryScreenView: View {
     }
 
     private func requestSelectedDeletion() {
-        pendingDeletion = RecordingsLibraryModel.selectedEntries(in: entries, ids: selectedEntryIDs)
+        pendingDeletion = RecordingsLibraryModel.selectedVisibleEntries(in: entries, query: query, ids: selectedEntryIDs)
     }
 
     private func deletePendingEntries(permanently: Bool) {
@@ -286,6 +339,7 @@ enum LibraryGridLayout {
 /// appears instantly instead of replaying the stagger. `onAnimate` records the id the first
 /// time a card actually plays the entrance.
 private struct GridEntranceModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let index: Int
     let alreadyAnimated: Bool
     let onAnimate: () -> Void
@@ -297,7 +351,7 @@ private struct GridEntranceModifier: ViewModifier {
             .opacity(appeared ? 1 : 0)
             .offset(y: appeared ? 0 : 6)
             .onAppear {
-                guard !alreadyAnimated else {
+                guard !alreadyAnimated && !reduceMotion else {
                     appeared = true
                     return
                 }

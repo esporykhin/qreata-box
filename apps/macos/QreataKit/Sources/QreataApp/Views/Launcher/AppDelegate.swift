@@ -27,7 +27,10 @@ import SwiftUI
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let updaterController = SPUStandardUpdaterController(
-        startingUpdater: true,
+        // Local builds have no signing key; starting Sparkle in that configuration
+        // presents a blocking error before the user can reach the library.
+        startingUpdater: !(Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
         updaterDelegate: nil,
         userDriverDelegate: nil
     )
@@ -315,10 +318,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: QreataL10n.tr("settings.menu"), action: #selector(AppMenuTarget.showSettings),
                          keyEquivalent: ",")
-        let updateItem = appMenu.addItem(withTitle: "Check for Updates…",
-                                         action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)),
-                                         keyEquivalent: "")
-        updateItem.target = updaterController
+        if !(Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let updateItem = appMenu.addItem(withTitle: "Check for Updates…",
+                                             action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)),
+                                             keyEquivalent: "")
+            updateItem.target = updaterController
+        }
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: QreataL10n.tr("launcher.quit"), action: #selector(NSApplication.terminate(_:)),
                          keyEquivalent: "q")

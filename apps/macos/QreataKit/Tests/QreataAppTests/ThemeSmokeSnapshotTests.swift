@@ -23,13 +23,6 @@ final class ThemeSmokeSnapshotTests: XCTestCase {
     }
 
     func testRenderLibraryScreenSmoke() throws {
-        if let liveDirectory = ProcessInfo.processInfo.environment["QREATA_LIBRARY_SMOKE_DIR"] {
-            let view = LibraryScreenView(directoryProvider: { URL(fileURLWithPath: liveDirectory) },
-                                         refreshToken: 0, onOpen: { _ in }, onRecordNew: {})
-                .frame(width: 820, height: 760)
-            try render(view, to: "library.png")
-            return
-        }
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("qreata-theme-smoke-library-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)

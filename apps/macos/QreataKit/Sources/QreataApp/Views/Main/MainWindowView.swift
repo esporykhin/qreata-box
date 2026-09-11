@@ -21,6 +21,7 @@ struct MainWindowView: View {
     let directoryProvider: () -> URL
     var onDirectoryChange: (URL?) -> Void = { _ in }
     var onPrivacyChange: (CapturePrivacyPolicy) -> Void = { _ in }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var languageRefreshToken = UUID()
 
     var body: some View {
@@ -39,14 +40,14 @@ struct MainWindowView: View {
                     ZStack {
                         screen(for: model.screen)
                             .id(screenIdentity(model.screen))
-                            .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                            .transition(reduceMotion ? .identity : .opacity)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .animation(.easeInOut(duration: 0.22), value: screenIdentity(model.screen))
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: screenIdentity(model.screen))
                 }
             }
         }
-        .animation(.easeInOut(duration: 0.18), value: showSidebar)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: showSidebar)
         .background(Theme.Light.background)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .id(languageRefreshToken)

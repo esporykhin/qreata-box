@@ -48,91 +48,94 @@ struct RecordingCardView: View {
     }
 
     private var thumbnailView: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-                .fill(Theme.Light.surface)
-                .overlay(
-                    RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-                        .strokeBorder(Theme.Light.line, lineWidth: 1)
-                )
+        GeometryReader { proxy in
+            ZStack {
+                RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                    .fill(Theme.Light.surface)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                            .strokeBorder(Theme.Light.line, lineWidth: 1)
+                    )
 
-            if let thumbnail {
-                Image(decorative: thumbnail, scale: 1)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
-            } else {
-                Image(systemName: "video")
-                    .font(.system(size: 24))
-                    .foregroundStyle(.secondary)
-            }
-
-            if let duration = entry.duration {
-                VStack {
-                    Spacer()
-                    HStack {
-                        Spacer()
-                        Text(RecordingsLibrary.formattedDuration(duration))
-                            .font(.system(size: 11, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(.white)
-                            .padding(8)
-                    }
+                if let thumbnail {
+                    Image(decorative: thumbnail, scale: 1)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .clipped()
+                } else {
+                    Image(systemName: "video")
+                        .font(.system(size: 24))
+                        .foregroundStyle(.secondary)
                 }
-                .background(
-                    LinearGradient(colors: [.clear, .black.opacity(0.52)],
-                                   startPoint: .center, endPoint: .bottom)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
-            }
 
-            if let badge = entry.recoveryBadge {
+                if let duration = entry.duration {
+                    VStack {
+                        Spacer()
+                        HStack {
+                            Spacer()
+                            Text(RecordingsLibrary.formattedDuration(duration))
+                                .font(.system(size: 11, weight: .medium))
+                                .monospacedDigit()
+                                .foregroundStyle(.white)
+                                .padding(8)
+                        }
+                    }
+                    .background(
+                        LinearGradient(colors: [.clear, .black.opacity(0.52)],
+                                       startPoint: .center, endPoint: .bottom)
+                    )
+                }
+
+                if let badge = entry.recoveryBadge {
+                    VStack {
+                        HStack {
+                            Text(badge)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(Color.white.opacity(0.92)))
+                                .foregroundStyle(Theme.Light.textPrimary)
+                            Spacer()
+                        }
+                        Spacer()
+                    }
+                    .padding(7)
+                }
+
                 VStack {
                     HStack {
-                        Text(badge)
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 4)
-                            .background(Capsule().fill(Color.white.opacity(0.92)))
-                            .foregroundStyle(Theme.Light.textPrimary)
+                        if isSelecting {
+                            Button(action: onToggleSelection) {
+                                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 19, weight: .semibold))
+                                    .foregroundStyle(isSelected ? Theme.accent : Theme.Light.textMuted)
+                                    .frame(width: 30, height: 30)
+                                    .background(Theme.Light.surface.opacity(0.94))
+                                    .clipShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .pointingCursor()
+                        }
                         Spacer()
+                        if isHovering && !isSelecting {
+                            Button(action: onDelete) {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(.qreataDestructiveIcon)
+                            .help(QreataL10n.tr("library.deleteRecording"))
+                        }
                     }
                     Spacer()
                 }
                 .padding(7)
             }
-
-            VStack {
-                HStack {
-                    if isSelecting {
-                        Button(action: onToggleSelection) {
-                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 19, weight: .semibold))
-                                .foregroundStyle(isSelected ? Theme.accent : Theme.Light.textMuted)
-                                .frame(width: 30, height: 30)
-                                .background(Theme.Light.surface.opacity(0.94))
-                                .clipShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .pointingCursor()
-                    }
-                    Spacer()
-                    if isHovering && !isSelecting {
-                        Button(action: onDelete) {
-                            Image(systemName: "trash")
-                        }
-                        .buttonStyle(.qreataDestructiveIcon)
-                        .help(QreataL10n.tr("library.deleteRecording"))
-                    }
-                }
-                Spacer()
-            }
-            .padding(7)
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
         }
         .aspectRatio(16.0 / 10.0, contentMode: .fit)
         .frame(maxWidth: .infinity)
-        .clipped()
         .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
         .onTapGesture { isSelecting ? onToggleSelection() : onOpen() }
         .pointingCursor()

@@ -366,10 +366,31 @@ struct TellaLauncherView: View {
         } else if !viewModel.cameraPreviewEnabled {
             Color(hex: "#242428")
                 .overlay {
-                    Button(QreataL10n.tr("launcher.enablePreview")) {
+                    Button {
                         viewModel.cameraPreviewEnabled = true
+                    } label: {
+                        VStack(spacing: 8) {
+                            Image(systemName: "video.fill")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 36, height: 36)
+                                .background(Color.white.opacity(0.12), in: Circle())
+                            Text(QreataL10n.tr("launcher.enablePreview"))
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.9))
+                                .multilineTextAlignment(.center)
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.75)
+                                .padding(.horizontal, 10)
+                        }
+                        // The entire preview surface is the hit target. Unlike the old
+                        // fixed-size secondary pill, this can never grow beyond or get
+                        // clipped by a small circle/portrait canvas.
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.launcherSecondary)
+                    .buttonStyle(.plain)
+                    .help(QreataL10n.tr("launcher.enablePreview"))
                 }
         } else if selfPreview.authorization == .denied {
             Color(hex: "#242428")

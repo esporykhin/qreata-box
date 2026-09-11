@@ -17,6 +17,13 @@ public enum RecordingsLibraryModel {
         entries.filter { ids.contains($0.id) }
     }
 
+    /// Bulk actions are limited to the current search results, including when the
+    /// query changed after selection. Hidden projects must never be deleted by accident.
+    public static func selectedVisibleEntries(in entries: [RecordingEntry], query: String,
+                                              ids: Set<RecordingEntry.ID>) -> [RecordingEntry] {
+        selectedEntries(in: filtered(entries, query: query), ids: ids)
+    }
+
     /// Returns the entries in `entries` whose `title` or `dateText` contains `query`, using
     /// a case- and diacritic-insensitive substring match against the recorder's Russian
     /// locale. A blank (or whitespace-only) `query` returns every entry unfiltered — an
