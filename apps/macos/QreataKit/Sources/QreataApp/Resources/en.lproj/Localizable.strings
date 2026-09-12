@@ -6,6 +6,7 @@
 "editor.tool.audio" = "Audio";
 "editor.backToLibrary" = "Library";
 "editor.export" = "Export";
+"editor.actions" = "Actions";
 "editor.addClip" = "Add clip";
 "editor.addClipHint" = "Record another clip and append it to this project";
 "editor.save" = "Save";
@@ -398,6 +399,8 @@
 "accessibility.on" = "On";
 "accessibility.off" = "Off";
 "cloud.upload" = "Upload to Qreata Cloud";
+"cloud.connected" = "Signed in to Qreata Cloud. Upload videos directly from the editor.";
+"cloud.preparing" = "Preparing your edited video…";
 "cloud.uploadShare" = "Upload and create link";
 "cloud.explanation" = "Cloud storage is a separate paid add-on. Uploading creates a link that anyone with the link can open.";
 "cloud.copyLink" = "Copy link";

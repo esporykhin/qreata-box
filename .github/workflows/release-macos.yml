@@ -2,13 +2,19 @@ name: Release macOS
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
   workflow_dispatch:
     inputs:
       version:
         description: Version without the v prefix
-        required: true
+        required: false
+
+concurrency:
+  group: qreata-stable-release
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -31,16 +37,38 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check release configuration
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_DEVELOPER_ID_NAME: ${{ secrets.APPLE_DEVELOPER_ID_NAME }}
+          SPARKLE_PRIVATE_KEY_DER_B64: ${{ secrets.SPARKLE_PRIVATE_KEY_DER_B64 }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          missing=0
+          for name in APPLE_CERTIFICATE_P12_BASE64 APPLE_CERTIFICATE_PASSWORD APPLE_DEVELOPER_ID_NAME APPLE_ID APPLE_APP_PASSWORD APPLE_TEAM_ID SPARKLE_PRIVATE_KEY_DER_B64 QREATA_SPARKLE_PUBLIC_KEY R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing release configuration: $name"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
       - name: Resolve version
         id: version
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
         run: |
           if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
             version="${GITHUB_REF_NAME#v}"
           else
-            version="${{ inputs.version }}"
+            version="${REQUESTED_VERSION:-0.1.$GITHUB_RUN_NUMBER}"
           fi
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "build=$(date -u +%Y%m%d%H%M%S)" >> "$GITHUB_OUTPUT"
 
       - name: Import Developer ID certificate
         env:
@@ -67,7 +95,7 @@ jobs:
         working-directory: apps/macos/QreataKit
         env:
           QREATA_VERSION: ${{ steps.version.outputs.version }}
-          QREATA_BUILD_NUMBER: ${{ github.run_number }}
+          QREATA_BUILD_NUMBER: ${{ steps.version.outputs.build }}
           SPARKLE_PRIVATE_KEY_DER_B64: ${{ secrets.SPARKLE_PRIVATE_KEY_DER_B64 }}
           QREATA_GOOGLE_CLIENT_ID: ${{ secrets.QREATA_GOOGLE_CLIENT_ID }}
           QREATA_GOOGLE_CLIENT_SECRET: ${{ secrets.QREATA_GOOGLE_CLIENT_SECRET }}
@@ -89,13 +117,14 @@ jobs:
           brew install awscli
           release_dir="apps/macos/QreataKit/dist/release"
           aws s3 cp "$release_dir/Qreata-$VERSION.dmg" "s3://qreata-downloads/releases/Qreata-$VERSION.dmg" --endpoint-url "$R2_ENDPOINT" --content-type application/x-apple-diskimage
-          aws s3 cp "$release_dir/Qreata.dmg" "s3://qreata-downloads/Qreata.dmg" --endpoint-url "$R2_ENDPOINT" --content-type application/x-apple-diskimage --cache-control "public,max-age=300"
+          aws s3 cp "$release_dir/Qreata.dmg" "s3://qreata-downloads/Qreata.dmg" --endpoint-url "$R2_ENDPOINT" --content-type application/x-apple-diskimage --cache-control "no-cache"
           aws s3 cp "$release_dir/appcast.xml" "s3://qreata-downloads/appcast.xml" --endpoint-url "$R2_ENDPOINT" --content-type application/rss+xml --cache-control "no-cache"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.version.outputs.version }}
+          target_commitish: ${{ github.sha }}
           generate_release_notes: true
           files: |
             apps/macos/QreataKit/dist/release/Qreata-${{ steps.version.outputs.version }}.dmg

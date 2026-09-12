@@ -1,9 +1,20 @@
 # macOS release pipeline
 
-Every `vX.Y.Z` tag triggers `.github/workflows/release-macos.yml`. The workflow builds
+Every push to `main` and every `vX.Y.Z` tag triggers `.github/workflows/release-macos.yml`. The workflow builds
 Qreata, signs and notarizes the app and DMG, creates a Sparkle appcast, publishes a GitHub
 Release, uploads the versioned DMG to R2, and replaces `Qreata.dmg`. The website therefore
 always downloads the latest stable release without a deploy.
+
+Main builds use `0.1.<workflow run number>`; tags and manual runs can provide an
+explicit version. Sparkle build numbers use UTC timestamps and increase independently
+of the display version. Stable publishing is serialized to avoid overlapping uploads.
+GitHub concurrency keeps one pending run, so rapid pushes may coalesce into the latest
+pending commit. No path filters are applied.
+
+Configuration is checked before building. Missing Apple signing/notarization secrets
+fail the workflow and preserve the previous download; unsigned builds are never used as
+a fallback. R2 uploads publish the immutable DMG first, the website alias second, and
+the signed appcast last. The website alias uses revalidation instead of long-lived caching.
 
 Required GitHub Actions secrets:
 

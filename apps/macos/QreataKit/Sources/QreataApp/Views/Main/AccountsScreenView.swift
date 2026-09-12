@@ -13,6 +13,9 @@ struct AccountsScreenView: View {
 
     var body: some View {
         ScreenPageContainer(title: QreataL10n.tr("accounts.title")) {
+            ScreenSectionCard(title: "Qreata Cloud") {
+                QreataCloudSheet(embedded: true)
+            }
             ScreenSectionCard(title: QreataL10n.tr("accounts.googleDrive")) {
                 VStack(alignment: .leading, spacing: Theme.Spacing.md) {
                     HStack(spacing: Theme.Spacing.row) {

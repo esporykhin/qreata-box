@@ -7,6 +7,7 @@
 "editor.tool.audio" = "Аудио";
 "editor.backToLibrary" = "Библиотека";
 "editor.export" = "Экспорт";
+"editor.actions" = "Действия";
 "editor.addClip" = "Добавить клип";
 "editor.addClipHint" = "Записать следующий клип и добавить его в этот проект";
 "editor.save" = "Сохранить";
@@ -399,6 +400,8 @@
 "accessibility.on" = "Включено";
 "accessibility.off" = "Выключено";
 "cloud.upload" = "Загрузить в Qreata Cloud";
+"cloud.connected" = "Вход в Qreata Cloud выполнен. Загружайте видео кнопкой в редакторе.";
+"cloud.preparing" = "Подготавливаем видео с вашим монтажом…";
 "cloud.uploadShare" = "Загрузить и получить ссылку";
 "cloud.explanation" = "Облачное хранилище оплачивается отдельно. После загрузки видео сможет посмотреть любой, у кого есть ссылка.";
 "cloud.copyLink" = "Скопировать ссылку";
