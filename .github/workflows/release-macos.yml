@@ -100,6 +100,8 @@ jobs:
           QREATA_GOOGLE_CLIENT_ID: ${{ secrets.QREATA_GOOGLE_CLIENT_ID }}
           QREATA_GOOGLE_CLIENT_SECRET: ${{ secrets.QREATA_GOOGLE_CLIENT_SECRET }}
         run: |
+          brew install openssl@3
+          export PATH="$(brew --prefix openssl@3)/bin:$PATH"
           private_key="$RUNNER_TEMP/sparkle-private.der"
           printf '%s' "$SPARKLE_PRIVATE_KEY_DER_B64" | base64 --decode > "$private_key"
           export SPARKLE_PRIVATE_KEY_FILE="$private_key"
