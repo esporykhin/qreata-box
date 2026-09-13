@@ -69,7 +69,7 @@ struct QreataCloudSheet: View {
             }
             if !preparationError.isEmpty { Text(preparationError).foregroundStyle(.red) }
             if embedded {
-                Link(QreataL10n.tr("cloud.storage"), destination: QreataCloud.origin.appendingPathComponent("account"))
+                Link(QreataL10n.tr("cloud.storage"), destination: QreataCloud.origin.appendingPathComponent("account/billing"))
                     .buttonStyle(.qreataSecondary)
             }
             HStack {
