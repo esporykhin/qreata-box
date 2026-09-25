@@ -415,6 +415,8 @@
 
 "effects.cameraLayout" = "Camera layout";
 "effects.cameraLayoutThisSegment" = "This fragment only";
+"effects.cameraLayoutSegmentFormat" = "Linked to fragment %@ – %@";
+"effects.cameraLayoutNoSegment" = "Move the playhead onto a fragment";
 
 "effects.cameraOverlay" = "Overlay";
 

@@ -10,9 +10,16 @@ struct CameraLayoutSection: View {
             let camera = effectiveCamera(baseCamera)
             VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
                 Theme.sectionHeader(QreataL10n.tr("effects.cameraLayout"), icon: "rectangle.split.2x1")
-                Toggle(QreataL10n.tr("effects.cameraLayoutThisSegment"), isOn: $appliesToCurrentSegment)
-                    .toggleStyle(.switch)
-                    .disabled(currentSegmentRange == nil)
+                VStack(alignment: .leading, spacing: 3) {
+                    Toggle(QreataL10n.tr("effects.cameraLayoutThisSegment"), isOn: $appliesToCurrentSegment)
+                        .toggleStyle(.switch)
+                        .disabled(currentSegmentRange == nil)
+                    if appliesToCurrentSegment {
+                        Text(segmentBindingDescription)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 QreataSegmentedPicker(selection: Binding(
                     get: { camera.layout },
                     set: { value in update(animated: true) { $0.layout = value } }
@@ -82,6 +89,16 @@ struct CameraLayoutSection: View {
         let t = viewModel.playheadSource
         guard let segment = viewModel.state.segments.first(where: { t >= $0.start && t <= $0.end }) else { return nil }
         return TimeRange(start: segment.start, end: segment.end)
+    }
+
+    private var segmentBindingDescription: String {
+        guard let range = currentSegmentRange else { return QreataL10n.tr("effects.cameraLayoutNoSegment") }
+        return String(format: QreataL10n.tr("effects.cameraLayoutSegmentFormat"), timeLabel(range.start), timeLabel(range.end))
+    }
+
+    private func timeLabel(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded()))
+        return String(format: "%02d:%02d", total / 60, total % 60)
     }
 
     private func effectiveCamera(_ base: CameraLayer) -> CameraLayer {

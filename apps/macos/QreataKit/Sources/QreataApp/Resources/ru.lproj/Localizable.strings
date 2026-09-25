@@ -416,6 +416,8 @@
 
 "effects.cameraLayout" = "Расположение камеры";
 "effects.cameraLayoutThisSegment" = "Только этот фрагмент";
+"effects.cameraLayoutSegmentFormat" = "Привязано к фрагменту %@ – %@";
+"effects.cameraLayoutNoSegment" = "Переместите курсор на фрагмент";
 
 "effects.cameraOverlay" = "Поверх";
 
