@@ -4,11 +4,32 @@ public struct EditSegment: Codable, Equatable, Identifiable {
     public var id: String
     public var start: Double
     public var end: Double
+    public var speed: Double
+    public var muted: Bool
 
-    public init(id: String, start: Double, end: Double) {
+    public init(id: String, start: Double, end: Double, speed: Double = 1, muted: Bool = false) {
         self.id = id
         self.start = start
         self.end = end
+        self.speed = Self.clampedSpeed(speed)
+        self.muted = muted
+    }
+
+    public var editedDuration: Double { (end - start) / Self.clampedSpeed(speed) }
+
+    public static func clampedSpeed(_ value: Double) -> Double {
+        value.isFinite ? min(max(value, 0.25), 4) : 1
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, start, end, speed, muted }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try values.decode(String.self, forKey: .id),
+                  start: try values.decode(Double.self, forKey: .start),
+                  end: try values.decode(Double.self, forKey: .end),
+                  speed: try values.decodeIfPresent(Double.self, forKey: .speed) ?? 1,
+                  muted: try values.decodeIfPresent(Bool.self, forKey: .muted) ?? false)
     }
 }
 
@@ -122,41 +143,84 @@ extension CameraBackgroundEffect: Codable {
     }
 }
 
+public enum CameraLayout: String, Codable, CaseIterable {
+    case overlay, left, right
+}
+
+/// A non-destructive camera layout override for one source-time fragment.
+public struct CameraLayoutOverride: Codable, Equatable, Identifiable {
+    public var id: String
+    public var range: TimeRange
+    public var layout: CameraLayout
+    public var x: Double
+    public var y: Double
+    public var size: Double
+    public var aspectRatio: Double
+    public var columnWidth: Double
+
+    public init(id: String = UUID().uuidString, range: TimeRange,
+                layout: CameraLayout, x: Double, y: Double, size: Double,
+                aspectRatio: Double = 1, columnWidth: Double = 25) {
+        self.id = id
+        self.range = range
+        self.layout = layout
+        self.x = x
+        self.y = y
+        self.size = size
+        self.aspectRatio = aspectRatio
+        self.columnWidth = columnWidth
+    }
+}
+
 public struct CameraLayer: Equatable {
+    public var layout: CameraLayout
+    public var aspectRatio: Double
+    public var columnWidth: Double
     public var enabled: Bool
     public var shape: CameraShape
     public var x: Double
     public var y: Double
     public var size: Double
     public var hiddenRanges: [TimeRange]
+    public var layoutOverrides: [CameraLayoutOverride]
     /// `nil` = raw camera feed (no virtual background).
     public var background: CameraBackgroundEffect?
 
     public init(enabled: Bool, shape: CameraShape, x: Double, y: Double,
-                size: Double, hiddenRanges: [TimeRange], background: CameraBackgroundEffect? = nil) {
+                size: Double, hiddenRanges: [TimeRange], background: CameraBackgroundEffect? = nil,
+                layout: CameraLayout = .overlay, aspectRatio: Double = 1, columnWidth: Double = 25,
+                layoutOverrides: [CameraLayoutOverride] = []) {
+        self.layout = layout
+        self.aspectRatio = aspectRatio
+        self.columnWidth = columnWidth
         self.enabled = enabled
         self.shape = shape
         self.x = x
         self.y = y
         self.size = size
         self.hiddenRanges = hiddenRanges
+        self.layoutOverrides = layoutOverrides
         self.background = background
     }
 }
 
 extension CameraLayer: Codable {
     private enum CodingKeys: String, CodingKey {
-        case enabled, shape, x, y, size, hiddenRanges, background
+        case enabled, shape, x, y, size, hiddenRanges, background, layout, aspectRatio, columnWidth, layoutOverrides
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        layout = (try? container.decode(CameraLayout.self, forKey: .layout)) ?? .overlay
+        aspectRatio = try container.decodeIfPresent(Double.self, forKey: .aspectRatio) ?? 1
+        columnWidth = try container.decodeIfPresent(Double.self, forKey: .columnWidth) ?? 25
         enabled = try container.decode(Bool.self, forKey: .enabled)
         shape = try container.decode(CameraShape.self, forKey: .shape)
         x = try container.decode(Double.self, forKey: .x)
         y = try container.decode(Double.self, forKey: .y)
         size = try container.decode(Double.self, forKey: .size)
         hiddenRanges = try container.decode([TimeRange].self, forKey: .hiddenRanges)
+        layoutOverrides = try container.decodeIfPresent([CameraLayoutOverride].self, forKey: .layoutOverrides) ?? []
         // Both "key absent" (old project files, pre-dating this field) and "key present
         // but unrecognized `kind`" (a newer app version's effect this build doesn't know
         // about) degrade to `nil` — see `CameraBackgroundEffect.init(from:)`.
@@ -165,12 +229,16 @@ extension CameraLayer: Codable {
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(layout, forKey: .layout)
+        try container.encode(aspectRatio, forKey: .aspectRatio)
+        try container.encode(columnWidth, forKey: .columnWidth)
         try container.encode(enabled, forKey: .enabled)
         try container.encode(shape, forKey: .shape)
         try container.encode(x, forKey: .x)
         try container.encode(y, forKey: .y)
         try container.encode(size, forKey: .size)
         try container.encode(hiddenRanges, forKey: .hiddenRanges)
+        try container.encode(layoutOverrides, forKey: .layoutOverrides)
         try container.encodeIfPresent(background, forKey: .background)
     }
 }

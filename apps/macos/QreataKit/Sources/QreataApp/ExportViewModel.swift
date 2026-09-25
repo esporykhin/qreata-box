@@ -57,20 +57,21 @@ public final class ExportViewModel: ObservableObject {
         let request = ExportRequest(projectURL: editor.projectURL, state: editor.state,
                                      manifest: editor.manifest, outputURL: outputURL)
         let exporter = self.exporter
+        let owner = self
 
-        let task = Task<Void, Never> { [weak self] in
+        let task = Task.detached(priority: .utility) {
             do {
                 try await exporter.export(request) { fraction in
                     Task { @MainActor in
-                        self?.updateProgress(fraction)
+                        owner.updateProgress(fraction)
                     }
                 }
-                await MainActor.run { self?.phase = .done(outputURL) }
+                await MainActor.run { owner.phase = .done(outputURL) }
             } catch is CancellationError {
-                await MainActor.run { self?.phase = .idle }
+                await MainActor.run { owner.phase = .idle }
             } catch {
                 await MainActor.run {
-                    self?.phase = .failed("Ошибка экспорта: \(error.localizedDescription)")
+                    owner.phase = .failed("Ошибка экспорта: \(error.localizedDescription)")
                 }
             }
         }

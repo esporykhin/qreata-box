@@ -24,11 +24,11 @@ public enum ReplaceTakeSelectionResolver {
 
         var editedOffset = 0.0
         for segment in segments {
-            let duration = segment.end - segment.start
+            let duration = segment.editedDuration
             let editedEnd = editedOffset + duration
             if editedRange.start >= editedOffset, editedRange.end <= editedEnd {
-                let sourceStart = segment.start + editedRange.start - editedOffset
-                let sourceEnd = segment.start + editedRange.end - editedOffset
+                let sourceStart = segment.start + (editedRange.start - editedOffset) * segment.speed
+                let sourceEnd = segment.start + (editedRange.end - editedOffset) * segment.speed
                 return ReplaceTakeSelection(segmentID: segment.id,
                                             editedRange: editedRange,
                                             sourceRange: TimeRange(start: sourceStart, end: sourceEnd))

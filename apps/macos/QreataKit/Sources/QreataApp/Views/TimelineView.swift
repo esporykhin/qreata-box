@@ -54,7 +54,7 @@ public struct TimelineView: View {
 
     private static let rulerHeight: CGFloat = 16
     private static let rowSpacing: CGFloat = 8
-    private static let gutterWidth: CGFloat = 104
+    private static let gutterWidth: CGFloat = 124
     private static let toastAutoHide: Duration = .seconds(2)
 
     /// Named coordinate space shared by `SegmentLane` and `ZoomLane`'s drag gestures —
@@ -141,11 +141,7 @@ public struct TimelineView: View {
 
     private func deleteSelectedSegment() {
         guard let id = selectedSegmentID else { return }
-        let wasPlaying = player.isPlaying
-        if wasPlaying { player.pause() }
         viewModel.deleteSegment(id: id)
-        player.seek(toEdited: min(viewModel.playheadEdited, viewModel.editedDuration))
-        if wasPlaying { player.play() }
         selectedSegmentID = nil
     }
 
@@ -238,6 +234,8 @@ public struct TimelineView: View {
             Text(title.uppercased())
                 .font(.system(size: 11, weight: .semibold))
                 .tracking(0.6)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
                 .foregroundStyle(Theme.Light.textSecondary)
             Spacer(minLength: 0)
             if let icon, let action {
@@ -247,6 +245,7 @@ public struct TimelineView: View {
                         .foregroundStyle(Theme.Light.textSecondary)
                 }
                 .buttonStyle(.plain)
+                .fixedSize()
                 .pointingCursor()
                 .help(title)
             }

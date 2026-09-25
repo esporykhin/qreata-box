@@ -1,3 +1,4 @@
+import EditModel
 import Foundation
 
 /// Which source audio track an `AudioInsertion` pulls from.
@@ -15,12 +16,17 @@ public struct AudioInsertion: Equatable {
     public let fileStart: Double
     public let duration: Double
     public let at: Double
+    public let outputDuration: Double
+    public let muted: Bool
 
-    public init(track: AudioTrackKind, fileStart: Double, duration: Double, at: Double) {
+    public init(track: AudioTrackKind, fileStart: Double, duration: Double, at: Double,
+                outputDuration: Double? = nil, muted: Bool = false) {
         self.track = track
         self.fileStart = fileStart
         self.duration = duration
         self.at = at
+        self.outputDuration = outputDuration ?? duration
+        self.muted = muted
     }
 }
 
@@ -45,7 +51,7 @@ public enum AudioMixPlanner {
     ///   by whatever length actually got inserted. (A previous version derived the
     ///   accumulator from range *length*, which silently absorbed any head-clamp into every
     ///   later segment's position — a permanent, progressively-compounding desync.)
-    public static func insertions(plan: RenderPlan) -> [AudioInsertion] {
+    public static func insertions(plan: RenderPlan, segments: [EditSegment]? = nil) -> [AudioInsertion] {
         var result: [AudioInsertion] = []
         var accumulatedEdited: Double = 0
 
@@ -70,27 +76,32 @@ public enum AudioMixPlanner {
             // `segments` array in `RenderPlan.init` (one `.map`, the other via
             // `readRanges`, itself a `.map` over the identical array), so their counts
             // always match exactly — no bounds guard needed here.
-            let trueDuration = plan.segmentDurations[index]
+            let outputDuration = plan.segmentDurations[index]
+            let segment = segments.flatMap { index < $0.count ? $0[index] : nil }
+            let speed = segment.map { EditSegment.clampedSpeed($0.speed) } ?? 1
+            let trueDuration = outputDuration * speed
 
             let screenLength = systemAudioRange.map { $0.fileEnd - $0.fileStart } ?? 0
             if let systemAudioRange, screenLength > 0 {
-                let missingHead = max(0, trueDuration - screenLength)
+                let missingHead = max(0, trueDuration - screenLength) / speed
                 result.append(AudioInsertion(track: .screenAudio, fileStart: systemAudioRange.fileStart,
-                                              duration: screenLength, at: accumulatedEdited + missingHead))
+                                              duration: screenLength, at: accumulatedEdited + missingHead,
+                                              outputDuration: screenLength / speed, muted: segment?.muted ?? false))
             }
 
             if let micRange {
                 let micLength = micRange.fileEnd - micRange.fileStart
                 if micLength > 0 {
-                    let missingHead = max(0, trueDuration - micLength)
+                    let missingHead = max(0, trueDuration - micLength) / speed
                     result.append(AudioInsertion(track: .mic, fileStart: micRange.fileStart,
-                                                  duration: micLength, at: accumulatedEdited + missingHead))
+                                                  duration: micLength, at: accumulatedEdited + missingHead,
+                                                  outputDuration: micLength / speed, muted: segment?.muted ?? false))
                 }
             }
 
             // Always the segment's true edited length — never the (possibly clamped)
             // range length — so a head-clamp on one segment never shifts any later one.
-            accumulatedEdited += trueDuration
+            accumulatedEdited += outputDuration
         }
 
         return result

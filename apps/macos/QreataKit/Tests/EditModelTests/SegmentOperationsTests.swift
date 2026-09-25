@@ -12,6 +12,17 @@ final class SegmentOperationsTests: XCTestCase {
                              EditSegment(id: "b", start: 5, end: 6)])
     }
 
+    func testCutAndSplitPreserveSegmentSpeedAndMute() {
+        let original = EditSegment(id: "fast", start: 0, end: 6, speed: 2, muted: true)
+        let split = SegmentOperations.split([original], atEdited: 1, newId: { "other" })
+        XCTAssertEqual(split?.map(\.speed), [2, 2])
+        XCTAssertEqual(split?.map(\.muted), [true, true])
+        let cut = SegmentOperations.removing([TimeRange(start: 2, end: 3)], from: [original],
+                                             newId: { "other" })
+        XCTAssertEqual(cut?.map(\.speed), [2, 2])
+        XCTAssertEqual(cut?.map(\.muted), [true, true])
+    }
+
     func testSplitTooCloseToEdgeReturnsNil() {
         XCTAssertNil(SegmentOperations.split(segs, atEdited: 0.2, newId: { "n" }))  // левая часть 0.2 < 0.5
         XCTAssertNil(SegmentOperations.split(segs, atEdited: 1.8, newId: { "n" }))  // правая часть 0.2

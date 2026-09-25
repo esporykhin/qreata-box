@@ -1,5 +1,6 @@
 import Licensing
 import SwiftUI
+import RenderEngine
 
 /// The main window's persistent top bar. Shows the «Qreata» wordmark on the library and
 /// record screens; switches to a «← Библиотека» back button plus the project title while
@@ -18,6 +19,7 @@ struct MainTopBar: View {
     /// `false` when `MainSidebar` is visible — the wordmark now lives there, and the
     /// trial pill moved into the sidebar's footer license row.
     var showWordmark: Bool = true
+    @State private var showCloudUpload = false
 
     var body: some View {
         HStack(spacing: Theme.Spacing.md) {
@@ -28,6 +30,9 @@ struct MainTopBar: View {
         .padding(.horizontal, Theme.Spacing.lg)
         .frame(height: 64)
         .background(Theme.Light.background)
+        .sheet(isPresented: $showCloudUpload) {
+            QreataCloudSheet(prepare: prepareCloudVideo, automaticallyUpload: true)
+        }
     }
 
     @ViewBuilder
@@ -94,35 +99,72 @@ struct MainTopBar: View {
             .help(QreataL10n.tr("editor.redo"))
             .accessibilityLabel(QreataL10n.tr("editor.redo"))
 
-            Button {
-                model.editorOnAddClip()
-            } label: {
-                Label(QreataL10n.tr("editor.addClip"), systemImage: "plus.circle")
-            }
-            .buttonStyle(.qreataSecondary)
-            .fixedSize()
-            .disabled(isEditorExporting || model.editorViewModel == nil)
-            .help(QreataL10n.tr("editor.addClipHint"))
-
-            Button {
-                guard let exportViewModel = model.editorExportViewModel else { return }
-                if model.editorCheckExportAllowed() {
-                    Task { await exportViewModel.start() }
-                } else {
-                    model.editorOnExportBlocked()
+            Menu {
+                Button {
+                    model.editorOnAddClip()
+                } label: {
+                    Label(QreataL10n.tr("editor.addClip"), systemImage: "plus.circle")
                 }
+                .disabled(isEditorExporting || model.editorViewModel == nil)
+                .help(QreataL10n.tr("editor.addClipHint"))
+
+                Button {
+                    showCloudUpload = true
+                } label: {
+                    Label(QreataL10n.tr("cloud.uploadShare"), systemImage: "icloud.and.arrow.up")
+                }
+                .disabled(isEditorExporting || model.editorViewModel == nil)
+
+                Button {
+                    guard let exportViewModel = model.editorExportViewModel else { return }
+                    if model.editorCheckExportAllowed() {
+                        Task { await exportViewModel.start() }
+                    } else {
+                        model.editorOnExportBlocked()
+                    }
+                } label: {
+                    Label(QreataL10n.tr("editor.export"), systemImage: "square.and.arrow.up")
+                }
+                .disabled(isEditorExporting || model.editorExportViewModel == nil)
             } label: {
-                Text(QreataL10n.tr("editor.export"))
+                HStack(spacing: 8) {
+                    Text(QreataL10n.tr("editor.actions"))
+                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Theme.Light.accent, in: RoundedRectangle(cornerRadius: 9))
             }
-            .buttonStyle(.qreataPrimary)
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
             .fixedSize()
-            .disabled(isEditorExporting || model.editorExportViewModel == nil)
+            .accessibilityLabel(QreataL10n.tr("editor.actions"))
         }
     }
 
     private var isEditorExporting: Bool {
         if case .exporting = model.editorExportViewModel?.phase { return true }
         return false
+    }
+
+    @MainActor
+    private func prepareCloudVideo() async throws -> URL {
+        guard let editor = model.editorViewModel else {
+            throw QreataCloudError.message("Open a video first.")
+        }
+        try editor.saveIfNeeded()
+        let output = FileManager.default.temporaryDirectory.appendingPathComponent("Qreata-\(UUID().uuidString).mp4")
+        do {
+            let request = ExportRequest(projectURL: editor.projectURL, state: editor.state,
+                                        manifest: editor.manifest, outputURL: output)
+            try await Exporter().export(request, progress: { _ in })
+            return output
+        } catch {
+            try? FileManager.default.removeItem(at: output)
+            throw error
+        }
     }
 
     /// Trial-status capsule — hidden once licensed. Amber-tinted while expiring soon or

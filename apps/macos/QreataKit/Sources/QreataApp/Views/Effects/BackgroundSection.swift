@@ -97,14 +97,14 @@ struct BackgroundSection: View {
                 }
             }
             QreataLabeledSlider(QreataL10n.tr("effects.angle"),
-                                 valueText: "\(Int(viewModel.state.background.gradientAngle ?? 135))°",
-                                 value: angleBinding, in: 0...360, step: 1)
+                                 valueText: "\(Int(viewModel.state.background.gradientAngle ?? 0))°",
+                                 value: angleBinding, in: 0...360, step: 0)
         }
     }
 
     private var angleBinding: Binding<Double> {
         Binding(
-            get: { viewModel.state.background.gradientAngle ?? 135 },
+            get: { viewModel.state.background.gradientAngle ?? 0 },
             set: { angle in updateBackground { $0.gradientAngle = angle } }
         )
     }

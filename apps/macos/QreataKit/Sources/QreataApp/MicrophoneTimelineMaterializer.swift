@@ -31,7 +31,7 @@ enum MicrophoneTimelineMaterializer {
         guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
             return nil
         }
-        try await session.export(to: output, as: .m4a)
+        try await session.exportCompatible(to: output, as: .m4a)
         return output
     }
 }

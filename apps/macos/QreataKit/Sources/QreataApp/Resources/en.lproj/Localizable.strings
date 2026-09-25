@@ -6,6 +6,7 @@
 "editor.tool.audio" = "Audio";
 "editor.backToLibrary" = "Library";
 "editor.export" = "Export";
+"editor.actions" = "Actions";
 "editor.addClip" = "Add clip";
 "editor.addClipHint" = "Record another clip and append it to this project";
 "editor.save" = "Save";
@@ -199,6 +200,9 @@
 "transport.toStart" = "To start";
 "transport.toEnd" = "To end";
 "transport.speed" = "Playback speed";
+"transport.segmentSpeed" = "Selected segment speed";
+"transport.muteSegment" = "Mute segment";
+"transport.unmuteSegment" = "Unmute segment";
 "transport.split" = "Split";
 "transport.delete" = "Delete";
 "transport.replaceTake" = "Rerecord";
@@ -398,6 +402,8 @@
 "accessibility.on" = "On";
 "accessibility.off" = "Off";
 "cloud.upload" = "Upload to Qreata Cloud";
+"cloud.connected" = "Signed in to Qreata Cloud. Upload videos directly from the editor.";
+"cloud.preparing" = "Preparing your edited video…";
 "cloud.uploadShare" = "Upload and create link";
 "cloud.explanation" = "Cloud storage is a separate paid add-on. Uploading creates a link that anyone with the link can open.";
 "cloud.copyLink" = "Copy link";
@@ -406,3 +412,30 @@
 "cloud.signIn" = "Sign in";
 "cloud.createAccount" = "Create account / set a password";
 "cloud.storage" = "My cloud / storage plans";
+
+"effects.cameraLayout" = "Camera layout";
+"effects.cameraLayoutThisSegment" = "This fragment only";
+"effects.cameraLayoutSegmentFormat" = "Linked to fragment %@ – %@";
+"effects.cameraLayoutNoSegment" = "Move the playhead onto a fragment";
+
+"effects.cameraOverlay" = "Overlay";
+
+"effects.cameraLeft" = "Left";
+
+"effects.cameraRight" = "Right";
+
+"effects.columnWidth" = "Camera width";
+
+"effects.squareFrame" = "Square";
+
+"effects.portraitFrame" = "Portrait";
+
+"effects.wideFrame" = "Wide";
+
+"effects.cameraPosition.0" = "Top left";
+
+"effects.cameraPosition.1" = "Top right";
+
+"effects.cameraPosition.2" = "Bottom left";
+
+"effects.cameraPosition.3" = "Bottom right";

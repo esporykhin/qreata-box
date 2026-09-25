@@ -97,6 +97,20 @@ public final class EditorViewModel: ObservableObject {
         commit(segments: segments)
     }
 
+    public func setSegmentSpeed(id: String, speed: Double) {
+        guard let index = state.segments.firstIndex(where: { $0.id == id }) else { return }
+        var segments = state.segments
+        segments[index].speed = EditSegment.clampedSpeed(speed)
+        commit(segments: segments)
+    }
+
+    public func setSegmentMuted(id: String, muted: Bool) {
+        guard let index = state.segments.firstIndex(where: { $0.id == id }) else { return }
+        var segments = state.segments
+        segments[index].muted = muted
+        commit(segments: segments)
+    }
+
     /// Applies a set of source-time cuts as one history entry, so automatic cleanup can
     /// always be reverted with a single Undo. Returns `false` when the ranges are invalid,
     /// do not intersect the current edit, or would remove the whole recording.

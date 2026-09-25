@@ -69,8 +69,13 @@ public enum RenderLoopLive {
         var screenCursor = SegmentFrameCursor(asset: screenAsset, ranges: plan.screenRanges)
         var cameraCursor = cameraAsset.map { SegmentFrameCursor(asset: $0, ranges: plan.cameraRanges) }
         var maskCache = MaskCache()
-        var captionCache: [String: CIImage] = [:]
-        let segmentation = PersonSegmentationLive()
+        var lastCaption: (key: String, image: CIImage)?
+        let segmentation = state.cameraLayer?.background == nil ? nil
+            : PersonSegmentationLive(quality: .fast, maxDownscaledDimension: 256,
+                                     ciContext: ciContext)
+        var cameraMask: CIImage?
+        var lastCameraSourceTime: Double?
+        var lastMaskOutputTime: Double?
 
         // Built once, outside the per-frame loop, and reused for every frame — the
         // arrow's PIXEL size (cursor-layer `size` × output-resolution scale) is constant
@@ -87,6 +92,11 @@ public enum RenderLoopLive {
 
         let totalFrames = plan.frames.count
         let progressStep = max(1, totalFrames / 33) // ~every 3%
+        let profile = ProcessInfo.processInfo.environment["QREATA_EXPORT_PROFILE"] == "1"
+        var profileRead = 0.0
+        var profileMask = 0.0
+        var profileCompose = 0.0
+        var profileAppend = 0.0
 
         do {
             for (index, frame) in plan.frames.enumerated() {
@@ -103,19 +113,40 @@ public enum RenderLoopLive {
                 // comment). Sampling with the raw session time here would read the wrong
                 // frame (or run off the end of the reader) whenever a track's lead-in is
                 // non-zero.
+                let readStart = profile ? CFAbsoluteTimeGetCurrent() : 0
                 let screenFileTime = max(0, frame.sourceTime + plan.leadIns.screen)
                 let cameraFileTime = max(0, frame.sourceTime + plan.leadIns.camera)
                 let screenPixelBuffer = await screenCursor.frame(atFileTime: screenFileTime)
                 let cameraPixelBuffer = await cameraCursor?.frame(atFileTime: cameraFileTime)
+                if profile { profileRead += CFAbsoluteTimeGetCurrent() - readStart }
 
                 let layout = LayoutMath.frameLayout(atSource: frame.sourceTime, state: state,
                                                      outputWidth: plan.width, outputHeight: plan.height)
 
+                let maskStart = profile ? CFAbsoluteTimeGetCurrent() : 0
+                if let cameraPixelBuffer, layout.bubbleRect != nil, let segmentation {
+                    let jumped = lastCameraSourceTime.map {
+                        frame.sourceTime < $0 || frame.sourceTime - $0 > 0.5
+                    } ?? true
+                    let maskAge = lastMaskOutputTime.map { frame.outputTime - $0 } ?? .infinity
+                    if jumped || maskAge >= 0.15 {
+                        cameraMask = segmentation.mask(for: cameraPixelBuffer)
+                        lastMaskOutputTime = frame.outputTime
+                    }
+                    lastCameraSourceTime = frame.sourceTime
+                } else {
+                    cameraMask = nil
+                    lastCameraSourceTime = nil
+                    lastMaskOutputTime = nil
+                }
+                if profile { profileMask += CFAbsoluteTimeGetCurrent() - maskStart }
+
+                let composeStart = profile ? CFAbsoluteTimeGetCurrent() : 0
                 var composed = FrameCompositor.compose(background: backgroundImage,
                                                          screenPixelBuffer: screenPixelBuffer,
                                                          cameraPixelBuffer: cameraPixelBuffer,
                                                          cameraBackground: state.cameraLayer?.background,
-                                                         segmentation: segmentation,
+                                                         cameraMask: cameraMask,
                                                          layout: layout,
                                                          primaryVideoFillsFrame: plan.primaryVideoFillsFrame,
                                                          maskCache: &maskCache,
@@ -131,21 +162,28 @@ public enum RenderLoopLive {
                                                               arrowAsset: cursorArrowAsset,
                                                               clickHighlight: effectiveCursorLayer.clickHighlight,
                                                               size: effectiveCursorLayer.size,
-                                                              outputWidth: plan.width, outputHeight: plan.height)
+                                                              outputWidth: plan.width, outputHeight: plan.height, layout: layout,
+                                                              cornerMask: layout.cornerRadius > 0 ? maskCache.cornerMask(forRect: CoordinateFlip.ciRect(layout.videoRect, inHeight: CGFloat(plan.height)), radius: layout.cornerRadius) : nil)
                 }
 
 
                 if state.captionsEnabled == true,
                    let transcript,
                    let cue = CaptionCue.at(frame.sourceTime, in: transcript) {
-                    let overlay = captionCache[cue.cacheKey] ?? CaptionRenderer.image(
-                        cue: cue, width: plan.width, height: plan.height
-                    )
-                    captionCache[cue.cacheKey] = overlay
+                    let overlay: CIImage
+                    if let lastCaption, lastCaption.key == cue.cacheKey {
+                        overlay = lastCaption.image
+                    } else {
+                        overlay = CaptionRenderer.image(cue: cue, width: plan.width, height: plan.height)
+                        lastCaption = (cue.cacheKey, overlay)
+                    }
                     composed = overlay.composited(over: composed)
                 }
+                if profile { profileCompose += CFAbsoluteTimeGetCurrent() - composeStart }
 
-                try appendFrame(composed, outputTime: frame.outputTime, context: writerContext, ciContext: ciContext)
+                let appendStart = profile ? CFAbsoluteTimeGetCurrent() : 0
+                try await appendFrame(composed, outputTime: frame.outputTime, context: writerContext, ciContext: ciContext)
+                if profile { profileAppend += CFAbsoluteTimeGetCurrent() - appendStart }
 
                 if index % progressStep == 0 || index == totalFrames - 1 {
                     progress(totalFrames > 0 ? Double(index + 1) / Double(totalFrames) : 1)
@@ -157,6 +195,10 @@ public enum RenderLoopLive {
             }
             try? FileManager.default.removeItem(at: outputURL)
             throw error
+        }
+
+        if profile {
+            fputs("QREATA_EXPORT_PROFILE frames=\(totalFrames) read=\(profileRead) mask=\(profileMask) compose=\(profileCompose) append=\(profileAppend)\n", stderr)
         }
 
         try await finish(writerContext)
@@ -210,13 +252,19 @@ public enum RenderLoopLive {
     }
 
     private static func makeCIContext() -> CIContext {
+        let options: [CIContextOption: Any] = [.cacheIntermediates: false,
+                                               .priorityRequestLow: true]
         if let device = MTLCreateSystemDefaultDevice() {
-            return CIContext(mtlDevice: device)
+            return CIContext(mtlDevice: device, options: options)
         }
-        return CIContext()
+        return CIContext(options: options)
     }
 
-    private static func appendFrame(_ image: CIImage, outputTime: Double, context: WriterContext, ciContext: CIContext) throws {
+    private static func appendFrame(_ image: CIImage, outputTime: Double, context: WriterContext, ciContext: CIContext) async throws {
+        // Do not allocate and render another full-resolution buffer while the encoder
+        // still owns its previous buffers. On a long export this is the backpressure
+        // boundary that keeps live memory bounded.
+        try await waitUntilReady(context)
         guard let pool = context.adaptor.pixelBufferPool else {
             throw RenderError.writerFailed("no pixel buffer pool")
         }
@@ -226,18 +274,21 @@ public enum RenderLoopLive {
             throw RenderError.writerFailed("could not allocate pixel buffer")
         }
         ciContext.render(image, to: pixelBuffer)
-
-        // Synchronous pump: `expectsMediaDataInRealTime = false` means there's no
-        // `requestMediaDataWhenReady` callback driving this, so we just poll — a 2ms sleep
-        // is short enough not to bottleneck a multi-hundred-frame export but long enough to
-        // not spin the CPU waiting on the writer's internal encode queue to drain.
-        while !context.input.isReadyForMoreMediaData {
-            usleep(2_000)
-        }
+        try await waitUntilReady(context)
 
         let pts = CMTime(seconds: outputTime, preferredTimescale: 600)
         guard context.adaptor.append(pixelBuffer, withPresentationTime: pts) else {
             throw RenderError.writerFailed(context.writer.error?.localizedDescription ?? "append failed")
+        }
+    }
+
+    private static func waitUntilReady(_ context: WriterContext) async throws {
+        while !context.input.isReadyForMoreMediaData {
+            try Task.checkCancellation()
+            guard context.writer.status == .writing else {
+                throw RenderError.writerFailed(context.writer.error?.localizedDescription ?? "video writer stopped")
+            }
+            try await Task.sleep(for: .milliseconds(5))
         }
     }
 
@@ -262,16 +313,16 @@ public enum RenderLoopLive {
 /// for the current segment simply keeps returning its last frame (freeze), matching the
 /// screen-track "hold last frame" behavior specified in the brief.
 private struct SegmentFrameCursor {
-    private var readers: [SegmentReader]
+    private var readers: [SegmentReader?]
     private var readerIndex = 0
     private var lastPixelBuffer: CVPixelBuffer?
     private var pendingPixelBuffer: CVPixelBuffer?
     private var pendingPTS: Double?
 
     init(asset: AVAsset, ranges: [SegmentReadRange]) {
-        self.readers = ranges.compactMap { range in
+        self.readers = ranges.compactMap { range -> SegmentReader? in
             range.fileEnd > range.fileStart ? SegmentReader(asset: asset, range: range) : nil
-        }
+        }.map(Optional.some)
     }
 
     mutating func frame(atFileTime t: Double) async -> CVPixelBuffer? {
@@ -298,11 +349,15 @@ private struct SegmentFrameCursor {
 
     private mutating func pullNext() async {
         while readerIndex < readers.count {
-            if let (pts, buffer) = await readers[readerIndex].next() {
+            if let (pts, buffer) = await readers[readerIndex]?.next() {
                 pendingPTS = pts
                 pendingPixelBuffer = buffer
                 return
             }
+            // Release the finished reader and its decoder immediately. A recording
+            // with many cuts otherwise retains every previous decoding session until
+            // the entire export completes.
+            readers[readerIndex] = nil
             readerIndex += 1
         }
     }
@@ -322,6 +377,8 @@ private final class SegmentReader {
     private let asset: AVAsset
     private let range: SegmentReadRange
 
+    deinit { reader?.cancelReading() }
+
     /// Returns the next `(presentationTimeSeconds, pixelBuffer)` pair, or `nil` once this
     /// segment's reader is exhausted or could not be set up (missing/invalid video track —
     /// treated as "no content" for this segment rather than a fatal render error).
@@ -331,12 +388,17 @@ private final class SegmentReader {
             await setUp()
         }
         guard let output else { return nil }
-        guard let sampleBuffer = output.copyNextSampleBuffer(),
-              let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
-            return nil
+        // An async render loop can stay on the same worker for thousands of frames.
+        // Drain AVFoundation's autoreleased sample objects on every read so the
+        // decoder's IOSurfaces do not accumulate until the whole export finishes.
+        return autoreleasepool {
+            guard let sampleBuffer = output.copyNextSampleBuffer(),
+                  let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
+                return nil
+            }
+            let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
+            return (pts, imageBuffer)
         }
-        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
-        return (pts, imageBuffer)
     }
 
     private func setUp() async {
@@ -345,7 +407,10 @@ private final class SegmentReader {
         guard let assetReader = try? AVAssetReader(asset: asset) else { return }
         let settings: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
         let trackOutput = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
-        trackOutput.alwaysCopiesSampleData = false
+        // Keep the frame handed to Core Image independent of the decoder's XPC
+        // surface pool. With zero-copy buffers, long exports can retain gigabytes
+        // in VTDecoderXPCService even while Qreata's own RSS looks small.
+        trackOutput.alwaysCopiesSampleData = true
         guard assetReader.canAdd(trackOutput) else { return }
         assetReader.add(trackOutput)
 
@@ -415,7 +480,7 @@ private enum MaskFactory {
             case .circle:
                 path = CGPath(ellipseIn: rect, transform: nil)
             case .rounded:
-                path = CGPath(roundedRect: rect, cornerWidth: rect.width * 0.2, cornerHeight: rect.height * 0.2, transform: nil)
+                path = RoundedRectangle(cornerRadius: min(rect.width, rect.height) * 0.2, style: .continuous).path(in: rect).cgPath
             case .square:
                 path = CGPath(rect: rect, transform: nil)
             }
@@ -456,7 +521,7 @@ private enum FrameCompositor {
                          screenPixelBuffer: CVPixelBuffer?,
                          cameraPixelBuffer: CVPixelBuffer?,
                          cameraBackground: CameraBackgroundEffect?,
-                         segmentation: PersonSegmentationLive,
+                         cameraMask: CIImage?,
                          layout: FrameLayout,
                          primaryVideoFillsFrame: Bool,
                          maskCache: inout MaskCache,
@@ -473,13 +538,19 @@ private enum FrameCompositor {
                                            ciVideoRect: ciVideoRect, ciZoomOffset: ciZoomOffset,
                                            fillFrame: primaryVideoFillsFrame,
                                            maskCache: &maskCache)
-            composed = screenImage.composited(over: composed)
+            let sourceWidth = CVPixelBufferGetWidth(screenPixelBuffer)
+            let sourceHeight = CVPixelBufferGetHeight(screenPixelBuffer)
+            let fillsCanvas = layout.videoRect == extent && layout.cornerRadius == 0 &&
+                (primaryVideoFillsFrame ||
+                 (sourceHeight > 0 && abs(CGFloat(sourceWidth) / CGFloat(sourceHeight) -
+                                          extent.width / extent.height) < 0.001))
+            composed = fillsCanvas ? screenImage.cropped(to: extent) : screenImage.composited(over: composed)
         }
 
         if let cameraPixelBuffer, let bubbleRect = layout.bubbleRect, let bubbleShape = layout.bubbleShape {
             let ciBubbleRect = CoordinateFlip.ciRect(bubbleRect, inHeight: CGFloat(outputHeight))
             let bubbleImage = bubbleLayer(from: cameraPixelBuffer, rect: ciBubbleRect, shape: bubbleShape,
-                                           cameraBackground: cameraBackground, segmentation: segmentation,
+                                           cameraBackground: cameraBackground, cameraMask: cameraMask,
                                            maskCache: &maskCache)
             composed = bubbleImage.composited(over: composed)
         }
@@ -495,6 +566,10 @@ private enum FrameCompositor {
                                      ciVideoRect: CGRect, ciZoomOffset: CGPoint, fillFrame: Bool,
                                      maskCache: inout MaskCache) -> CIImage {
         var source = CIImage(cvPixelBuffer: pixelBuffer)
+        if !fillFrame, layout.zoomScale == 1, ciZoomOffset == .zero,
+           layout.cornerRadius == 0, source.extent == ciVideoRect {
+            return source
+        }
         if fillFrame {
             // Camera-only footage often comes from a small, noisy built-in webcam and is
             // cropped harder for portrait output. A restrained denoise + luminance sharpen
@@ -525,12 +600,11 @@ private enum FrameCompositor {
     }
 
     private static func bubbleLayer(from pixelBuffer: CVPixelBuffer, rect: CGRect, shape: CameraShape,
-                                     cameraBackground: CameraBackgroundEffect?, segmentation: PersonSegmentationLive,
+                                     cameraBackground: CameraBackgroundEffect?, cameraMask: CIImage?,
                                      maskCache: inout MaskCache) -> CIImage {
         var source = CIImage(cvPixelBuffer: pixelBuffer)
         if let cameraBackground {
-            let mask = segmentation.mask(for: pixelBuffer)
-            source = CameraEffectCompositor.apply(cameraBackground, to: source, mask: mask)
+            source = CameraEffectCompositor.apply(cameraBackground, to: source, mask: cameraMask)
         }
         let filled = aspectFill(source, into: rect)
         let mask = maskCache.bubbleMask(forRect: rect, shape: shape)
@@ -635,25 +709,40 @@ enum CursorOverlayRenderer {
     /// genuinely-empty timeline.
     static func compose(over composed: CIImage, timeline: CursorTimeline, sourceTime: Double,
                          arrowAsset: ArrowAsset, clickHighlight: Bool, size: Double,
-                         outputWidth: Int, outputHeight: Int) -> CIImage {
+                         outputWidth: Int, outputHeight: Int, layout: FrameLayout? = nil, cornerMask: CIImage? = nil) -> CIImage {
         guard let position = timeline.position(at: sourceTime) else { return composed }
         let extent = CGRect(x: 0, y: 0, width: outputWidth, height: outputHeight)
-        var result = composed
+        var overlay = CIImage.clear.cropped(to: extent)
+        func point(_ x: Double, _ y: Double) -> CGPoint {
+            guard let layout else { return pixelPoint(x: x, y: y, outputWidth: outputWidth, outputHeight: outputHeight) }
+            let rect = layout.videoRect
+            let p = CGPoint(x: rect.midX + (x - 0.5) * rect.width * layout.zoomScale + layout.zoomOffset.x,
+                            y: rect.midY + (y - 0.5) * rect.height * layout.zoomScale + layout.zoomOffset.y)
+            return CoordinateFlip.ciPoint(p, inHeight: CGFloat(outputHeight))
+        }
 
         if clickHighlight {
             for ring in timeline.clickHighlights(at: sourceTime, size: size) {
-                let pixel = pixelPoint(x: ring.x, y: ring.y, outputWidth: outputWidth, outputHeight: outputHeight)
+                let pixel = point(ring.x, ring.y)
                 let highlight = highlightImage(radius: CGFloat(ring.radius), alpha: CGFloat(ring.alpha), atPixel: pixel)
-                result = highlight.composited(over: result)
+                overlay = highlight.composited(over: overlay)
             }
         }
 
-        let pixel = pixelPoint(x: position.x, y: position.y, outputWidth: outputWidth, outputHeight: outputHeight)
+        let pixel = point(position.x, position.y)
         let translation = CGAffineTransform(translationX: pixel.x - arrowAsset.hotspot.x,
                                             y: pixel.y - arrowAsset.hotspot.y)
-        result = arrowAsset.image.transformed(by: translation).composited(over: result)
-
-        return result.cropped(to: extent)
+        overlay = arrowAsset.image.transformed(by: translation).composited(over: overlay)
+        if let layout {
+            let rect = CoordinateFlip.ciRect(layout.videoRect, inHeight: CGFloat(outputHeight))
+            overlay = overlay.cropped(to: rect)
+            if let cornerMask {
+                overlay = overlay.applyingFilter("CIBlendWithMask", parameters: [
+                    kCIInputMaskImageKey: cornerMask
+                ])
+            }
+        }
+        return overlay.composited(over: composed).cropped(to: extent)
     }
 
     /// `cursor.json`'s `x`/`y` are normalized `0...1`, top-left-origin (see

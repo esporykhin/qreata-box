@@ -9,8 +9,8 @@ public enum SegmentOperations {
         let seg = segments[idx]
         guard isLongEnough(seg.start, source), isLongEnough(source, seg.end) else { return nil }
         var out = segments
-        out[idx] = EditSegment(id: seg.id, start: seg.start, end: source)
-        out.insert(EditSegment(id: newId(), start: source, end: seg.end), at: idx + 1)
+        out[idx] = EditSegment(id: seg.id, start: seg.start, end: source, speed: seg.speed, muted: seg.muted)
+        out.insert(EditSegment(id: newId(), start: source, end: seg.end, speed: seg.speed, muted: seg.muted), at: idx + 1)
         return out
     }
 
@@ -25,7 +25,8 @@ public enum SegmentOperations {
               newStart >= 0, isLongEnough(newStart, newEnd),
               fits(segments, idx: idx, start: newStart, end: newEnd) else { return nil }
         var out = segments
-        out[idx] = EditSegment(id: id, start: newStart, end: newEnd)
+        let original = segments[idx]
+        out[idx] = EditSegment(id: id, start: newStart, end: newEnd, speed: original.speed, muted: original.muted)
         return out
     }
 
@@ -67,7 +68,8 @@ public enum SegmentOperations {
         appendIfLongEnough(start: cursor, end: segment.end, to: &intervals)
 
         return intervals.enumerated().map { index, interval in
-            EditSegment(id: index == 0 ? segment.id : newId(), start: interval.0, end: interval.1)
+            EditSegment(id: index == 0 ? segment.id : newId(), start: interval.0, end: interval.1,
+                        speed: segment.speed, muted: segment.muted)
         }
     }
 

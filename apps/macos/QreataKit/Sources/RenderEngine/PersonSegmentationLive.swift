@@ -35,17 +35,20 @@ public final class PersonSegmentationLive {
     ///   - quality: Vision's `qualityLevel` for the segmentation request. Live preview
     ///     (`CameraPreviewWindowController`) passes `.fast` — visible stutter is worse than
     ///     a slightly softer mask edge for a small floating bubble. Export
-    ///     (`RenderLoopLive`) and the editor's scrub preview (`PreviewPlayerView`) keep the
-    ///     default `.balanced` by not passing this at all.
+    ///     (`RenderLoopLive`) and the editor bubble also use `.fast` at a smaller input
+    ///     size because their visible camera layer is only a fraction of the canvas.
     ///   - maxDownscaledDimension: Long-side cap, in the source frame's own pixel units,
     ///     for the frame actually handed to Vision. `0` (or any value at or above the
     ///     frame's own long side) disables downscaling.
     public init(quality: VNGeneratePersonSegmentationRequest.QualityLevel = .balanced,
-                maxDownscaledDimension: CGFloat = 384) {
+                maxDownscaledDimension: CGFloat = 384,
+                ciContext sharedContext: CIContext? = nil) {
         request.qualityLevel = quality
         request.outputPixelFormat = kCVPixelFormatType_OneComponent8
         self.maxDownscaledDimension = maxDownscaledDimension
-        if let device = MTLCreateSystemDefaultDevice() {
+        if let sharedContext {
+            ciContext = sharedContext
+        } else if let device = MTLCreateSystemDefaultDevice() {
             ciContext = CIContext(mtlDevice: device)
         } else {
             ciContext = CIContext()

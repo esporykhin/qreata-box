@@ -112,7 +112,7 @@ public struct RenderPlan: Equatable {
             return FrameSpec(outputTime: outputTime, sourceTime: sourceTime)
         }
 
-        self.segmentDurations = segments.map { $0.end - $0.start }
+        self.segmentDurations = segments.map(\.editedDuration)
 
         var leadIns = TrackLeadIns(manifest: manifest)
         // A chunk descriptor is already in session time, unlike legacy source-file time.

@@ -58,9 +58,7 @@ public final class PlayerController: ObservableObject {
             // already playing at rate 0 doesn't exist (that's what `isPlaying` tracks at
             // the controller level, but a genuinely playing aux player always has
             // `rate > 0`), so this check is exactly "was this player actually moving".
-            if screenPlayer.rate > 0 { screenPlayer.rate = playbackRate }
-            if let cameraPlayer, cameraPlayer.rate > 0 { cameraPlayer.rate = playbackRate }
-            if let micPlayer, micPlayer.rate > 0 { micPlayer.rate = playbackRate }
+            updateSegmentPlayback()
         }
     }
 
@@ -104,7 +102,7 @@ public final class PlayerController: ObservableObject {
 
     /// How far (in seconds) the observed source time may drift from the edited timeline's
     /// expected source time before we treat it as "inside a cut" and seek past it.
-    private static let segmentSkipTolerance: Double = 0.25
+    private static let segmentSkipTolerance: Double = 0.02
 
     /// How close to the end of the edited timeline counts as "reached the end" (pause).
     private static let endOfTimelineTolerance: Double = 0.05
@@ -204,20 +202,30 @@ public final class PlayerController: ObservableObject {
             }
         }
         audioMixCancellable = viewModel.$state
-            .map(\.audioMix)
-            .removeDuplicates()
-            .sink { [weak self] stored in
-                self?.applyAudioMix(AudioMixState.effective(stored))
+            .sink { [weak self] state in
+                self?.applyAudioMix(AudioMixState.effective(state.audioMix), segments: state.segments)
             }
     }
 
     /// Applies the same non-destructive track mix used by export. The screen player owns
     /// legacy embedded audio or the separately composed system-audio timeline; the mic
     /// player remains independent, so neither control changes the source files.
-    public func applyAudioMix(_ mix: AudioMixState) {
+    public func applyAudioMix(_ mix: AudioMixState, segments: [EditSegment]? = nil) {
         let value = AudioMixState.effective(mix)
-        screenPlayer.volume = value.systemMuted ? 0 : Float(value.systemGain)
-        micPlayer?.volume = value.microphoneMuted ? 0 : Float(value.microphoneGain)
+        let segmentMuted = Timeline.segment(atEdited: viewModel.playheadEdited,
+                                            in: segments ?? viewModel.state.segments)?.muted ?? false
+        screenPlayer.volume = value.systemMuted || segmentMuted ? 0 : Float(value.systemGain)
+        micPlayer?.volume = value.microphoneMuted || segmentMuted ? 0 : Float(value.microphoneGain)
+    }
+
+    private func updateSegmentPlayback() {
+        let speed = Float(Timeline.segment(atEdited: viewModel.playheadEdited,
+                                           in: viewModel.state.segments)?.speed ?? 1)
+        let rate = playbackRate * speed
+        if screenPlayer.rate > 0, screenPlayer.rate != rate { screenPlayer.rate = rate }
+        if let cameraPlayer, cameraPlayer.rate > 0, cameraPlayer.rate != rate { cameraPlayer.rate = rate }
+        if let micPlayer, micPlayer.rate > 0, micPlayer.rate != rate { micPlayer.rate = rate }
+        applyAudioMix(viewModel.effectiveAudioMix)
     }
 
     deinit {
@@ -290,7 +298,10 @@ public final class PlayerController: ObservableObject {
                     duration: cameraDuration, label: "camera", generation: generation)
         seekThenPlay(micPlayer, toSessionSource: sessionSource, leadIn: micLeadIn,
                     duration: micDuration, label: "mic", generation: generation)
-        screenPlayer.playImmediately(atRate: playbackRate)
+        let segmentSpeed = Float(Timeline.segment(atEdited: viewModel.playheadEdited,
+                                                  in: viewModel.state.segments)?.speed ?? 1)
+        screenPlayer.playImmediately(atRate: playbackRate * segmentSpeed)
+        applyAudioMix(viewModel.effectiveAudioMix)
         startDiagnosticsTimer()
     }
 
@@ -316,7 +327,9 @@ public final class PlayerController: ObservableObject {
                 if clamped.exhausted {
                     FileLog.log("PlayerController.seekThenPlay: \(label) content exhausted at \(clamped.fileTime)s (duration=\(duration.map { String($0) } ?? "unknown")), holding last frame — not calling playImmediately")
                 } else {
-                    player?.playImmediately(atRate: self.playbackRate)
+                    let speed = Float(Timeline.segment(atEdited: self.viewModel.playheadEdited,
+                                                       in: self.viewModel.state.segments)?.speed ?? 1)
+                    player?.playImmediately(atRate: self.playbackRate * speed)
                     FileLog.log("PlayerController.seekThenPlay: \(label) seek completion finished=\(finished), called playImmediately")
                 }
                 if label == "camera" {
@@ -410,6 +423,7 @@ public final class PlayerController: ObservableObject {
         syncCamera(toSessionSource: sourceTime, precise: precise)
         syncMic(toSessionSource: sourceTime, precise: precise)
         viewModel.playheadEdited = edited
+        updateSegmentPlayback()
     }
 
     // MARK: - Tick handling
@@ -420,6 +434,7 @@ public final class PlayerController: ObservableObject {
         let segments = viewModel.state.segments
         let editedTime = Timeline.editedTime(forSource: sourceTime, in: segments)
         viewModel.playheadEdited = editedTime
+        updateSegmentPlayback()
 
         // Segment skip: if the current source time has drifted from what the edited
         // timeline expects (e.g. playback is inside a cut segment), jump forward to the
@@ -431,7 +446,11 @@ public final class PlayerController: ObservableObject {
         // in `play()`, never re-seeked here. Re-seeking every tick would itself be a
         // plausible cause of a camera that never visibly advances (endless seek-thrash),
         // so this was worth verifying explicitly rather than assuming.
-        let expectedSource = Timeline.sourceTime(forEdited: editedTime, in: segments)
+        // Select the next retained source interval directly. A cut skip must not
+        // round-trip through edited time, where floating-point boundary rounding
+        // could otherwise send playback back to the segment it just finished.
+        let expectedSource = segments.first(where: { sourceTime < $0.end })
+            .map { max(sourceTime, $0.start) } ?? segments.last?.end ?? 0
         if abs(sourceTime - expectedSource) > Self.segmentSkipTolerance {
             seekScreen(toSessionSource: expectedSource)
             syncCamera(toSessionSource: expectedSource)

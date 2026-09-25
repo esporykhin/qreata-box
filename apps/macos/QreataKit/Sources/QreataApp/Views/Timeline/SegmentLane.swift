@@ -51,12 +51,26 @@ struct SegmentLane: View {
         return ZStack(alignment: .topLeading) {
             ForEach(rects, id: \.id) { item in
                 let isSelected = selectedSegmentID == item.id
+                let segment = segments.first { $0.id == item.id }
                 let clippedWidth = max(item.rect.width - Self.segmentGapInset * 2, 1)
                 ZStack(alignment: .topLeading) {
                     if let asset, let strip = stripsByID[item.id] {
                         filmstrip(strip: strip, asset: asset, height: item.rect.height)
                     } else {
                         Theme.Light.line
+                    }
+                    if let segment, segment.muted || segment.speed != 1 {
+                        HStack(spacing: 3) {
+                            if segment.muted { Image(systemName: "speaker.slash.fill") }
+                            if segment.speed != 1 { Text("\(String(format: "%g", segment.speed))×") }
+                        }
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 3)
+                        .background(Theme.Light.textPrimary.opacity(0.8))
+                        .clipShape(Capsule())
+                        .padding(4)
                     }
                 }
                 .frame(width: clippedWidth, height: item.rect.height)

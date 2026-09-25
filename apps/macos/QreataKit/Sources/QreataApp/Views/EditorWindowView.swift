@@ -132,10 +132,26 @@ public struct EditorWindowView: View {
         .onAppear {
             syncTopBarContext()
         }
-        .onChange(of: viewModel.state) { _, _ in
+        .onChange(of: viewModel.state) { oldState, newState in
+            let timingChanged = oldState.segments.count != newState.segments.count ||
+                zip(oldState.segments, newState.segments).contains { pair in
+                    pair.0.id != pair.1.id || pair.0.start != pair.1.start ||
+                        pair.0.end != pair.1.end || pair.0.speed != pair.1.speed
+                }
+            if timingChanged {
+                let previousSource = Timeline.sourceTime(forEdited: viewModel.playheadEdited,
+                                                         in: oldState.segments)
+                let newPosition = Timeline.editedTime(forSource: previousSource,
+                                                      in: newState.segments)
+                let wasPlaying = player.isPlaying
+                if wasPlaying { player.pause() }
+                player.seek(toEdited: newPosition)
+                if wasPlaying { player.play() }
+            }
             syncTopBarContext()
         }
-        .onChange(of: exportViewModel.phase) { _, _ in
+        .onChange(of: exportViewModel.phase) { _, phase in
+            if case .exporting = phase { player.pause() }
             syncTopBarContext()
         }
         .onDisappear {
@@ -158,7 +174,8 @@ public struct EditorWindowView: View {
                 Theme.Light.canvas
 
                 PreviewPlayerView(viewModel: viewModel, player: player,
-                                  transcript: currentTranscript)
+                                  transcript: currentTranscript,
+                                  isExporting: isExporting)
                     .frame(minWidth: 260, minHeight: 160)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
                     .overlay(
@@ -190,6 +207,11 @@ public struct EditorWindowView: View {
                         timelineScale: $timelineScale)
         }
         .background(Theme.Light.background)
+    }
+
+    private var isExporting: Bool {
+        if case .exporting = exportViewModel.phase { return true }
+        return false
     }
 
     private var resolvedReplaceSelection: ReplaceTakeSelection? {

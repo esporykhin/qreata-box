@@ -66,7 +66,7 @@ struct LicenseSheetView: View {
                 Spacer()
 
                 Button(QreataL10n.tr("license.buy")) {
-                    NSWorkspace.shared.open(URL(string: "https://qreata.ru/buy")!)
+                    NSWorkspace.shared.open(URL(string: "https://qreata.cc/buy")!)
                 }
                 .buttonStyle(.qreataSecondary)
                 .fixedSize()

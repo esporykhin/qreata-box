@@ -61,4 +61,16 @@ final class CursorTimelineTests: XCTestCase {
         let decoded = try JSONDecoder().decode(CursorTimeline.self, from: data)
         XCTAssertEqual(decoded, timeline)
     }
+
+    func testManyEventsFindCorrectPositionAndClickWindow() {
+        var events = (0..<12_000).map { index in
+            CursorEvent(t: Double(index) / 30, x: Double(index) / 12_000,
+                        y: 0.5, type: index == 7_500 ? .down : .move)
+        }
+        events.insert(CursorEvent(t: 250.01, x: 0, y: 0, type: .key), at: 0)
+        let indexed = CursorTimeline(events: events)
+        XCTAssertEqual(indexed.position(at: 250.02)?.x ?? -1, 7_500.6 / 12_000, accuracy: 1e-6)
+        XCTAssertEqual(indexed.clicks(in: TimeRange(start: 249.9, end: 250.1)).count, 1)
+        XCTAssertEqual(indexed.clicks(in: TimeRange(start: 251, end: 252)).count, 0)
+    }
 }
