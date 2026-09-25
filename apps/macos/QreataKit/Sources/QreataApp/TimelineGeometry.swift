@@ -41,7 +41,7 @@ public struct TimelineGeometry {
         guard !isDegenerate else { return [] }
         var cursor: Double = 0
         return segments.map { segment in
-            let length = segment.end - segment.start
+            let length = segment.editedDuration
             let startX = x(forEdited: cursor)
             let endX = x(forEdited: cursor + length)
             cursor += length

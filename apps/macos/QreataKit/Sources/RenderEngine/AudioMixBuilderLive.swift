@@ -65,17 +65,30 @@ public enum AudioMixBuilderLive {
                                      duration: CMTime(seconds: insertion.duration, preferredTimescale: 600))
             let at = CMTime(seconds: insertion.at, preferredTimescale: 600)
             try destinationTrack.insertTimeRange(range, of: sourceTrack, at: at)
+            if abs(insertion.outputDuration - insertion.duration) > 0.000_001 {
+                destinationTrack.scaleTimeRange(CMTimeRange(start: at, duration: range.duration),
+                                                toDuration: CMTime(seconds: insertion.outputDuration, preferredTimescale: 600))
+            }
         }
 
         let effective = AudioMixState.effective(settings)
-        let parameters = [
-            volumeParameters(track: screenTrack,
-                             volume: effective.systemMuted ? 0 : Float(effective.systemGain)),
-            volumeParameters(track: micTrack,
-                             volume: effective.microphoneMuted ? 0 : Float(effective.microphoneGain))
-        ].compactMap { $0 }
+        let screenParameters = volumeParameters(track: screenTrack,
+                                                 volume: effective.systemMuted ? 0 : Float(effective.systemGain))
+        let micParameters = volumeParameters(track: micTrack,
+                                              volume: effective.microphoneMuted ? 0 : Float(effective.microphoneGain))
         let audioMix = AVMutableAudioMix()
-        audioMix.inputParameters = parameters
+        for (kind, parameter) in [(AudioTrackKind.screenAudio, screenParameters), (.mic, micParameters)] {
+            guard let parameter else { continue }
+            let normalVolume: Float = kind == .screenAudio
+                ? (effective.systemMuted ? 0 : Float(effective.systemGain))
+                : (effective.microphoneMuted ? 0 : Float(effective.microphoneGain))
+            for insertion in insertions where insertion.track == kind && insertion.muted {
+                parameter.setVolume(0, at: CMTime(seconds: insertion.at, preferredTimescale: 600))
+                parameter.setVolume(normalVolume, at: CMTime(seconds: insertion.at + insertion.outputDuration,
+                                                              preferredTimescale: 600))
+            }
+        }
+        audioMix.inputParameters = [screenParameters, micParameters].compactMap { $0 }
         return Build(composition: composition, audioMix: audioMix)
     }
 

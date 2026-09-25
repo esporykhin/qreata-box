@@ -10,9 +10,8 @@ import EditModel
 /// effect looks like.
 ///
 /// Deliberately does NOT own mask computation (`PersonSegmentationLive.mask(for:)`) or any
-/// throttling/caching of it — the export loop wants a mask every frame, the live preview
-/// wants one every other frame with the previous frame's mask reused in between. Callers
-/// own that policy; this type only knows how to blend an already-computed mask.
+/// throttling/caching of it. Export and preview each reuse a mask across nearby frames;
+/// callers own that policy, while this type blends an already-computed mask.
 ///
 /// `Live`-suffixed (even though there is nothing here that touches system frameworks
 /// beyond Core Image) to match this module's convention that CI-graph-building code with

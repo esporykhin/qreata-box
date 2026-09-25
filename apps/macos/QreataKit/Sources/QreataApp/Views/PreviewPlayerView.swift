@@ -13,6 +13,7 @@ public struct PreviewPlayerView: View {
     @ObservedObject var viewModel: EditorViewModel
     @ObservedObject var player: PlayerController
     let transcript: Transcript?
+    let isExporting: Bool
 
     /// Remembers the camera bubble's `x`/`y` (in frame %) at the start of an in-flight
     /// drag, so `onChanged` can apply the gesture's translation as a delta instead of
@@ -20,10 +21,12 @@ public struct PreviewPlayerView: View {
     /// the preview frame's).
     @State private var cameraDragStartPercent: CGPoint?
 
-    public init(viewModel: EditorViewModel, player: PlayerController, transcript: Transcript? = nil) {
+    public init(viewModel: EditorViewModel, player: PlayerController, transcript: Transcript? = nil,
+                isExporting: Bool = false) {
         self.viewModel = viewModel
         self.player = player
         self.transcript = transcript
+        self.isExporting = isExporting
     }
 
     public var body: some View {
@@ -74,6 +77,10 @@ public struct PreviewPlayerView: View {
                    camera.enabled {
                     let visible = layout.bubbleRect != nil
                     cameraBubble(camera, cameraPlayer: cameraPlayer, layout: layout, in: outputFrame.size)
+                        .animation(.spring(response: 0.42, dampingFraction: 0.88), value: camera.layout)
+                        .animation(.spring(response: 0.42, dampingFraction: 0.88), value: camera.x)
+                        .animation(.spring(response: 0.42, dampingFraction: 0.88), value: camera.y)
+                        .animation(.spring(response: 0.42, dampingFraction: 0.88), value: camera.columnWidth)
                         .opacity(visible ? 1 : 0)
                         .allowsHitTesting(visible)
                 }
@@ -82,6 +89,11 @@ public struct PreviewPlayerView: View {
                 // ordering (`RenderLoopLive` draws the cursor after bubble compositing).
                 if viewModel.effectiveCursorLayer.enabled {
                     cursorOverlay
+                        .frame(width: layout.videoRect.width, height: layout.videoRect.height)
+                        .scaleEffect(layout.zoomScale)
+                        .offset(x: layout.zoomOffset.x, y: layout.zoomOffset.y)
+                        .clipShape(RoundedRectangle(cornerRadius: layout.cornerRadius, style: .continuous))
+                        .position(x: layout.videoRect.midX, y: layout.videoRect.midY)
                 }
 
                 if viewModel.captionsEnabled, let transcript {
@@ -148,11 +160,9 @@ public struct PreviewPlayerView: View {
         case .solid:
             Color(hex: background.color ?? "#000000")
         case .gradient:
-            LinearGradient(
-                colors: [Color(hex: background.gradientFrom ?? "#000000"),
-                         Color(hex: background.gradientTo ?? "#000000")],
-                startPoint: .top, endPoint: .bottom)
-                .rotationEffect(.degrees(background.gradientAngle ?? 0))
+            GradientBackgroundView(from: background.gradientFrom ?? "#000000",
+                                   to: background.gradientTo ?? "#000000",
+                                   angle: background.gradientAngle ?? 0)
         case .blur:
             // v1 placeholder: real backdrop blur lands in Plan 4's export renderer.
             Color(white: 0.08)
@@ -191,10 +201,9 @@ public struct PreviewPlayerView: View {
         // happening to match.
         PlayerLayerView(player: player.screenPlayer,
                         videoGravity: viewModel.manifest.isCameraOnly ? .resizeAspectFill : .resizeAspect,
-                        cornerRadius: layout.cornerRadius)
+                        cornerRadius: layout.cornerRadius,
+                        zoomScale: layout.zoomScale, zoomOffset: layout.zoomOffset)
             .frame(width: layout.videoRect.width, height: layout.videoRect.height)
-            .scaleEffect(layout.zoomScale, anchor: .center)
-            .offset(x: layout.zoomOffset.x, y: layout.zoomOffset.y)
             .animation(player.isPlaying ? .linear(duration: 0.08) : nil, value: layout.zoomScale)
             .clipShape(RoundedRectangle(cornerRadius: layout.cornerRadius, style: .continuous))
             .position(x: layout.videoRect.midX, y: layout.videoRect.midY)
@@ -217,7 +226,7 @@ public struct PreviewPlayerView: View {
         // `CameraBubbleEffectView` uses this to stop polling/compositing frames while the
         // bubble is invisible (opacity-hidden by the caller) instead of burning CPU on
         // Vision segmentation nobody can see the result of.
-        let isVisible = layout.bubbleRect != nil
+        let isVisible = layout.bubbleRect != nil && !isExporting
 
         return ZStack(alignment: .bottom) {
             if let background = camera.background {
@@ -228,11 +237,12 @@ public struct PreviewPlayerView: View {
                 // era's "can't render the effect live yet" indicator is gone for good).
                 CameraBubbleEffectView(player: player, background: background, isVisible: isVisible)
                     .frame(width: rect.width, height: rect.height)
-                    .clipShape(cameraShape(shape))
+                    .clipShape(cameraShape(shape, in: rect.size))
             } else {
-                PlayerLayerView(player: cameraPlayer)
+                PlayerLayerView(player: cameraPlayer, cornerRadius: shape == .circle ? rect.width / 2 :
+                                    (shape == .rounded ? min(rect.width, rect.height) * 0.2 : 0))
                     .frame(width: rect.width, height: rect.height)
-                    .clipShape(cameraShape(shape))
+                    .clipShape(cameraShape(shape, in: rect.size))
             }
         }
         .frame(width: rect.width, height: rect.height)
@@ -240,6 +250,7 @@ public struct PreviewPlayerView: View {
         .gesture(
             DragGesture()
                 .onChanged { value in
+                    guard camera.layout == .overlay else { return }
                     let start = cameraDragStartPercent ?? CGPoint(x: camera.x, y: camera.y)
                     if cameraDragStartPercent == nil { cameraDragStartPercent = start }
                     var updated = camera
@@ -294,10 +305,10 @@ public struct PreviewPlayerView: View {
                        width: bubbleSize, height: bubbleSize)
     }
 
-    private func cameraShape(_ shape: CameraShape) -> AnyShape {
+    private func cameraShape(_ shape: CameraShape, in size: CGSize) -> AnyShape {
         switch shape {
         case .circle: AnyShape(Circle())
-        case .rounded: AnyShape(RoundedRectangle(cornerRadius: 16))
+        case .rounded: AnyShape(RoundedRectangle(cornerRadius: min(size.width, size.height) * 0.2, style: .continuous))
         case .square: AnyShape(Rectangle())
         }
     }
@@ -322,7 +333,7 @@ private struct CameraBubbleEffectView: View {
         // Qualified `SwiftUI.TimelineView` — this module has its own unrelated
         // `TimelineView` (the editor's timeline strip, `Views/TimelineView.swift`), which
         // would otherwise shadow SwiftUI's.
-        SwiftUI.TimelineView(.animation) { _ in
+        SwiftUI.TimelineView(.animation(paused: !isVisible)) { _ in
             // `let _ = pump()` runs the frame pump as a side effect of evaluating this
             // frame's content — `TimelineView`'s closure re-evaluates at the display's
             // refresh rate regardless, so this is the frame-pump call the type's doc
@@ -373,7 +384,9 @@ final class EditorCameraBubbleCompositor: ObservableObject {
         if let device = MTLCreateSystemDefaultDevice() { return CIContext(mtlDevice: device) }
         return CIContext()
     }()
-    private let segmentation = PersonSegmentationLive()
+    private lazy var segmentation = PersonSegmentationLive(quality: .fast,
+                                                            maxDownscaledDimension: 256,
+                                                            ciContext: ciContext)
 
     /// Pulls the current frame from `output` (`nil` if none is available yet at
     /// `currentTime` — a normal, silent no-op, not an error) and, if not already busy
@@ -381,6 +394,7 @@ final class EditorCameraBubbleCompositor: ObservableObject {
     /// other frame (matches the live bubble's own throttling), reused otherwise.
     func tick(output: AVPlayerItemVideoOutput, currentTime: CMTime, background: CameraBackgroundEffect) {
         guard !isProcessing else { return }
+        guard background != lastBackground || output.hasNewPixelBuffer(forItemTime: currentTime) else { return }
         guard let pixelBuffer = output.copyPixelBuffer(forItemTime: currentTime, itemTimeForDisplay: nil) else { return }
 
         if background != lastBackground {
@@ -440,6 +454,25 @@ final class EditorCameraBubbleCompositor: ObservableObject {
 /// layout via `NSViewRepresentable`.
 final class PlayerLayerHostView: NSView {
     let playerLayer = AVPlayerLayer()
+    var videoCornerRadius: CGFloat = 0
+    var zoomScale: CGFloat = 1
+    var zoomOffset: CGPoint = .zero
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.cornerRadius = videoCornerRadius
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+        playerLayer.cornerRadius = zoomScale == 1 ? videoCornerRadius : 0
+        playerLayer.cornerCurve = .continuous
+        playerLayer.masksToBounds = true
+        playerLayer.frame = CGRect(x: bounds.midX - bounds.width * zoomScale / 2 + zoomOffset.x,
+                                   y: bounds.midY - bounds.height * zoomScale / 2 - zoomOffset.y,
+                                   width: bounds.width * zoomScale, height: bounds.height * zoomScale)
+        CATransaction.commit()
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -453,7 +486,7 @@ final class PlayerLayerHostView: NSView {
 
     private func commonInit() {
         wantsLayer = true
-        layer = playerLayer
+        layer?.addSublayer(playerLayer)
         playerLayer.videoGravity = .resizeAspectFill
     }
 }
@@ -477,14 +510,17 @@ struct PlayerLayerView: NSViewRepresentable {
     /// the video content, which is the standard reliable fix. Defaults to 0 (no rounding,
     /// matching prior behavior) — only the screen-video layer opts in.
     var cornerRadius: CGFloat = 0
+    var zoomScale: CGFloat = 1
+    var zoomOffset: CGPoint = .zero
 
     func makeNSView(context: Context) -> PlayerLayerHostView {
         let view = PlayerLayerHostView()
         view.playerLayer.player = player
         view.playerLayer.videoGravity = videoGravity
-        view.playerLayer.cornerRadius = cornerRadius
-        view.playerLayer.cornerCurve = .continuous
-        view.playerLayer.masksToBounds = cornerRadius > 0
+        view.videoCornerRadius = cornerRadius
+        view.zoomScale = zoomScale
+        view.zoomOffset = zoomOffset
+        view.needsLayout = true
         return view
     }
 
@@ -493,9 +529,10 @@ struct PlayerLayerView: NSViewRepresentable {
             nsView.playerLayer.player = player
         }
         nsView.playerLayer.videoGravity = videoGravity
-        nsView.playerLayer.cornerRadius = cornerRadius
-        nsView.playerLayer.cornerCurve = .continuous
-        nsView.playerLayer.masksToBounds = cornerRadius > 0
+        nsView.videoCornerRadius = cornerRadius
+        nsView.zoomScale = zoomScale
+        nsView.zoomOffset = zoomOffset
+        nsView.needsLayout = true
     }
 }
 

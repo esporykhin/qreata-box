@@ -27,7 +27,7 @@ final class LayoutMathTests: XCTestCase {
         let layout = LayoutMath.frameLayout(atSource: 0, state: state, outputWidth: 1920, outputHeight: 1080)
 
         // minDim = 1080; inset = 100/100 * 1080 * 0.25 = 270
-        XCTAssertEqual(layout.videoRect, CGRect(x: 270, y: 270, width: 1920 - 540, height: 1080 - 540))
+        XCTAssertEqual(layout.videoRect, CGRect(x: 480, y: 270, width: 960, height: 540))
     }
 
     func test_padding0_noInset() {
@@ -64,7 +64,7 @@ final class LayoutMathTests: XCTestCase {
         let layout = LayoutMath.frameLayout(atSource: 0, state: state,
                                              outputWidth: 1920, outputHeight: 1080)
 
-        XCTAssertEqual(layout.videoRect, CGRect(x: 270, y: 270, width: 1380, height: 540))
+        XCTAssertEqual(layout.videoRect, CGRect(x: 480, y: 270, width: 960, height: 540))
         XCTAssertEqual(layout.cornerRadius, 43.2, accuracy: 0.0001)
     }
 
@@ -164,6 +164,44 @@ final class LayoutMathTests: XCTestCase {
 
         XCTAssertNil(layout.bubbleRect)
         XCTAssertNil(layout.bubbleShape)
+    }
+
+    func test_columnsPreserveScreenAspectAndAlignCameraWithoutOverlap() throws {
+        for side in [CameraLayout.left, .right] {
+            let camera = CameraLayer(enabled: true, shape: .circle, x: 85, y: 85,
+                                     size: 20, hiddenRanges: [], layout: side)
+            let layout = LayoutMath.frameLayout(atSource: 0, state: editState(videoPadding: 24, cameraLayer: camera),
+                                                outputWidth: 1728, outputHeight: 1080)
+            let bubble = try XCTUnwrap(layout.bubbleRect)
+            XCTAssertEqual(layout.videoRect.width / layout.videoRect.height, 1.6, accuracy: 0.0001)
+            XCTAssertEqual(bubble.minY, layout.videoRect.minY, accuracy: 0.0001)
+            XCTAssertEqual(bubble.height, layout.videoRect.height, accuracy: 0.0001)
+            XCTAssertFalse(bubble.intersects(layout.videoRect))
+            XCTAssertEqual(layout.bubbleShape, .rounded)
+            XCTAssertEqual(bubble.midX < layout.videoRect.midX, side == .left)
+        }
+    }
+
+    func test_portraitOverlayClampsItsActualDimensions() throws {
+        let camera = CameraLayer(enabled: true, shape: .rounded, x: 100, y: 100,
+                                 size: 40, hiddenRanges: [], aspectRatio: 0.625)
+        let layout = LayoutMath.frameLayout(atSource: 0, state: editState(cameraLayer: camera),
+                                            outputWidth: 1600, outputHeight: 1000)
+        let bubble = try XCTUnwrap(layout.bubbleRect)
+        XCTAssertEqual(bubble.width / bubble.height, 0.625, accuracy: 0.0001)
+        XCTAssertEqual(bubble.maxX, 1600)
+        XCTAssertEqual(bubble.maxY, 1000)
+    }
+
+    func test_legacyCameraDefaultsToOverlayAndNewSettingsRoundTrip() throws {
+        let json = #"{"enabled":true,"shape":"rounded","x":50,"y":50,"size":20,"hiddenRanges":[]}"#
+        var camera = try JSONDecoder().decode(CameraLayer.self, from: Data(json.utf8))
+        XCTAssertEqual(camera.layout, .overlay)
+        XCTAssertEqual(camera.aspectRatio, 1)
+        camera.layout = .left
+        camera.aspectRatio = 0.625
+        camera.columnWidth = 35
+        XCTAssertEqual(try JSONDecoder().decode(CameraLayer.self, from: JSONEncoder().encode(camera)), camera)
     }
 
     // MARK: - helpers

@@ -27,25 +27,22 @@ struct CameraSection: View {
             Toggle(QreataL10n.tr("effects.enable"), isOn: cameraEnabledBinding)
 
             if let camera = viewModel.state.cameraLayer, camera.enabled {
-                // Root cause of Defect 2's clipping: this picker used to render its
-                // "Форма" label inline (the default for a non-`.labelsHidden()` macOS
-                // picker AND spell out "Прямоугольник" in full — together the widest
-                // row in the whole panel, wide enough to overflow past the panel's right
-                // edge at both 320pt and 340pt. `.labelsHidden()` (already used by every
-                // other segmented picker in this panel — see `BackgroundSection`) plus a
-                // same-length abbreviation as "Скругл." fixes it without losing meaning
-                // (a shape picker's own segment icons/labels are self-explanatory next
-                // to the "Форма" section header two lines up).
-                QreataSegmentedPicker(selection: cameraShapeBinding, options: [
-                    (.circle, QreataL10n.tr("effects.circle")), (.rounded, QreataL10n.tr("effects.rounded")), (.square, QreataL10n.tr("effects.rectangle"))
-                ])
-
-                QreataLabeledSlider(QreataL10n.tr("effects.size"), valueText: "\(Int(camera.size)) %",
-                                     value: cameraSizeBinding, in: 5...50, step: 1)
-
-                Text(QreataL10n.tr("effects.dragCameraHint"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if camera.layout == .overlay {
+                    QreataSegmentedPicker(selection: cameraShapeBinding, options: [
+                        (.circle, QreataL10n.tr("effects.circle")), (.rounded, QreataL10n.tr("effects.rounded")), (.square, QreataL10n.tr("effects.rectangle"))
+                    ])
+                    if camera.shape != .circle {
+                        QreataSegmentedPicker(selection: Binding(
+                            get: { camera.aspectRatio },
+                            set: { value in updateCameraLayer { $0.aspectRatio = value } }
+                        ), options: [(1.0, QreataL10n.tr("effects.squareFrame")),
+                                     (0.625, QreataL10n.tr("effects.portraitFrame")),
+                                     (1.6, QreataL10n.tr("effects.wideFrame"))])
+                    }
+                    QreataLabeledSlider(QreataL10n.tr("effects.size"), valueText: "\(Int(camera.size)) %",
+                                         value: cameraSizeBinding, in: 5...50, step: 1)
+                    Text(QreataL10n.tr("effects.dragCameraHint")).font(.caption).foregroundStyle(.secondary)
+                }
 
                 Button(QreataL10n.tr("effects.hideCameraOnSegment"), action: hideCameraOnCurrentSegment)
                     .buttonStyle(.qreataSecondary)

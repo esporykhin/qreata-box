@@ -6,14 +6,6 @@ import Transcription
 
 enum CaptionRenderer {
     static func image(cue: CaptionCue, width: Int, height: Int) -> CIImage {
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        guard let context = CGContext(data: nil, width: width, height: height,
-                                      bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: colorSpace,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
-            return CIImage.empty()
-        }
-
         let shortSide = CGFloat(min(width, height))
         let fontSize = max(32, shortSide * 0.052)
         let font = CTFontCreateWithName("SF Pro Display" as CFString, fontSize, nil)
@@ -44,9 +36,16 @@ enum CaptionRenderer {
         let paddingY = max(10, fontSize * 0.24)
         let boxWidth = min(CGFloat(width) * 0.9, ceil(suggested.width) + paddingX * 2)
         let boxHeight = min(fontSize * 4.7, ceil(suggested.height) + paddingY * 2)
-        let box = CGRect(x: (CGFloat(width) - boxWidth) / 2,
-                         y: CGFloat(height) * 0.10,
-                         width: boxWidth, height: boxHeight)
+        let box = CGRect(x: 0, y: 0, width: boxWidth, height: boxHeight)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(data: nil,
+                                      width: max(1, Int(boxWidth.rounded(.up))),
+                                      height: max(1, Int(boxHeight.rounded(.up))),
+                                      bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: colorSpace,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            return CIImage.empty()
+        }
 
         context.setFillColor(CGColor(gray: 0, alpha: 0.72))
         context.addPath(CGPath(roundedRect: box, cornerWidth: fontSize * 0.28,
@@ -58,6 +57,9 @@ enum CaptionRenderer {
                                              CGPath(rect: textRect, transform: nil), nil)
         CTFrameDraw(frame, context)
         guard let image = context.makeImage() else { return CIImage.empty() }
-        return CIImage(cgImage: image)
+        let translation = CGAffineTransform(translationX: (CGFloat(width) - boxWidth) / 2,
+                                            y: CGFloat(height) * 0.10)
+        return CIImage(cgImage: image).transformed(by: translation)
+            .composited(over: CIImage.clear.cropped(to: CGRect(x: 0, y: 0, width: width, height: height)))
     }
 }

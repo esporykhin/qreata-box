@@ -207,7 +207,30 @@ struct TransportBar: View {
             toolbarTextButton(QreataL10n.tr("transport.split"), action: viewModel.splitAtPlayhead)
             toolbarTextButton(QreataL10n.tr("transport.delete"), action: deleteSelectedSegment)
                 .disabled(!canDeleteSelectedSegment)
+            if let segment = selectedSegment {
+                Button {
+                    viewModel.setSegmentMuted(id: segment.id, muted: !segment.muted)
+                } label: {
+                    Image(systemName: segment.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                }
+                .buttonStyle(.qreataCompact)
+                .help(QreataL10n.tr(segment.muted ? "transport.unmuteSegment" : "transport.muteSegment"))
+                Menu {
+                    ForEach([1.0, 1.25, 1.5, 2.0, 3.0, 4.0], id: \.self) { speed in
+                        Button("\(String(format: "%g", speed))×") {
+                            viewModel.setSegmentSpeed(id: segment.id, speed: speed)
+                        }
+                    }
+                } label: {
+                    Text("\(String(format: "%g", segment.speed))×")
+                }
+                .help(QreataL10n.tr("transport.segmentSpeed"))
+            }
         }
+    }
+
+    private var selectedSegment: EditSegment? {
+        viewModel.state.segments.first { $0.id == selectedSegmentID }
     }
 
     /// Compact toolbar action — smaller footprint than `SecondaryButtonStyle`, which is
@@ -224,11 +247,7 @@ struct TransportBar: View {
 
     private func deleteSelectedSegment() {
         guard let id = selectedSegmentID else { return }
-        let wasPlaying = player.isPlaying
-        if wasPlaying { player.pause() }
         viewModel.deleteSegment(id: id)
-        player.seek(toEdited: min(viewModel.playheadEdited, viewModel.editedDuration))
-        if wasPlaying { player.play() }
         selectedSegmentID = nil
     }
 

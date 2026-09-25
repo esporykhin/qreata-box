@@ -380,9 +380,20 @@ struct QreataSlider: View {
     }
 
     var body: some View {
-        Slider(value: $value, in: range, step: step > 0 ? step : 0.01)
-            .tint(Theme.Light.accent)
-            .controlSize(.small)
+        // A macOS Slider draws a tick rail when a discrete step is supplied. That
+        // becomes a distracting second line for the 0...360° gradient control, so
+        // callers can pass step 0 for a continuous slider with no tick marks.
+        Group {
+            if step > 0 {
+                Slider(value: $value, in: range, step: step)
+                    .tint(Theme.Light.accent)
+                    .controlSize(.small)
+            } else {
+                Slider(value: $value, in: range)
+                    .tint(Theme.Light.accent)
+                    .controlSize(.small)
+            }
+        }
             .frame(minWidth: 70, minHeight: 24)
             .accessibilityLabel(QreataL10n.tr("accessibility.value"))
     }

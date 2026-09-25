@@ -5,6 +5,21 @@ import AVFoundation
 
 final class AudioMixPlanTests: XCTestCase {
 
+    func testSpeedAndMuteFollowSelectedFragmentIntoExportPlan() {
+        let segments = [EditSegment(id: "fast", start: 0, end: 4, speed: 2, muted: true),
+                        EditSegment(id: "normal", start: 5, end: 6)]
+        let state = editState(segments: segments)
+        let manifest = ProjectManifest.standard(duration: 6, width: 1920, height: 1080, fps: 30,
+                                                 hasCamera: false, hasMic: false, hasCursor: false, now: "now")
+        let plan = RenderPlan(state: state, manifest: manifest)
+        let insertions = AudioMixPlanner.insertions(plan: plan, segments: segments)
+        XCTAssertEqual(plan.editedDuration, 3)
+        XCTAssertEqual(insertions[0], AudioInsertion(track: .screenAudio, fileStart: 0,
+                                                      duration: 4, at: 0, outputDuration: 2, muted: true))
+        XCTAssertEqual(insertions[1].at, 2)
+        XCTAssertFalse(insertions[1].muted)
+    }
+
     // MARK: - Builder contract
 
     /// The builder must always expose two independently addressable composition lanes,

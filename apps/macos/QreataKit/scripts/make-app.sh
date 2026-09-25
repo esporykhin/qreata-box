@@ -18,7 +18,7 @@ esac
 swift build --product QreataApp "${BUILD_FLAGS[@]+"${BUILD_FLAGS[@]}"}"
 BIN_PATH="$(swift build --product QreataApp "${BUILD_FLAGS[@]+"${BUILD_FLAGS[@]}"}" --show-bin-path)"
 
-APP_DIR="dist/Qreata.app"
+APP_DIR="${QREATA_APP_OUTPUT:-dist/Qreata.app}"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 

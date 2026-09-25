@@ -200,6 +200,9 @@
 "transport.toStart" = "To start";
 "transport.toEnd" = "To end";
 "transport.speed" = "Playback speed";
+"transport.segmentSpeed" = "Selected segment speed";
+"transport.muteSegment" = "Mute segment";
+"transport.unmuteSegment" = "Unmute segment";
 "transport.split" = "Split";
 "transport.delete" = "Delete";
 "transport.replaceTake" = "Rerecord";
@@ -409,3 +412,28 @@
 "cloud.signIn" = "Sign in";
 "cloud.createAccount" = "Create account / set a password";
 "cloud.storage" = "My cloud / storage plans";
+
+"effects.cameraLayout" = "Camera layout";
+"effects.cameraLayoutThisSegment" = "This fragment only";
+
+"effects.cameraOverlay" = "Overlay";
+
+"effects.cameraLeft" = "Left";
+
+"effects.cameraRight" = "Right";
+
+"effects.columnWidth" = "Camera width";
+
+"effects.squareFrame" = "Square";
+
+"effects.portraitFrame" = "Portrait";
+
+"effects.wideFrame" = "Wide";
+
+"effects.cameraPosition.0" = "Top left";
+
+"effects.cameraPosition.1" = "Top right";
+
+"effects.cameraPosition.2" = "Bottom left";
+
+"effects.cameraPosition.3" = "Bottom right";

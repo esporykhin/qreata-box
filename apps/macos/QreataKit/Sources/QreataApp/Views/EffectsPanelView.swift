@@ -43,6 +43,7 @@ struct EffectsPanelView: View {
                       sampleReader: micSampleReader)
             manualCutHint
         case .layout:
+            CameraLayoutSection(viewModel: viewModel)
             VideoSection(viewModel: viewModel)
             BackgroundSection(viewModel: viewModel)
         case .zoom:

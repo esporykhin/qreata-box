@@ -201,6 +201,9 @@
 "transport.toStart" = "В начало";
 "transport.toEnd" = "В конец";
 "transport.speed" = "Скорость воспроизведения";
+"transport.segmentSpeed" = "Скорость выбранного фрагмента";
+"transport.muteSegment" = "Отключить звук фрагмента";
+"transport.unmuteSegment" = "Включить звук фрагмента";
 "transport.split" = "Разделить";
 "transport.delete" = "Удалить";
 "transport.replaceTake" = "Перезаписать";
@@ -257,7 +260,7 @@
 "effects.circle" = "Кружок";
 "effects.rounded" = "Скругл.";
 "effects.rectangle" = "Прямоуг.";
-"effects.dragCameraHint" = "Перетащите кружочек на превью";
+"effects.dragCameraHint" = "Перетащите камеру на превью";
 "effects.hideCameraOnSegment" = "Скрыть на этом участке";
 "effects.background" = "Фон";
 "effects.none" = "Нет";
@@ -410,3 +413,28 @@
 "cloud.signIn" = "Войти";
 "cloud.createAccount" = "Создать аккаунт / установить пароль";
 "cloud.storage" = "Моё облако / тарифы";
+
+"effects.cameraLayout" = "Расположение камеры";
+"effects.cameraLayoutThisSegment" = "Только этот фрагмент";
+
+"effects.cameraOverlay" = "Поверх";
+
+"effects.cameraLeft" = "Слева";
+
+"effects.cameraRight" = "Справа";
+
+"effects.columnWidth" = "Ширина камеры";
+
+"effects.squareFrame" = "Квадрат";
+
+"effects.portraitFrame" = "Портрет";
+
+"effects.wideFrame" = "Широко";
+
+"effects.cameraPosition.0" = "Сверху слева";
+
+"effects.cameraPosition.1" = "Сверху справа";
+
+"effects.cameraPosition.2" = "Снизу слева";
+
+"effects.cameraPosition.3" = "Снизу справа";

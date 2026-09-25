@@ -58,17 +58,35 @@ public final class Exporter {
         let cursorTimeline = loadCursorTimeline(projectURL: request.projectURL, manifest: request.manifest)
         let transcript = loadTranscript(projectURL: request.projectURL)
 
-        let insertions = AudioMixPlanner.insertions(plan: renderPlan)
+        let insertions = AudioMixPlanner.insertions(plan: renderPlan, segments: request.state.segments)
         let stages = ExportStages.plan(hasAudioInsertions: !insertions.isEmpty)
 
         let tempDirectory = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: tempDirectory) }
 
         let videoURL = tempDirectory.appendingPathComponent("video.mp4")
-        try await renderVideo(plan: renderPlan, state: request.state, background: backgroundSpec,
-                               screenAsset: screenAsset, cameraAsset: cameraAsset, cursorTimeline: cursorTimeline,
-                               transcript: transcript,
-                               outputURL: videoURL, stageRange: stages.videoRange, progress: progress)
+        if Self.canPassThroughVideo(state: request.state, manifest: request.manifest,
+                                    cameraAsset: cameraAsset, cursorTimeline: cursorTimeline,
+                                    screenLeadIn: renderPlan.leadIns.screen) {
+            do {
+                try await passThroughVideo(segments: request.state.segments, leadIn: renderPlan.leadIns.screen,
+                                           asset: screenAsset,
+                                           outputURL: videoURL, stageRange: stages.videoRange, progress: progress)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                try? FileManager.default.removeItem(at: videoURL)
+                try await renderVideo(plan: renderPlan, state: request.state, background: backgroundSpec,
+                                       screenAsset: screenAsset, cameraAsset: cameraAsset,
+                                       cursorTimeline: cursorTimeline, transcript: transcript,
+                                       outputURL: videoURL, stageRange: stages.videoRange, progress: progress)
+            }
+        } else {
+            try await renderVideo(plan: renderPlan, state: request.state, background: backgroundSpec,
+                                   screenAsset: screenAsset, cameraAsset: cameraAsset, cursorTimeline: cursorTimeline,
+                                   transcript: transcript,
+                                   outputURL: videoURL, stageRange: stages.videoRange, progress: progress)
+        }
 
         guard let audioRange = stages.audioRange, let muxRange = stages.muxRange else {
             try Task.checkCancellation()
@@ -89,6 +107,55 @@ public final class Exporter {
     }
 
     // MARK: - Stages
+
+    private static func canPassThroughVideo(state: EditState, manifest: ProjectManifest,
+                                            cameraAsset: AVAsset?, cursorTimeline: CursorTimeline,
+                                            screenLeadIn: Double) -> Bool {
+        guard !manifest.isCameraOnly, cameraAsset == nil,
+              abs(screenLeadIn) < 0.001,
+              state.zoomRegions.isEmpty, state.videoPadding == 0, state.videoBorderRadius == 0,
+              state.captionsEnabled != true,
+              state.segments.count == 1,
+              state.segments[0].start == 0,
+              abs(state.segments[0].end - manifest.durationSeconds) < 0.001,
+              state.segments[0].speed == 1,
+              !CursorLayerLogic.effective(state.cursorLayer).enabled || cursorTimeline.events.isEmpty else {
+            return false
+        }
+        return true
+    }
+
+    /// Copy already encoded screen samples for plain cuts. AVFoundation only rewrites
+    /// the container; visual effects and speed changes still use the frame renderer.
+    private func passThroughVideo(segments: [EditSegment], leadIn: Double, asset: AVAsset, outputURL: URL,
+                                  stageRange: ClosedRange<Double>, progress: @escaping (Double) -> Void) async throws {
+        let composition = AVMutableComposition()
+        guard let source = try await asset.loadTracks(withMediaType: .video).first,
+              let destination = composition.addMutableTrack(withMediaType: .video,
+                                         preferredTrackID: kCMPersistentTrackID_Invalid) else {
+            throw RenderError.writerFailed("screen video track is missing")
+        }
+        destination.preferredTransform = try await source.load(.preferredTransform)
+        var position = CMTime.zero
+        for segment in segments {
+            let fileStart = max(0, segment.start + leadIn)
+            let fileEnd = max(fileStart, segment.end + leadIn)
+            let missingHead = max(0, fileStart - (segment.start + leadIn))
+            let range = CMTimeRange(start: CMTime(seconds: fileStart, preferredTimescale: 600),
+                                    duration: CMTime(seconds: fileEnd - fileStart, preferredTimescale: 600))
+            if range.duration > .zero {
+                try destination.insertTimeRange(range, of: source,
+                                                at: position + CMTime(seconds: missingHead, preferredTimescale: 600))
+            }
+            position = position + CMTime(seconds: segment.end - segment.start, preferredTimescale: 600)
+        }
+        guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else {
+            throw RenderError.writerFailed("could not create passthrough export session")
+        }
+        progress(ProgressMap.stage(0, into: stageRange))
+        try await session.exportCompatible(to: outputURL, as: .mp4)
+        progress(ProgressMap.stage(1, into: stageRange))
+    }
 
     private func renderVideo(plan: RenderPlan, state: EditState, background: BackgroundSpec,
                               screenAsset: AVAsset, cameraAsset: AVAsset?, cursorTimeline: CursorTimeline,

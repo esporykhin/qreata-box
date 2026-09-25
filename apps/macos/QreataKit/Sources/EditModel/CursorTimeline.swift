@@ -19,10 +19,24 @@ public struct CursorEvent: Codable, Equatable {
 }
 
 public struct CursorTimeline: Codable, Equatable {
-    public var events: [CursorEvent]
+    public private(set) var events: [CursorEvent]
 
     public init(events: [CursorEvent]) {
-        self.events = events
+        // Recording is chronological, but imported/older timelines need the same
+        // invariant for the binary searches below. Preserve order at equal times.
+        self.events = events.enumerated()
+            .filter { $0.element.t.isFinite }
+            .sorted { lhs, rhs in
+                lhs.element.t == rhs.element.t ? lhs.offset < rhs.offset : lhs.element.t < rhs.element.t
+            }
+            .map(\.element)
+    }
+
+    private enum CodingKeys: String, CodingKey { case events }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(events: try values.decode([CursorEvent].self, forKey: .events))
     }
 
     /// Whether this recording contains an actual mouse-down event. Movement samples are
@@ -36,19 +50,38 @@ public struct CursorTimeline: Codable, Equatable {
     /// Linear interpolation between neighboring positional events (move/down/up).
     /// Clamps to the first/last positional event outside the recorded range.
     public func position(at t: Double) -> (x: Double, y: Double)? {
-        let positional = events.filter { $0.type != .key }
-        guard let first = positional.first, let last = positional.last else { return nil }
-        if t <= first.t { return (first.x, first.y) }
-        if t >= last.t { return (last.x, last.y) }
-        guard let nextIndex = positional.firstIndex(where: { $0.t >= t }), nextIndex > 0 else {
-            return (last.x, last.y)
-        }
-        return Self.interpolate(between: positional[nextIndex - 1], and: positional[nextIndex], at: t)
+        guard t.isFinite else { return nil }
+        let boundary = firstEventIndex(atOrAfter: t)
+        var previous = boundary - 1
+        while previous >= 0, events[previous].type == .key { previous -= 1 }
+        var next = boundary
+        while next < events.count, events[next].type == .key { next += 1 }
+        if previous < 0, next < events.count { return (events[next].x, events[next].y) }
+        if next >= events.count, previous >= 0 { return (events[previous].x, events[previous].y) }
+        guard previous >= 0, next < events.count else { return nil }
+        return Self.interpolate(between: events[previous], and: events[next], at: t)
     }
 
     /// `down` events within `range`, inclusive of both endpoints.
     public func clicks(in range: TimeRange) -> [CursorEvent] {
-        events.filter { $0.type == .down && $0.t >= range.start && $0.t <= range.end }
+        guard range.start.isFinite, range.end.isFinite, range.end >= range.start else { return [] }
+        var index = firstEventIndex(atOrAfter: range.start)
+        var result: [CursorEvent] = []
+        while index < events.count, events[index].t <= range.end {
+            if events[index].type == .down { result.append(events[index]) }
+            index += 1
+        }
+        return result
+    }
+
+    private func firstEventIndex(atOrAfter time: Double) -> Int {
+        var lower = 0
+        var upper = events.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if events[middle].t < time { lower = middle + 1 } else { upper = middle }
+        }
+        return lower
     }
 
     /// Visible click rings for a single source-time instant. This is intentionally the

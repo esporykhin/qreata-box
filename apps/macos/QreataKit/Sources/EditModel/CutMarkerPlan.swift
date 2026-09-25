@@ -43,7 +43,7 @@ public enum CutMarkerPlan {
 
         var editedCursor: Double = 0
         for (index, segment) in segments.enumerated() {
-            editedCursor += segment.end - segment.start
+            editedCursor += segment.editedDuration
             guard index < segments.count - 1 else { continue }
             let next = segments[index + 1]
             let gap = next.start - segment.end

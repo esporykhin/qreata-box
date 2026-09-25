@@ -141,11 +141,7 @@ public struct TimelineView: View {
 
     private func deleteSelectedSegment() {
         guard let id = selectedSegmentID else { return }
-        let wasPlaying = player.isPlaying
-        if wasPlaying { player.pause() }
         viewModel.deleteSegment(id: id)
-        player.seek(toEdited: min(viewModel.playheadEdited, viewModel.editedDuration))
-        if wasPlaying { player.play() }
         selectedSegmentID = nil
     }
 

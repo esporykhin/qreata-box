@@ -42,9 +42,25 @@ public enum LayoutMath {
         let minDim = min(width, height)
 
         let inset = CGFloat(state.videoPadding) / 100 * minDim * 0.25
-        let videoRect = CGRect(x: inset, y: inset,
+        let available = CGRect(x: inset, y: inset,
                                 width: max(0, width - 2 * inset),
                                 height: max(0, height - 2 * inset))
+
+        var videoRect = aspectFit(aspect: width / max(1, height), in: available)
+        var columnCameraRect: CGRect?
+        let cameraOverride = state.cameraLayer.flatMap { CameraLayerLogic.override(atSource: t, in: $0) }
+        let effectiveLayout = cameraOverride?.layout ?? state.cameraLayer?.layout ?? .overlay
+        let effectiveColumnWidth = cameraOverride?.columnWidth ?? state.cameraLayer?.columnWidth ?? 25
+        if let camera = state.cameraLayer, camera.enabled, effectiveLayout != .overlay {
+            let gap = minDim * 0.025
+            let cameraWidth = max(0, available.width - gap) * CGFloat(min(45, max(20, effectiveColumnWidth))) / 100
+            let screenWidth = max(0, available.width - gap - cameraWidth)
+            let screenX = effectiveLayout == .left ? available.minX + cameraWidth + gap : available.minX
+            let slot = CGRect(x: screenX, y: available.minY, width: screenWidth, height: available.height)
+            videoRect = aspectFit(aspect: width / max(1, height), in: slot)
+            let cameraX = effectiveLayout == .left ? available.minX : videoRect.maxX + gap
+            columnCameraRect = CGRect(x: cameraX, y: videoRect.minY, width: cameraWidth, height: videoRect.height)
+        }
 
         // This must remain proportional because the same geometry drives a point-sized
         // editor preview and pixel-sized 720p/1080p/4K exports. The two previous mappings
@@ -60,7 +76,9 @@ public enum LayoutMath {
         let zoomOffset = Self.zoomOffset(scale: zoomScale, focusX: CGFloat(transform.focusX),
                                           focusY: CGFloat(transform.focusY), videoRect: videoRect)
 
-        let bubble = Self.bubble(atSource: t, layer: state.cameraLayer, frameWidth: width, frameHeight: height)
+        var bubble = Self.bubble(atSource: t, layer: state.cameraLayer, frameWidth: width, frameHeight: height)
+
+        if let columnCameraRect, bubble != nil { bubble = (columnCameraRect, .rounded) }
 
         return FrameLayout(videoRect: videoRect, cornerRadius: cornerRadius,
                             zoomScale: zoomScale, zoomOffset: zoomOffset,
@@ -83,17 +101,26 @@ public enum LayoutMath {
     private static func bubble(atSource t: Double, layer: CameraLayer?,
                                 frameWidth: CGFloat, frameHeight: CGFloat) -> (rect: CGRect, shape: CameraShape)? {
         guard let layer, CameraLayerLogic.isVisible(layer, atSource: t) else { return nil }
+        let override = CameraLayerLogic.override(atSource: t, in: layer)
 
         let minDim = min(frameWidth, frameHeight)
-        let size = CGFloat(layer.size) / 100 * minDim
-        let half = size / 2
-
-        let rawCenterX = CGFloat(layer.x) / 100 * frameWidth
-        let rawCenterY = CGFloat(layer.y) / 100 * frameHeight
-        let centerX = min(frameWidth - half, max(half, rawCenterX))
-        let centerY = min(frameHeight - half, max(half, rawCenterY))
-
-        let rect = CGRect(x: centerX - half, y: centerY - half, width: size, height: size)
-        return (rect, layer.shape)
+        let size = CGFloat(override?.size ?? layer.size) / 100 * minDim
+        let aspectRatio = override?.aspectRatio ?? layer.aspectRatio
+        let aspect = layer.shape == .circle ? 1 : CGFloat(min(2, max(0.5, aspectRatio)))
+        let bubbleWidth = size * min(1, aspect)
+        let bubbleHeight = size / max(1, aspect)
+        let rawCenterX = CGFloat(override?.x ?? layer.x) / 100 * frameWidth
+        let rawCenterY = CGFloat(override?.y ?? layer.y) / 100 * frameHeight
+        let centerX = min(frameWidth - bubbleWidth / 2, max(bubbleWidth / 2, rawCenterX))
+        let centerY = min(frameHeight - bubbleHeight / 2, max(bubbleHeight / 2, rawCenterY))
+        let rect = CGRect(x: centerX - bubbleWidth / 2, y: centerY - bubbleHeight / 2,
+                          width: bubbleWidth, height: bubbleHeight)
+        return (rect, override?.layout == .overlay || override == nil ? layer.shape : .rounded)
     }
+    private static func aspectFit(aspect: CGFloat, in rect: CGRect) -> CGRect {
+        let width = min(rect.width, rect.height * aspect)
+        let height = width / max(0.001, aspect)
+        return CGRect(x: rect.midX - width / 2, y: rect.midY - height / 2, width: width, height: height)
+    }
+
 }

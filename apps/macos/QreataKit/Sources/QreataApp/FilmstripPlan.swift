@@ -61,8 +61,9 @@ public enum FilmstripPlan {
         var editedCursor: Double = 0
         return segments.map { segment in
             let segLength = segment.end - segment.start
+            let editedLength = segment.editedDuration
             let editedSegStart = editedCursor
-            editedCursor += max(segLength, 0)
+            editedCursor += max(editedLength, 0)
 
             guard let rect = rectsByID[segment.id], rect.width > 0, segLength > 0 else {
                 return SegmentStrip(segmentID: segment.id, thumbnails: [])
@@ -78,7 +79,7 @@ public enum FilmstripPlan {
 
                 let sampleX = slotX + slotWidth / 2
                 let editedTime = geometry.editedTime(forX: sampleX)
-                let fraction = min(max((editedTime - editedSegStart) / segLength, 0), 1)
+                let fraction = min(max((editedTime - editedSegStart) / editedLength, 0), 1)
                 let sourceTime = segment.start + fraction * segLength
                 let fileTime = max(0, sourceTime + leadIn)
                 thumbs.append(Thumbnail(x: slotX, width: slotWidth, fileTime: fileTime))
