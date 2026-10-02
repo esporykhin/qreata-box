@@ -3,6 +3,7 @@ import MediaEffects
 import Foundation
 import ScreenCaptureKit
 import AVFoundation
+import VideoToolbox
 import QuartzCore
 import os
 
@@ -99,7 +100,7 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     private let captureSourceFactory: ScreenCaptureSourceFactory
     private let configuration: RecordingConfiguration
     private let dimensions: Dimensions
-    private let outputQueue = DispatchQueue(label: "recorder.screen.output")
+    private let outputQueue = DispatchQueue(label: "recorder.screen.output", qos: .userInitiated)
     private let outputQueueKey = DispatchSpecificKey<UInt8>()
 
     private var stream: SCStream?
@@ -1283,8 +1284,16 @@ private func makeVideoSettings(dimensions: Dimensions, videoBitrate: Int) -> [St
         AVVideoCodecKey: AVVideoCodecType.h264,
         AVVideoWidthKey: dimensions.width,
         AVVideoHeightKey: dimensions.height,
+        // A software fallback at 2160p can starve the capture queues. Fail explicitly
+        // if the hardware encoder is unavailable instead of overloading the machine.
+        AVVideoEncoderSpecificationKey: [
+            kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder as String: true,
+            kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder as String: dimensions.height >= 2160
+        ],
         AVVideoCompressionPropertiesKey: [
-            AVVideoAverageBitRateKey: videoBitrate
+            AVVideoAverageBitRateKey: videoBitrate,
+            // Live rolling chunks should not retain reference frames for reordering.
+            AVVideoAllowFrameReorderingKey: false
         ]
     ]
 }

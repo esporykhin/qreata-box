@@ -44,7 +44,7 @@ public final class MicTrackRecorderLive: NSObject, TrackRecorder,
     private let deviceID: String?
     private let session = AVCaptureSession()
     private let sessionQueue = DispatchQueue(label: "recorder.microphone.session")
-    private let outputQueue = DispatchQueue(label: "recorder.microphone.rollingWriter")
+    private let outputQueue = DispatchQueue(label: "recorder.microphone.rollingWriter", qos: .userInitiated)
     private let audioOutput = AVCaptureAudioDataOutput()
     private let stateLock = NSLock()
     private let reporterLock = NSLock()

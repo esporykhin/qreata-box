@@ -428,6 +428,13 @@ public final class RecordingSession {
     /// passed in here (no second AVAsset round-trip). Best-effort: never throws, so a
     /// logging failure can never turn a successful recording into a failed `stop()`.
     private func logSyncCheckVerdict(manifest: ProjectManifest, fileDurations: [String: Double?]) {
+        // The legacy filenames refer only to the first five-second chunk. Comparing
+        // them with the entire session duration produces a false DESYNC on every
+        // rolling recording. Full verification belongs to the chunk-aware checker.
+        if manifest.mediaTracks?.contains(where: { !$0.chunks.isEmpty }) == true {
+            FileLog.log("RecordingSession.stop: rolling media saved; full sync verdict requires chunk-aware verification")
+            return
+        }
         let rows = SyncCheck.rows(manifest: manifest, fileDurations: fileDurations)
         for row in rows {
             FileLog.log("RecordingSession.stop: sync-check \(row.verdictLine)")

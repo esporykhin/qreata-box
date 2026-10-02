@@ -3,6 +3,33 @@ import XCTest
 @testable import Transcription
 
 final class FillerWordDetectorTests: XCTestCase {
+    func testEnglishHesitationsAreDetectedWithoutMatchingOrdinaryWords() {
+        let result = analyze([segment(1, 1.3, "Um..."), segment(2, 2.4, "u-h, ummm"),
+                              segment(3, 4, "summer human umbrella")])
+        XCTAssertEqual(result.candidates.map(\.matchedText), ["um", "u-h", "ummm"])
+        XCTAssertTrue(result.candidates.allSatisfy { $0.confidence == .high })
+        XCTAssertEqual(result.deletionRanges.count, 2)
+        XCTAssertTrue(result.candidates.allSatisfy { $0.reason.contains("hesitation") })
+    }
+
+    func testEnglishContextualFillersNeverAutomaticallyDeleteMeaningfulSpeech() {
+        let result = analyze([segment(0, 1, "I like this"),
+                              segment(1, 2, "You know how it works"),
+                              segment(2, 3, "I mean well"),
+                              segment(3, 4, "kind of actually basically")])
+        XCTAssertEqual(result.candidates.map(\.matchedText),
+                       ["like", "you know", "i mean", "well", "kind of", "actually", "basically"])
+        XCTAssertTrue(result.candidates.allSatisfy { $0.confidence == .review })
+        XCTAssertTrue(result.deletionRanges.isEmpty)
+    }
+
+    func testEmbeddedEnglishHesitationRequiresReview() {
+        let result = analyze([segment(0, 1, "This, uh, works")])
+        XCTAssertEqual(result.candidates.first?.matchedText, "uh")
+        XCTAssertEqual(result.candidates.first?.confidence, .review)
+        XCTAssertTrue(result.deletionRanges.isEmpty)
+    }
+
     func testStandaloneHesitationsProduceHighConfidenceDeletionRanges() {
         let result = analyze([
             segment(1, 1.3, "Эээ..."),

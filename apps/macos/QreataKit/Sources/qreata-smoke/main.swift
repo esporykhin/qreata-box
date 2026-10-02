@@ -94,6 +94,33 @@ func formatBytes(_ bytes: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
 }
 
+/// Aggregate writer loss without printing from the media callback on every sample.
+final class SmokeCaptureHealth: @unchecked Sendable {
+    private let lock = NSLock()
+    private var samples: [CaptureTrack: Int64] = [:]
+    private var drops: [CaptureTrack: Int64] = [:]
+
+    func receive(_ event: CaptureHealthEvent) {
+        lock.lock()
+        defer { lock.unlock() }
+        switch event {
+        case .sample(let track, _): samples[track, default: 0] += 1
+        case .dropped(let track, let count): drops[track, default: 0] += count
+        default: break
+        }
+    }
+
+    func printSummary() {
+        lock.lock()
+        let counts = samples
+        let losses = drops
+        lock.unlock()
+        for track in CaptureTrack.allCases {
+            print("Capture health: \(track.rawValue) samples=\(counts[track, default: 0]) dropped=\(losses[track, default: 0])")
+        }
+    }
+}
+
 // MARK: - record
 
 /// Blocks the calling (main) thread while still servicing the run loop, so AppKit sources
@@ -172,6 +199,10 @@ func runRecord(_ args: [String]) async throws {
     let screen = ScreenTrackRecorderLive(display: display, configuration: configuration, dimensions: dimensions)
     let cameraRecorder = options.camera ? CameraTrackRecorderLive() : nil
     let micRecorder = options.mic ? MicTrackRecorderLive() : nil
+    let health = SmokeCaptureHealth()
+    screen.setHealthReporter { health.receive($0) }
+    cameraRecorder?.setHealthReporter { health.receive($0) }
+    micRecorder?.setHealthReporter { health.receive($0) }
     let tracks = RecordingTracks(screen: screen, camera: cameraRecorder, mic: micRecorder)
     let store = ProjectStore()
     let session = RecordingSession(store: store, tracks: tracks, configuration: configuration)
@@ -210,6 +241,7 @@ func runRecord(_ args: [String]) async throws {
     if moveEventCount == 0 {
         print("Notice: move polling was active for the whole recording but captured no events — likely a real bug")
     }
+    health.printSummary()
     try printSummary(at: resultURL)
 }
 

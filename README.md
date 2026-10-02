@@ -43,6 +43,8 @@ scripts/               documentation tooling
 
 ## Product documentation
 
+- [Editor instructions](docs/macos-editor-guide.md) — segment rerecording and filler-word review.
+
 - [Roadmap and implementation checklist](docs/MACOS_PRODUCT_ROADMAP_RU.md) — canonical
   status of completed, partial and planned macOS features.
 - [macOS screen recorder user research](docs/research/MACOS_SCREEN_RECORDER_USER_RESEARCH_RU.md) —

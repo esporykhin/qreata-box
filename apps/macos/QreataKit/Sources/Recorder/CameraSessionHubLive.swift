@@ -49,7 +49,7 @@ public final class CameraSessionHubLive {
     private let sessionQueue = DispatchQueue(label: "recorder.camera.hub.session")
     private let videoDataOutput = AVCaptureVideoDataOutput()
     private let frameDelegate = CameraHubFrameDelegate()
-    private let frameQueue = DispatchQueue(label: "recorder.camera.hub.videoData")
+    private let frameQueue = DispatchQueue(label: "recorder.camera.hub.videoData", qos: .userInitiated)
 
     private var currentInput: AVCaptureDeviceInput?
     private var currentDeviceID: String?

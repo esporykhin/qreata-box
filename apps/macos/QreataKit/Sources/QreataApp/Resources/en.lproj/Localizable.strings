@@ -454,7 +454,7 @@
 "transport.deleteHint.all" = "Remove this range from all tracks";
 "transport.deleteHint.screen" = "Remove the segment with its audio and close the gap";
 "transport.deleteHint.microphone" = "Silence voice in this range; keep video";
-"transport.replaceVideo" = "Re-record video · keep audio";
+"transport.replaceVideo" = "Rerecord video · keep audio";
 "transport.recordVoice" = "Record voiceover · keep video";
 "transport.removeVoice" = "Remove voice in selection";
 "transport.fragmentActions" = "Segment";

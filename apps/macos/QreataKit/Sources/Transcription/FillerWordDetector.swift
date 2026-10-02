@@ -6,8 +6,7 @@ public enum FillerWordConfidence: String, Codable, Equatable {
     case review
 }
 
-/// A possible filler word tied to an ASR segment. `range` is the whole segment because
-/// the current transcript format has no word-level timestamps.
+/// A possible filler word tied to an ASR segment, using word timestamps when available.
 public struct FillerWordCandidate: Codable, Equatable {
     public let segmentIndex: Int
     public let range: TimeRange
@@ -41,7 +40,7 @@ public struct FillerWordAnalysis: Codable, Equatable {
     }
 }
 
-/// Finds Russian filler words without trying to infer word-level timing from a segment.
+/// Finds Russian and English filler words using exact tokens and available word timings.
 /// Only unambiguous vocal hesitations in a short, otherwise-empty segment are automatic.
 public struct FillerWordDetector {
     public struct Configuration: Equatable {
@@ -187,7 +186,7 @@ public struct FillerWordDetector {
     /// Splitting on every non-letter (rather than substring matching) prevents matches
     /// inside ordinary words such as "этаж", "типаж", and "кабы".
     private func tokenize(_ text: String) -> [String] {
-        let locale = Locale(identifier: "ru_RU")
+        let locale = Locale(identifier: "en_US_POSIX")
         let normalized = text.lowercased(with: locale).map { character in
             character.isLetter || character == "-" ? character : " "
         }
@@ -214,7 +213,8 @@ public struct FillerWordDetector {
     private func contextualPhrase(at index: Int, in tokens: [String]) -> Match? {
         guard index + 1 < tokens.count else { return nil }
         let phrase = "\(tokens[index]) \(tokens[index + 1])"
-        guard ["как бы", "в общем", "это самое", "так сказать", "по сути"].contains(phrase) else {
+        guard ["как бы", "в общем", "это самое", "так сказать", "по сути",
+               "you know", "i mean", "sort of", "kind of"].contains(phrase) else {
             return nil
         }
         return Match(text: phrase, kind: .contextualPhrase, tokenCount: 2, startTokenIndex: index)
@@ -224,7 +224,8 @@ public struct FillerWordDetector {
         if isHesitation(token) {
             return Match(text: token, kind: .hesitation, tokenCount: 1, startTokenIndex: index)
         }
-        guard ["ну", "типа", "вот", "короче", "собственно", "значит"].contains(token) else {
+        guard ["ну", "типа", "вот", "короче", "собственно", "значит",
+               "like", "well", "actually", "basically", "literally", "so"].contains(token) else {
             return nil
         }
         return Match(text: token, kind: .contextualWord, tokenCount: 1, startTokenIndex: index)
@@ -236,6 +237,15 @@ public struct FillerWordDetector {
         return isRepeated(letters, character: "э", minimumCount: 1)
             || ["эм", "эмм"].contains(letters)
             || isRepeated(letters, character: "м", minimumCount: 2)
+            || isEnglishHesitation(letters)
+    }
+
+    private func isEnglishHesitation(_ token: String) -> Bool {
+        // Only um/uh and their elongated spellings. Never substring-match normal words.
+        guard token.first == "u" else { return false }
+        let tail = String(token.drop(while: { $0 == "u" }))
+        return isRepeated(tail, character: "m", minimumCount: 1)
+            || isRepeated(tail, character: "h", minimumCount: 1)
     }
 
     private func isRepeated(_ text: String, character: Character, minimumCount: Int) -> Bool {
@@ -243,6 +253,14 @@ public struct FillerWordDetector {
     }
 
     private func reason(for match: Match, confidence: FillerWordConfidence) -> String {
+        if match.text.unicodeScalars.allSatisfy({ $0.value < 128 }) {
+            if match.kind.isHesitation {
+                return confidence == .high
+                    ? "This short segment contains only a vocal hesitation"
+                    : "A vocal hesitation was found inside a spoken segment; review before removing"
+            }
+            return "“\(match.text)” may carry meaning in this sentence; review before removing"
+        }
         guard !match.kind.isHesitation else { return hesitationReason(confidence) }
         let subject = match.kind == .contextualWord ? "Слово" : "Выражение"
         return "\(subject) «\(match.text)» может быть смысловой частью фразы и требует проверки"

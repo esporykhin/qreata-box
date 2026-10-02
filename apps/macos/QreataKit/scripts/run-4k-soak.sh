@@ -102,6 +102,8 @@ max_rss="$(awk -F '\t' 'NR > 1 && $3 > max {max=$3} END {print max+0}' "$SAMPLES
 min_disk="$(awk -F '\t' 'NR > 1 {if (!min || $4 < min) min=$4} END {print min+0}' "$SAMPLES")"
 drop_lines="$(rg -i 'dropped|stall|restart|recovery|warning|failed' "$RUN_LOG" "$OUT_DIR/runtime-qreata.log" 2>/dev/null | wc -l | tr -d ' ' || true)"
 
+CAPTURE_FAILURES="$(rg -i 'handleStreamDeathMidRecording|restart failed|end WARNING|stream.*stalled' "$RUN_LOG" "$OUT_DIR/runtime-qreata.log" 2>/dev/null | wc -l | tr -d ' ' || true)"
+
 VALIDATE_CODE=2
 SYNC_CODE=2
 if [[ -n "$PROJECT_PATH" && -d "$PROJECT_PATH" ]]; then
@@ -116,8 +118,17 @@ if [[ -n "$PROJECT_PATH" && -d "$PROJECT_PATH" ]]; then
     SYNC_CODE=$?
   fi
 fi
+# Wall time includes permission prompts, startup and finalization. Accept only the
+# actual recorded duration and dimensions reported from the saved manifest.
+MEDIA_DURATION="$(awk '/^Manifest:/ {gsub(/s$/, "", $6); print $6}' "$RUN_LOG" | tail -1)"
+MEDIA_DIMENSIONS="$(awk '/^Manifest:/ {print $2}' "$RUN_LOG" | tail -1)"
+PROFILE_CODE=1
+if awk -v duration="$MEDIA_DURATION" -v requested="$DURATION" -v dimensions="$MEDIA_DIMENSIONS" \
+  'BEGIN {exit !(duration != "" && duration + 0.1 >= requested && dimensions ~ /^[0-9]+x2160$/)}'; then
+  PROFILE_CODE=0
+fi
 FINAL_CODE=0
-if [[ "$EXIT_CODE" -ne 0 || "$VALIDATE_CODE" -ne 0 || "$SYNC_CODE" -ne 0 || -z "$PROJECT_PATH" || "$ACTUAL_DURATION" -lt "$DURATION" ]]; then
+if [[ "$EXIT_CODE" -ne 0 || "$VALIDATE_CODE" -ne 0 || "$SYNC_CODE" -ne 0 || -z "$PROJECT_PATH" || "$PROFILE_CODE" -ne 0 || "$CAPTURE_FAILURES" -gt 0 ]]; then
   FINAL_CODE=1
 fi
 
@@ -127,6 +138,8 @@ fi
   echo "- Started: $(date -r "$START_EPOCH" '+%Y-%m-%d %H:%M:%S %z')"
   echo "- Requested duration: ${DURATION}s"
   echo "- Observed wall duration: ${ACTUAL_DURATION}s"
+  echo "- Recorded media duration: ${MEDIA_DURATION:-unknown}s"
+  echo "- Recorded dimensions: ${MEDIA_DIMENSIONS:-unknown}"
   echo "- Recorder exit code: ${EXIT_CODE}"
   echo "- validate exit code: ${VALIDATE_CODE}"
   echo "- sync-check exit code: ${SYNC_CODE}"
@@ -134,6 +147,7 @@ fi
   echo "- Max recorder RSS: ${max_rss} bytes"
   echo "- Minimum free disk: ${min_disk} bytes"
   echo "- Diagnostic/recovery lines: ${drop_lines}"
+  echo "- Capture failure/restart lines: ${CAPTURE_FAILURES}"
   echo
   echo "## Acceptance"
   if [[ "$FINAL_CODE" -eq 0 ]]; then
