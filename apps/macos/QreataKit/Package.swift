@@ -26,8 +26,9 @@ let package = Package(
     ],
     targets: [
         .target(name: "EditModel"),
-        .target(name: "Recorder", dependencies: ["EditModel", "Transcription"]),
-        .target(name: "RenderEngine", dependencies: ["EditModel", "Transcription"]),
+        .target(name: "MediaEffects", dependencies: ["EditModel"]),
+        .target(name: "Recorder", dependencies: ["EditModel", "Transcription", "MediaEffects"]),
+        .target(name: "RenderEngine", dependencies: ["EditModel", "Transcription", "MediaEffects"]),
         .target(name: "Transcription", dependencies: [
             "EditModel",
             .product(name: "WhisperKit", package: "WhisperKit")
@@ -43,11 +44,12 @@ let package = Package(
         .target(name: "Licensing"),
         .target(name: "CloudUpload"),
         .executableTarget(name: "QreataApp", dependencies: [
-            "EditModel", "Recorder", "RenderEngine", "Transcription", "Licensing", "CloudUpload",
+            "EditModel", "Recorder", "RenderEngine", "Transcription", "Licensing", "CloudUpload", "MediaEffects",
             .product(name: "Sparkle", package: "Sparkle")
         ], resources: [.process("Resources")],
            linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]),
         .executableTarget(name: "qreata-license", dependencies: ["Licensing"]),
+        .testTarget(name: "MediaEffectsTests", dependencies: ["MediaEffects", "EditModel"]),
         .testTarget(name: "EditModelTests", dependencies: ["EditModel"]),
         .testTarget(name: "RecorderTests", dependencies: ["Recorder", "EditModel"]),
         .testTarget(name: "RenderEngineTests", dependencies: ["RenderEngine", "EditModel"]),

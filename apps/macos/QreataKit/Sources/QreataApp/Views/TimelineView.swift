@@ -31,6 +31,7 @@ public struct TimelineView: View {
     @Binding var selectedSegmentID: String?
     /// Shift-dragged Replace Take interval in edited timeline time.
     @Binding var selectedReplaceRange: TimeRange?
+    @Binding var selectedTrack: EditorTrackSelection
     /// Timeline zoom factor (1–4), owned by `EditorWindowView` and driven by the
     /// transport row's zoom slider — multiplies `TimelineGeometry`'s width so tracks can
     /// scroll past the visible viewport instead of always fitting it exactly.
@@ -66,6 +67,7 @@ public struct TimelineView: View {
                 micSampleReader: MicSampleReaderLive,
                 selectedSegmentID: Binding<String?>,
                 selectedReplaceRange: Binding<TimeRange?> = .constant(nil),
+                selectedTrack: Binding<EditorTrackSelection> = .constant(.all),
                 timelineScale: Binding<CGFloat>) {
         self.viewModel = viewModel
         self.player = player
@@ -73,6 +75,7 @@ public struct TimelineView: View {
         self.micSampleReader = micSampleReader
         _selectedSegmentID = selectedSegmentID
         _selectedReplaceRange = selectedReplaceRange
+        _selectedTrack = selectedTrack
         _timelineScale = timelineScale
     }
 
@@ -134,23 +137,33 @@ public struct TimelineView: View {
     // MARK: - Selection helpers (used by `hiddenShortcuts`; the visible split/delete
     // buttons now live in the transport row, `TransportBar`)
 
-    private var canDeleteSelectedSegment: Bool {
-        guard let id = selectedSegmentID else { return false }
-        return viewModel.state.segments.count > 1 && viewModel.state.segments.contains { $0.id == id }
+    private var selectedSourceRange: TimeRange? {
+        if let selectedReplaceRange {
+            return ReplaceTakeSelectionResolver.resolve(editedRange: selectedReplaceRange,
+                segments: viewModel.state.segments, minimumDuration: 0)?.sourceRange
+        }
+        return viewModel.state.segments.first { $0.id == selectedSegmentID }
+            .map { TimeRange(start: $0.start, end: $0.end) }
     }
 
+    private var canDeleteSelectedSegment: Bool { selectedSourceRange != nil }
+
     private func deleteSelectedSegment() {
-        guard let id = selectedSegmentID else { return }
-        viewModel.deleteSegment(id: id)
-        selectedSegmentID = nil
+        player.pause()
+        if viewModel.deleteTimelineSelection(track: selectedTrack, segmentID: selectedSegmentID,
+                                              editedRange: selectedReplaceRange), selectedTrack != .microphone {
+            selectedSegmentID = nil
+            selectedReplaceRange = nil
+        }
     }
+
 
     // MARK: - Tracks (ruler + waveform lane + segment lane + word-token lane + zoom lane + playhead)
 
     /// Whether `WaveformLane` should be mounted at all — only when the project actually
     /// has a mic track (no track, nothing to show a waveform for).
     private var hasMicTrack: Bool {
-        viewModel.manifest.micFile != nil || viewModel.manifest.hasChunkTimeline(for: .microphone)
+        viewModel.microphonePlaybackURL != nil || viewModel.manifest.micFile != nil || viewModel.manifest.hasChunkTimeline(for: .microphone)
     }
 
     /// Whether `WordTokenLane` should be mounted — only once transcription has actually
@@ -180,6 +193,7 @@ public struct TimelineView: View {
         height += Self.rowSpacing + SegmentLane.trackHeight
         if doneTranscript != nil { height += Self.rowSpacing + WordTokenLane.height }
         height += Self.rowSpacing + ZoomLane.badgeHeight
+        if showPrivacyLane { height += Self.rowSpacing + PrivacyLane.height(count: viewModel.state.privacyRegions?.count ?? 0) }
         return height
     }
 
@@ -225,6 +239,11 @@ public struct TimelineView: View {
                 showZoomLane.toggle()
             }
             .frame(height: ZoomLane.badgeHeight)
+            if showPrivacyLane {
+                timelineTrackLabel(QreataL10n.tr("privacy.title"), icon: "pencil") {
+                    player.pause(); viewModel.showPrivacyEditor = true
+                }.frame(height: PrivacyLane.height(count: viewModel.state.privacyRegions?.count ?? 0))
+            }
         }
     }
 
@@ -272,11 +291,23 @@ public struct TimelineView: View {
                     if showMicrophoneLane {
                         WaveformLane(viewModel: viewModel, player: player, geometry: geometry,
                                     micURL: micURL, sampleReader: micSampleReader)
+                            .contentShape(Rectangle())
+                            .gesture(audioSelectionGesture(geometry: geometry))
+                            .overlay(alignment: .leading) {
+                                if selectedTrack == .microphone, let source = selectedSourceRange {
+                                    let start = Timeline.editedTime(forSource: source.start, in: viewModel.state.segments)
+                                    let end = Timeline.editedTime(forSource: source.end, in: viewModel.state.segments)
+                                    RoundedRectangle(cornerRadius: 4).fill(Theme.accent.opacity(0.12))
+                                        .overlay { RoundedRectangle(cornerRadius: 4).stroke(Theme.accent, lineWidth: 1) }
+                                        .frame(width: max(1, geometry.x(forEdited: end) - geometry.x(forEdited: start)))
+                                        .offset(x: geometry.x(forEdited: start)).allowsHitTesting(false)
+                                }
+                            }
                     } else {
                         Color.clear.frame(height: WaveformLane.height)
                     }
                 }
-                SegmentLane(viewModel: viewModel, player: player, geometry: geometry, selectedSegmentID: $selectedSegmentID)
+                SegmentLane(viewModel: viewModel, player: player, geometry: geometry, selectedSegmentID: $selectedSegmentID, selectedTrack: $selectedTrack, selectedReplaceRange: $selectedReplaceRange)
                 if let transcript = doneTranscript {
                     if showWordsLane {
                         WordTokenLane(viewModel: viewModel, player: player, geometry: geometry, transcript: transcript)
@@ -289,11 +320,18 @@ public struct TimelineView: View {
                 } else {
                     Color.clear.frame(height: ZoomLane.badgeHeight)
                 }
+                if showPrivacyLane {
+                    PrivacyLane(viewModel: viewModel, player: player, geometry: geometry)
+                }
             }
             playheadLine(geometry: geometry, totalHeight: totalHeight)
         }
         .frame(width: width, height: totalHeight, alignment: .topLeading)
         .coordinateSpace(name: Self.trackCoordinateSpace)
+    }
+
+    private var showPrivacyLane: Bool {
+        viewModel.showPrivacyEditor || !(viewModel.state.privacyRegions ?? []).isEmpty
     }
 
     @ViewBuilder
@@ -391,6 +429,23 @@ public struct TimelineView: View {
     /// duration of the drag (resuming afterwards) exactly like `ZoomLane.rulerSeekLayer`'s
     /// scrub mode. `minimumDistance: 0` so a plain click (no drag) still seeks via the
     /// single `onChanged` call it produces.
+    private func audioSelectionGesture(geometry: TimelineGeometry) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.trackCoordinateSpace))
+            .onChanged { value in
+                player.pause(); selectedTrack = .microphone
+                let start = geometry.editedTime(forX: value.startLocation.x)
+                let end = geometry.editedTime(forX: value.location.x)
+                selectedReplaceRange = TimeRange(start: min(start, end), end: max(start, end))
+            }
+            .onEnded { value in
+                let time = geometry.editedTime(forX: value.location.x)
+                if let range = selectedReplaceRange, range.end - range.start < Timeline.minSegmentLength {
+                    selectedReplaceRange = nil
+                    selectedSegmentID = Timeline.segment(atEdited: time, in: viewModel.state.segments)?.id
+                }
+            }
+    }
+
     private func rulerScrubGesture(geometry: TimelineGeometry) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.trackCoordinateSpace))
             .onChanged { value in

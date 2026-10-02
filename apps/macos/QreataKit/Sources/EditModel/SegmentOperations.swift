@@ -57,6 +57,7 @@ public enum SegmentOperations {
 
     private static func fragments(of segment: EditSegment, removing cuts: [TimeRange],
                                   newId: () -> String) -> [EditSegment] {
+        guard !intersecting(cuts, segment: segment).isEmpty else { return [segment] }
         var cursor = segment.start
         var intervals: [(Double, Double)] = []
 

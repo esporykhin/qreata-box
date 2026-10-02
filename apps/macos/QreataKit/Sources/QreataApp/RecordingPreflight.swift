@@ -80,6 +80,10 @@ enum RecordingPreflightEvaluator {
             + (configuration.captureMic ? [.microphone] : [])
         do {
             let estimate = try CaptureDiskSafety.preflight(destination: destination, tracks: tracks,
+                                                           policy: CaptureHealthPolicy(screenBitrate: configuration.videoBitrate,
+                                                               cameraBitrate: configuration.captureCamera ? 10_000_000 : nil,
+                                                               microphoneBitrate: configuration.captureMic ? RecordingConfiguration.audioBitrate : nil,
+                                                               systemAudioBitrate: RecordingConfiguration.audioBitrate),
                                                            availableBytes: availableBytes)
             items.append(.init(check: .diskSpace,
                                status: estimate.status == .unknown ? .warning : .ready,

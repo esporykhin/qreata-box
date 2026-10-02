@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreImage
 import EditModel
+import MediaEffects
 import Foundation
 import SwiftUI
 import Transcription
@@ -144,6 +145,8 @@ public enum RenderLoopLive {
                 let composeStart = profile ? CFAbsoluteTimeGetCurrent() : 0
                 var composed = FrameCompositor.compose(background: backgroundImage,
                                                          screenPixelBuffer: screenPixelBuffer,
+                                                         privacyRegions: state.privacyRegions ?? [],
+                                                         sourceTime: frame.sourceTime,
                                                          cameraPixelBuffer: cameraPixelBuffer,
                                                          cameraBackground: state.cameraLayer?.background,
                                                          cameraMask: cameraMask,
@@ -158,7 +161,7 @@ public enum RenderLoopLive {
                 // the system cursor visible would look like).
                 if let cursorArrowAsset {
                     composed = CursorOverlayRenderer.compose(over: composed, timeline: cursorTimeline,
-                                                              sourceTime: frame.sourceTime,
+                                                              sourceTime: state.screenImageTime(at: frame.sourceTime, fps: plan.fps),
                                                               arrowAsset: cursorArrowAsset,
                                                               clickHighlight: effectiveCursorLayer.clickHighlight,
                                                               size: effectiveCursorLayer.size,
@@ -168,6 +171,7 @@ public enum RenderLoopLive {
 
 
                 if state.captionsEnabled == true,
+                   !state.hasMicrophoneEdit(at: frame.sourceTime),
                    let transcript,
                    let cue = CaptionCue.at(frame.sourceTime, in: transcript) {
                     let overlay: CIImage
@@ -519,6 +523,7 @@ private enum FrameCompositor {
     /// component of `zoomOffset` (also computed in y-down space) is negated to match.
     static func compose(background: CIImage,
                          screenPixelBuffer: CVPixelBuffer?,
+                         privacyRegions: [PrivacyRegion], sourceTime: Double,
                          cameraPixelBuffer: CVPixelBuffer?,
                          cameraBackground: CameraBackgroundEffect?,
                          cameraMask: CIImage?,
@@ -534,7 +539,7 @@ private enum FrameCompositor {
         let ciZoomOffset = CGPoint(x: layout.zoomOffset.x, y: -layout.zoomOffset.y)
 
         if let screenPixelBuffer {
-            let screenImage = screenLayer(from: screenPixelBuffer, layout: layout,
+            let screenImage = screenLayer(from: screenPixelBuffer, privacyRegions: privacyRegions, sourceTime: sourceTime, layout: layout,
                                            ciVideoRect: ciVideoRect, ciZoomOffset: ciZoomOffset,
                                            fillFrame: primaryVideoFillsFrame,
                                            maskCache: &maskCache)
@@ -562,10 +567,10 @@ private enum FrameCompositor {
     /// space), applies the active zoom scale/offset (around the rect's center), crops back
     /// to `ciVideoRect` so a zoomed-in frame never spills past the padding, then rounds the
     /// corners.
-    private static func screenLayer(from pixelBuffer: CVPixelBuffer, layout: FrameLayout,
+    private static func screenLayer(from pixelBuffer: CVPixelBuffer, privacyRegions: [PrivacyRegion], sourceTime: Double, layout: FrameLayout,
                                      ciVideoRect: CGRect, ciZoomOffset: CGPoint, fillFrame: Bool,
                                      maskCache: inout MaskCache) -> CIImage {
-        var source = CIImage(cvPixelBuffer: pixelBuffer)
+        var source = PrivacyRenderer.image(CIImage(cvPixelBuffer: pixelBuffer), regions: privacyRegions, at: sourceTime)
         if !fillFrame, layout.zoomScale == 1, ciZoomOffset == .zero,
            layout.cornerRadius == 0, source.extent == ciVideoRect {
             return source

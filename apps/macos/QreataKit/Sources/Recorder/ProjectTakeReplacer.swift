@@ -91,6 +91,30 @@ public struct ProjectTakeReplacer {
                                  selected: selected, range: range)
     }
 
+    /// Record a new screen take while keeping the original sound and edited order.
+    public func replaceVideoOnly(sourceProjectURL: URL, to targetProjectURL: URL,
+                                 range: TimeRange) async throws -> URL {
+        let result = try await appender.appendDetails(sourceProjectURL: sourceProjectURL, to: targetProjectURL,
+            editStateTransform: { state, offset, duration in
+                guard range.end > range.start, duration >= range.end - range.start,
+                      state.segments.contains(where: { $0.start <= range.start && $0.end >= range.end }) else {
+                    throw ProjectTakeReplaceError.replacementTakeTooShort
+                }
+                var next = state
+                next.trackMediaEdits = (next.trackMediaEdits ?? []) + [
+                    TrackMediaEdit(role: .screen, range: range, sourceStart: offset)]
+                next.screenFreezeRanges = (next.screenFreezeRanges ?? []).flatMap { frozen -> [TimeRange] in
+                    guard frozen.start < range.end && frozen.end > range.start else { return [frozen] }
+                    var remaining: [TimeRange] = []
+                    if frozen.start < range.start { remaining.append(TimeRange(start: frozen.start, end: range.start)) }
+                    if frozen.end > range.end { remaining.append(TimeRange(start: range.end, end: frozen.end)) }
+                    return remaining
+                }
+                return next
+            })
+        return result.projectURL
+    }
+
     private func replace(sourceProjectURL: URL, to targetProjectURL: URL,
                          selected: EditSegment, range: TimeRange) async throws -> ReplacedProjectTake {
         // At a leading boundary the replacement inherits the existing stable id. In a

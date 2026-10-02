@@ -32,6 +32,113 @@ final class EditorViewModelTests: XCTestCase {
                                     now: { nowValue })
     }
 
+    func testPrivacyDragIsOneUndoStepAndDraftDoesNotPersist() throws {
+        let vm = try makeVM()
+        let region = PrivacyRegion(x: 0.2, y: 0.3, width: 0.4, height: 0.2, start: 2, end: 8)
+        vm.setPrivacyRegions([region])
+        var moved = region
+        for index in 1...20 {
+            moved.x = 0.2 + Double(index) / 100
+            vm.privacyDraft = moved
+        }
+        XCTAssertEqual(vm.state.privacyRegions, [region])
+        XCTAssertEqual(vm.previewPrivacyRegions, [moved])
+        vm.finishPrivacyDrag()
+        XCTAssertNil(vm.privacyDraft)
+        XCTAssertEqual(vm.state.privacyRegions, [moved])
+        vm.undo(); XCTAssertEqual(vm.state.privacyRegions, [region])
+        vm.redo(); XCTAssertEqual(vm.state.privacyRegions, [moved])
+    }
+
+    func testPrivacyRegionsPersistUndoAndSurviveCuts() throws {
+        let vm = try makeVM()
+        let region = PrivacyRegion(x: 0.2, y: 0.3, width: 0.4, height: 0.2, start: 2, end: 8)
+        vm.setPrivacyRegions([region])
+        try vm.saveIfNeeded()
+        XCTAssertEqual(try store.loadEditState(from: dir).privacyRegions, [region])
+        vm.undo(); XCTAssertNil(vm.state.privacyRegions)
+        vm.redo(); XCTAssertEqual(vm.state.privacyRegions, [region])
+        vm.playheadEdited = 4; vm.splitAtPlayhead()
+        XCTAssertEqual(vm.state.privacyRegions, [region])
+        XCTAssertEqual(vm.editedDuration, 10)
+    }
+
+    func testFreezePreservesAudioTimingPersistsAndSupportsUndo() throws {
+        let vm = try makeVM()
+        vm.playheadEdited = 4
+        vm.splitAtPlayhead()
+        let original = vm.state.segments
+        vm.toggleScreenFreeze(segmentID: "s2")
+        XCTAssertEqual(vm.state.segments, original)
+        XCTAssertEqual(vm.editedDuration, 10)
+        XCTAssertEqual(vm.state.screenFreezeRanges, [TimeRange(start: 4, end: 10)])
+        try vm.saveIfNeeded()
+        XCTAssertEqual(try store.loadEditState(from: dir).screenFreezeRanges, vm.state.screenFreezeRanges)
+        vm.undo()
+        XCTAssertNil(vm.state.screenFreezeRanges)
+        vm.redo()
+        vm.toggleScreenFreeze(segmentID: "s2")
+        XCTAssertEqual(vm.state.screenFreezeRanges, [])
+        XCTAssertEqual(vm.state.segments, original)
+    }
+
+    func testVoiceEditOnlyAffectsSelectedRangeAndSupportsSaveUndoRedo() throws {
+        let vm = try makeVM()
+        let original = vm.state.segments
+        let edit = TrackMediaEdit(role: .microphone, range: TimeRange(start: 2, end: 4),
+            sourceStart: 0, relativeFile: "voiceovers/new.m4a")
+        vm.addTrackMediaEdit(edit)
+        XCTAssertEqual(vm.state.segments, original)
+        XCTAssertEqual(vm.state.trackMediaEdits, [edit])
+        try vm.saveIfNeeded()
+        XCTAssertEqual(try store.loadEditState(from: dir).trackMediaEdits, [edit])
+        vm.undo(); XCTAssertNil(vm.state.trackMediaEdits)
+        vm.redo(); XCTAssertEqual(vm.state.trackMediaEdits, [edit])
+    }
+
+    func testDeleteTinyVideoSegmentRemovesOnlyThatBlockAndUndoRestoresIt() throws {
+        try store.create(at: dir, manifest: makeManifest())
+        var initial = try store.loadEditState(from: dir)
+        initial.segments = [EditSegment(id: "first", start: 0, end: 2),
+            EditSegment(id: "tiny", start: 2, end: 2 + 1.0 / 30),
+            EditSegment(id: "otherTiny", start: 3, end: 3.1),
+            EditSegment(id: "last", start: 4, end: 10)]
+        try store.saveEditState(initial, to: dir)
+        let vm = try EditorViewModel(projectURL: dir, store: store)
+        let duration = vm.editedDuration
+        XCTAssertTrue(vm.deleteTimelineSelection(track: .screen, segmentID: "tiny", editedRange: nil))
+        XCTAssertEqual(vm.state.segments, initial.segments.filter { $0.id != "tiny" })
+        XCTAssertEqual(vm.editedDuration, duration - 1.0 / 30, accuracy: 0.000001)
+        XCTAssertNil(vm.state.screenFreezeRanges)
+        try vm.saveIfNeeded()
+        XCTAssertEqual(try store.loadEditState(from: dir).segments, vm.state.segments)
+        vm.undo(); XCTAssertEqual(vm.state.segments, initial.segments)
+        vm.redo(); XCTAssertFalse(vm.state.segments.contains { $0.id == "tiny" })
+    }
+
+    func testDeleteAudioKeepsVideoAndLastVideoSegmentCannotBeRemoved() throws {
+        let vm = try makeVM()
+        let original = vm.state.segments
+        XCTAssertTrue(vm.deleteTimelineSelection(track: .microphone, segmentID: "s1", editedRange: nil))
+        XCTAssertEqual(vm.state.segments, original)
+        XCTAssertEqual(vm.state.trackMediaEdits?.first?.range, TimeRange(start: 0, end: 10))
+        XCTAssertFalse(vm.deleteTimelineSelection(track: .screen, segmentID: "s1", editedRange: nil))
+        XCTAssertEqual(vm.state.segments, original)
+    }
+
+    func testDeletingShortRangePreservesUnrelatedTinySegment() throws {
+        try store.create(at: dir, manifest: makeManifest())
+        var initial = try store.loadEditState(from: dir)
+        initial.segments = [EditSegment(id: "tiny", start: 0, end: 0.1),
+                            EditSegment(id: "main", start: 1, end: 10)]
+        try store.saveEditState(initial, to: dir)
+        let vm = try EditorViewModel(projectURL: dir, store: store)
+        XCTAssertTrue(vm.deleteTimelineSelection(track: .all, segmentID: nil,
+            editedRange: TimeRange(start: 2, end: 2.1)))
+        XCTAssertEqual(vm.state.segments.first, initial.segments.first)
+        XCTAssertEqual(vm.editedDuration, 9, accuracy: 0.000001)
+    }
+
     // MARK: - Load
 
     func testInitLoadsManifestAndState() throws {

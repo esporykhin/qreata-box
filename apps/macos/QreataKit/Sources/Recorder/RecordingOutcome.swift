@@ -57,17 +57,16 @@ public enum RecordingStopVerdict: Equatable {
 /// dependency on `RecordingSession`/AVFoundation/ScreenCaptureKit — exercised directly by
 /// `RecordingOutcomeTests` against the real incident's numbers.
 public enum RecordingOutcomeAggregator {
-    /// A track counts toward `succeededTracks` whenever its outcome `isUsable` (this
-    /// deliberately folds `.partial` in with `.success` — a track that produced a usable but
-    /// incomplete file is still "succeeded" for the purposes of "is there anything to open in
-    /// the editor", even though its warning is still worth surfacing).
+    /// A partial track is usable, but must retain its warning. Only complete tracks
+    /// are described as fully recorded in the final message.
     public static func verdict(for results: [TrackStopResult]) -> RecordingStopVerdict {
-        let succeeded = results.filter { $0.outcome.isUsable }.map(\.name)
-        let failed = results.filter { !$0.outcome.isUsable }.map(\.name)
+        let usable = results.filter { $0.outcome.isUsable }
+        let succeeded = results.filter { if case .success = $0.outcome { return true }; return false }.map(\.name)
+        let failed = results.filter { if case .success = $0.outcome { return false }; return true }.map(\.name)
 
         guard !failed.isEmpty else { return .success }
 
-        guard !succeeded.isEmpty else {
+        guard !usable.isEmpty else {
             let reason = results
                 .compactMap { result -> String? in
                     guard case .failed(let why) = result.outcome else { return nil }
@@ -92,10 +91,7 @@ public enum RecordingOutcomeAggregator {
 
         let failedDescriptions = failedTracks.map { name -> String in
             let label = trackLabel(for: name)
-            if let duration = fileDurations[name] ?? nil, duration > 0 {
-                return "\(label) записался только до \(formatDuration(duration)) — запись прервалась."
-            }
-            return "\(label): запись прервалась."
+            return "\(label): часть записи потеряна или не сохранилась. Проверьте фрагменты перед экспортом."
         }
         // Individual per-track sentences (not a joined noun list) so gender agreement
         // ("Камера записанА" vs "Экран записаН") never has to be computed generically.

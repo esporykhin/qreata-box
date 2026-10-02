@@ -70,6 +70,7 @@ public final class MainWindowModel: ObservableObject {
     /// Published editor context owns the concrete closure; the top bar only invokes it.
     public var editorOnAddClip: () -> Void = {}
     /// Starts Replace Take for a validated source-time interval selected by the editor.
+    public var editorOnReplaceVideo: (TimeRange) -> Void = { _ in }
     public var editorOnReplaceTake: (TimeRange) -> Void = { _ in }
 
     /// DEBUG ONLY — set by `AppDelegate`'s `--panels-open` launch argument so
@@ -109,14 +110,14 @@ public final class MainWindowModel: ObservableObject {
     }
 
     public func startReplacingTake(in projectURL: URL, sourceRange: TimeRange,
-                                   recorder: RecorderViewModel) {
+                                   recorder: RecorderViewModel, videoOnly: Bool = false) {
         guard sourceRange.start.isFinite, sourceRange.end.isFinite,
               sourceRange.start >= 0,
               sourceRange.end > sourceRange.start,
               sourceRange.end - sourceRange.start >= Timeline.minSegmentLength else { return }
-        recorder.prepareToReplaceTake(in: projectURL, sourceRange: sourceRange)
+        recorder.prepareToReplaceTake(in: projectURL, sourceRange: sourceRange, videoOnly: videoOnly)
         guard recorder.replaceTakePreparation
-            == RecorderViewModel.ReplaceTakePreparation(projectURL: projectURL, sourceRange: sourceRange) else { return }
+            == RecorderViewModel.ReplaceTakePreparation(projectURL: projectURL, sourceRange: sourceRange, videoOnly: videoOnly) else { return }
         go(to: .record)
     }
 

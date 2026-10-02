@@ -1,5 +1,6 @@
 import AVFoundation
 import EditModel
+import RenderEngine
 import Foundation
 
 struct ScreenPlaybackAsset {
@@ -8,7 +9,17 @@ struct ScreenPlaybackAsset {
 }
 
 enum ScreenPlaybackAssetBuilder {
-    static func build(projectURL: URL, manifest: ProjectManifest) async throws -> ScreenPlaybackAsset {
+    static func build(projectURL: URL, manifest: ProjectManifest,
+                      freezeRanges: [TimeRange] = [], trackEdits: [TrackMediaEdit] = []) async throws -> ScreenPlaybackAsset {
+        let playback = try await buildOriginal(projectURL: projectURL, manifest: manifest)
+        let replaced = try await TrackMediaEditAsset.applying(trackEdits, role: .screen, to: playback.asset,
+            projectURL: projectURL, duration: manifest.durationSeconds, leadIn: playback.leadIn) ?? playback.asset
+        let asset = try await ScreenFreezeAsset.applying(freezeRanges, to: replaced,
+                                                        leadIn: playback.leadIn, fps: manifest.fps)
+        return ScreenPlaybackAsset(asset: asset, leadIn: playback.leadIn)
+    }
+
+    private static func buildOriginal(projectURL: URL, manifest: ProjectManifest) async throws -> ScreenPlaybackAsset {
         // Chunked recordings are already expressed in session time.  Build one virtual
         // asset by placing every sealed piece at its declared session position; do not
         // append files end-to-end, because that would erase late-start/outage gaps and make the
@@ -21,7 +32,7 @@ enum ScreenPlaybackAssetBuilder {
                                                             ? TrackTimeResolver(manifest: manifest, role: .systemAudio)
                                                             : nil,
                                                         duration: max(manifest.durationSeconds,
-                                                                      chunkResolver.playableSessionEnd))
+                                                                      chunkResolver.playableSessionEnd), manifest: manifest)
             return ScreenPlaybackAsset(asset: asset, leadIn: 0)
         }
 
@@ -62,13 +73,18 @@ enum ScreenPlaybackAssetBuilder {
 
     private static func buildChunkComposition(projectURL: URL, resolver: TrackTimeResolver,
                                               systemAudioResolver: TrackTimeResolver?,
-                                              duration: Double) async throws -> AVMutableComposition {
+                                              duration: Double, manifest: ProjectManifest) async throws -> AVMutableComposition {
         let composition = AVMutableComposition()
         let videoOutput = composition.addMutableTrack(withMediaType: .video,
                                                       preferredTrackID: kCMPersistentTrackID_Invalid)
         let audioOutput = composition.addMutableTrack(withMediaType: .audio,
                                                       preferredTrackID: kCMPersistentTrackID_Invalid)
         let end = max(0, duration)
+        if let shared = try await MediaAssetBuilderLive.build(projectURL: projectURL, manifest: manifest,
+                                                              role: .screen, legacyFile: manifest.screenFile),
+           let track = try await shared.loadTracks(withMediaType: .video).first {
+            try videoOutput?.insertTimeRange(try await track.load(.timeRange), of: track, at: .zero)
+        }
 
         for range in resolver.mediaRanges(in: 0..<end) {
             let asset = AVURLAsset(url: projectURL.appendingPathComponent(range.chunk.relativePath))
@@ -78,9 +94,6 @@ enum ScreenPlaybackAssetBuilder {
             let destination = CMTime(seconds: range.sessionStart, preferredTimescale: 600)
             // Keep an unavailable/truncated sealed chunk as an explicit composition gap;
             // opening the rest of a recovered take is more useful than failing the editor.
-            if let video = try? await asset.loadTracks(withMediaType: .video).first {
-                try? videoOutput?.insertTimeRange(sourceRange, of: video, at: destination)
-            }
             // Pre-separate-track chunks carried system audio in the screen MP4. Modern
             // chunks are video-only, and their `.m4a` timeline is inserted below instead.
             if systemAudioResolver == nil,

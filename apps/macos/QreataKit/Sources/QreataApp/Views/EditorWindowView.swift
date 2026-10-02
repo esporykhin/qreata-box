@@ -1,4 +1,5 @@
 import EditModel
+import AVFoundation
 import Recorder
 import RenderEngine
 import SwiftUI
@@ -67,6 +68,9 @@ public struct EditorWindowView: View {
     @State private var selectedSegmentID: String?
     /// Shift-drag selection on the ruler for Replace Take, expressed in edited time.
     @State private var selectedReplaceRange: TimeRange?
+    @State private var selectedTrack: EditorTrackSelection = .all
+    @State private var voiceoverRange: TimeRange?
+    @State private var showingVoiceover = false
     /// Timeline zoom factor (1–4), driven by the transport row's slider.
     @State private var timelineScale: CGFloat = 1
     /// `false` hides the right script panel; the preview's own toggle button reopens it.
@@ -129,10 +133,22 @@ public struct EditorWindowView: View {
                 try? viewModel.saveIfNeeded()
             }
         }
+        .onChange(of: selectedTool) { _, tool in
+            viewModel.showPrivacyEditor = tool == .privacy
+            if tool != .privacy { viewModel.isCreatingPrivacy = false; viewModel.privacyDraft = nil }
+        }
+        .onChange(of: viewModel.showPrivacyEditor) { _, visible in
+            if visible { selectedTool = .privacy }
+        }
+        .onChange(of: viewModel.privacyDraft) { _, _ in player.refreshPrivacyRegions() }
         .onAppear {
             syncTopBarContext()
         }
         .onChange(of: viewModel.state) { oldState, newState in
+            if oldState.privacyRegions != newState.privacyRegions { player.refreshPrivacyRegions() }
+            if oldState.screenFreezeRanges != newState.screenFreezeRanges || oldState.trackMediaEdits != newState.trackMediaEdits {
+                Task { await player.rebuildScreenForFreezes() }
+            }
             let timingChanged = oldState.segments.count != newState.segments.count ||
                 zip(oldState.segments, newState.segments).contains { pair in
                     pair.0.id != pair.1.id || pair.0.start != pair.1.start ||
@@ -157,6 +173,9 @@ public struct EditorWindowView: View {
         .onDisappear {
             try? viewModel.saveIfNeeded()
             clearTopBarContextIfOwn()
+        }
+        .sheet(isPresented: $showingVoiceover) {
+            if let range = voiceoverRange { VoiceoverSheet(viewModel: viewModel, range: range) }
         }
         .sheet(isPresented: exportSheetIsPresented) {
             ExportSheetView(viewModel: exportViewModel, driveController: driveController,
@@ -196,14 +215,18 @@ public struct EditorWindowView: View {
             TransportBar(viewModel: viewModel, player: player,
                         selectedSegmentID: $selectedSegmentID,
                         selectedReplaceRange: $selectedReplaceRange,
-                        canReplaceSelection: resolvedReplaceSelection != nil,
+                        canReplaceSelection: selectedSourceRange != nil,
                         onReplaceSelection: replaceSelectedTake,
+                        selectedTrack: $selectedTrack,
+                        onReplaceVideo: { if let range = selectedSourceRange { player.pause(); model.editorOnReplaceVideo(range) } },
+                        onRecordVoice: { if let range = selectedSourceRange { player.pause(); voiceoverRange = range; showingVoiceover = true } },
                         timelineScale: $timelineScale)
 
             TimelineView(viewModel: viewModel, player: player, transcription: transcriptionViewModel,
                         micSampleReader: micSampleReader,
                         selectedSegmentID: $selectedSegmentID,
                         selectedReplaceRange: $selectedReplaceRange,
+                        selectedTrack: $selectedTrack,
                         timelineScale: $timelineScale)
         }
         .background(Theme.Light.background)
@@ -220,15 +243,21 @@ public struct EditorWindowView: View {
                                                     segments: viewModel.state.segments)
     }
 
+    private var selectedSourceRange: TimeRange? {
+        if selectedReplaceRange != nil { return resolvedReplaceSelection?.sourceRange }
+        guard let segment = viewModel.state.segments.first(where: { $0.id == selectedSegmentID }) else { return nil }
+        return TimeRange(start: segment.start, end: segment.end)
+    }
+
     private var currentTranscript: Transcript? {
         if case .done(let transcript) = transcriptionViewModel.phase { return transcript }
         return nil
     }
 
     private func replaceSelectedTake() {
-        guard let selection = resolvedReplaceSelection else { return }
+        guard let range = selectedSourceRange else { return }
         player.pause()
-        model.editorOnReplaceTake(selection.sourceRange)
+        model.editorOnReplaceTake(range)
     }
 
     private var scriptPanelToggle: some View {

@@ -52,6 +52,8 @@ public protocol SessionHandle: AnyObject {
     /// the extension below) — only `SessionHandleLive` overrides it; fakes in tests don't
     /// need to simulate it.
     func updateCameraBackground(_ effect: CameraBackgroundEffect?)
+    func updatePrivacyRegions(_ regions: [PrivacyRegion]) async
+    func setElementPrivacyProvider(_ provider: ScreenElementPrivacyProviding) async
     /// Set after `stop()` returns when the recording finished with a non-fatal warning
     /// (some usable media, but not every track completed cleanly — see
     /// `RecordingSession.lastStopWarning`'s doc comment). `nil` after a clean stop. Default
@@ -66,6 +68,8 @@ public protocol SessionHandle: AnyObject {
 
 public extension SessionHandle {
     func updateCameraBackground(_ effect: CameraBackgroundEffect?) {}
+    func updatePrivacyRegions(_ regions: [PrivacyRegion]) async {}
+    func setElementPrivacyProvider(_ provider: ScreenElementPrivacyProviding) async {}
     var lastRecordingWarning: String? { nil }
     func setHealthSnapshotHandler(_ handler: @escaping (CaptureHealthSnapshot) -> Void) {}
 }
@@ -90,10 +94,12 @@ public final class RecorderViewModel: ObservableObject {
     public struct ReplaceTakePreparation: Equatable {
         public let projectURL: URL
         public let sourceRange: TimeRange
+        public let videoOnly: Bool
 
-        public init(projectURL: URL, sourceRange: TimeRange) {
+        public init(projectURL: URL, sourceRange: TimeRange, videoOnly: Bool = false) {
             self.projectURL = projectURL
             self.sourceRange = sourceRange
+            self.videoOnly = videoOnly
         }
     }
     @Published public var phase: RecorderPhase = .idle
@@ -155,8 +161,33 @@ public final class RecorderViewModel: ObservableObject {
     /// Exact source identity persisted through `AppSettings`. Unlike the old display ID,
     /// it can represent a window, an application, or an area without lossy conversions.
     @Published public var captureTarget: CaptureTarget? {
-        didSet { settings.captureTarget = captureTarget }
+        didSet {
+            settings.captureTarget = captureTarget
+            if oldValue != captureTarget { privacyRegions = [] }
+        }
     }
+    private let elementPrivacyController = ElementPrivacyController()
+    @Published public var privateElementCount = 0
+    private var choosingPrivacyElements = false
+
+    public func choosePrivacyElements() {
+        guard !choosingPrivacyElements, recordingMode == .screen else { return }
+        choosingPrivacyElements = true
+        Task { @MainActor in
+            let wasRecording: Bool
+            if case .recording = phase { wasRecording = true } else { wasRecording = false }
+            let resumeAfter = wasRecording && !isPaused
+            if resumeAfter { await pauseRecording() }
+            elementPrivacyController.begin(onCountChanged: { [weak self] count in self?.privateElementCount = count },
+                onDone: { [weak self] in
+                    guard let self else { return }
+                    self.choosingPrivacyElements = false
+                    if resumeAfter, case .recording = self.phase { Task { await self.resumeRecording() } }
+                })
+        }
+    }
+
+    @Published public var privacyRegions: [PrivacyRegion] = []
     @Published public var capturePrivacyPolicy: CapturePrivacyPolicy {
         didSet { settings.capturePrivacyPolicy = capturePrivacyPolicy }
     }
@@ -369,12 +400,12 @@ public final class RecorderViewModel: ObservableObject {
         FileLog.log("RecorderViewModel.prepareToAppendClip: target=\(projectURL.path)")
     }
 
-    public func prepareToReplaceTake(in projectURL: URL, sourceRange: TimeRange) {
+    public func prepareToReplaceTake(in projectURL: URL, sourceRange: TimeRange, videoOnly: Bool = false) {
         guard case .idle = phase,
               sourceRange.start.isFinite, sourceRange.end.isFinite,
               sourceRange.end - sourceRange.start >= Timeline.minSegmentLength else { return }
         appendTargetProjectURL = nil
-        replaceTakePreparation = ReplaceTakePreparation(projectURL: projectURL, sourceRange: sourceRange)
+        replaceTakePreparation = ReplaceTakePreparation(projectURL: projectURL, sourceRange: sourceRange, videoOnly: videoOnly)
         FileLog.log("RecorderViewModel.prepareToReplaceTake: target=\(projectURL.path) range=\(sourceRange.start)...\(sourceRange.end)")
     }
 
@@ -451,6 +482,7 @@ public final class RecorderViewModel: ObservableObject {
             // doc comment for the device-contention bug this ordering fixes.
             await preRecordingHandoff?()
             let handle = try sessionFactory(configuration)
+            await handle.setElementPrivacyProvider(elementPrivacyController.tracker)
             let projectURL = projectDirectory.appendingPathComponent(projectFileName())
             // The live handle resolves the real capture dimensions itself (it needs
             // `DisplayInfo`, an async system call the view model must not depend on to stay
@@ -498,6 +530,11 @@ public final class RecorderViewModel: ObservableObject {
     /// Single source of truth shared by preflight and the real session start. Keeping this
     /// public/read-only prevents the UI from validating one set of toggles and recording a
     /// subtly different configuration a moment later.
+    public func setRecordingPrivacyRegions(_ regions: [PrivacyRegion]) async {
+        await session?.updatePrivacyRegions(regions)
+        privacyRegions = regions
+    }
+
     public var currentRecordingConfiguration: RecordingConfiguration {
         RecordingConfiguration(preset: preset, fps: 30,
                                mode: recordingMode,
@@ -508,12 +545,14 @@ public final class RecorderViewModel: ObservableObject {
                                cursorEnabled: recordingMode == .screen && cursorEnabled,
                                cameraShape: launcherShape.cameraShape,
                                captureTarget: captureTarget,
-                               capturePrivacyPolicy: capturePrivacyPolicy)
+                               capturePrivacyPolicy: capturePrivacyPolicy,
+                               privacyRegions: privacyRegions.isEmpty ? nil : privacyRegions)
     }
 
     /// Stops the active session and returns the finished project's URL. Returns `nil`
     /// (without touching `phase`/`lastProjectURL`) if nothing was recording.
     public func stopRecording() async -> URL? {
+        elementPrivacyController.cancelForSessionEnd(); choosingPrivacyElements = false
         cancelReplacementAutoStop()
         guard let session else { return nil }
         self.session = nil
@@ -533,7 +572,12 @@ public final class RecorderViewModel: ObservableObject {
             if let replacement = replaceTakePreparation {
                 FileLog.log("RecorderViewModel.stopRecording: replacing source=\(capturedURL.path) target=\(replacement.projectURL.path)")
                 do {
-                    url = try await replaceProject(capturedURL, replacement.projectURL, replacement.sourceRange)
+                    if replacement.videoOnly {
+                        url = try await ProjectTakeReplacer().replaceVideoOnly(sourceProjectURL: capturedURL,
+                            to: replacement.projectURL, range: replacement.sourceRange)
+                    } else {
+                        url = try await replaceProject(capturedURL, replacement.projectURL, replacement.sourceRange)
+                    }
                     FileLog.log("RecorderViewModel.stopRecording: replacement succeeded target=\(url.path)")
                 } catch {
                     replaceTakePreparation = nil
@@ -585,6 +629,7 @@ public final class RecorderViewModel: ObservableObject {
 
     /// Discards the active session without producing a project.
     public func cancelRecording() async {
+        elementPrivacyController.cancelForSessionEnd(); choosingPrivacyElements = false
         cancelReplacementAutoStop()
         guard let session else {
             cameraPreviewEnabled = false

@@ -14,6 +14,36 @@ public final class EditorViewModel: ObservableObject {
     @Published public private(set) var isDirty: Bool = false
     @Published public var playheadEdited: Double = 0
     @Published public var selectedZoomRegionID: String?
+    @Published public var showPrivacyEditor = false
+    @Published public var isCreatingPrivacy = false
+    @Published public var selectedPrivacyRegionID: String?
+    @Published public var privacyDraft: PrivacyRegion?
+
+    public var previewPrivacyRegions: [PrivacyRegion] {
+        (state.privacyRegions ?? []).map { $0.id == privacyDraft?.id ? privacyDraft! : $0 }
+    }
+
+    public func finishPrivacyDrag() {
+        guard let draft = privacyDraft else { return }
+        setPrivacyRegions((state.privacyRegions ?? []).map { $0.id == draft.id ? draft : $0 })
+        privacyDraft = nil
+    }
+
+    public func addPrivacyRegion(rect: CGRect) {
+        guard rect.width > 0, rect.height > 0 else { return }
+        let segment = Timeline.segment(atEdited: playheadEdited, in: state.segments)
+        let region = PrivacyRegion(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height,
+                                   start: segment?.start ?? 0, end: segment?.end)
+        setPrivacyRegions((state.privacyRegions ?? []) + [region])
+        selectedPrivacyRegionID = region.id
+        isCreatingPrivacy = false
+    }
+
+    public func selectPrivacyRegion(_ id: String) {
+        selectedPrivacyRegionID = id
+        showPrivacyEditor = true
+        isCreatingPrivacy = false
+    }
     /// Set while the effects panel's "Добавить zoom" flow is armed: the next tap on
     /// the preview supplies the focus point for a new zoom region instead of doing
     /// nothing. `PreviewPlayerView` reads this to decide whether taps mean anything;
@@ -88,6 +118,33 @@ public final class EditorViewModel: ObservableObject {
     public func deleteSegment(id: String) {
         guard let segments = SegmentOperations.delete(state.segments, id: id) else { return }
         commit(segments: segments)
+    }
+
+    /// The toolbar and Delete key share the same operation. A selected video block
+    /// is a timeline cut; holding its picture is the separate Stop Frame action.
+    @discardableResult
+    public func deleteTimelineSelection(track: EditorTrackSelection, segmentID: String?,
+                                        editedRange: TimeRange?) -> Bool {
+        let range: TimeRange
+        if let editedRange {
+            guard editedRange.end > editedRange.start,
+                  let selection = ReplaceTakeSelectionResolver.resolve(editedRange: editedRange,
+                      segments: state.segments, minimumDuration: 0) else { return false }
+            range = selection.sourceRange
+        } else {
+            guard let segment = state.segments.first(where: { $0.id == segmentID }) else { return false }
+            range = TimeRange(start: segment.start, end: segment.end)
+            if track != .microphone {
+                guard let remaining = SegmentOperations.delete(state.segments, id: segment.id) else { return false }
+                commit(segments: remaining)
+                return true
+            }
+        }
+        if track == .microphone {
+            addTrackMediaEdit(TrackMediaEdit(role: .microphone, range: range))
+            return true
+        }
+        return removeSourceRanges([range])
     }
 
     public func trimSegment(id: String, newStart: Double, newEnd: Double) {
@@ -250,6 +307,46 @@ public final class EditorViewModel: ObservableObject {
     public func setRadius(_ radius: Double) {
         var next = state
         next.videoBorderRadius = radius
+        commit(next)
+    }
+
+    public func addTrackMediaEdit(_ edit: TrackMediaEdit) {
+        guard edit.range.start.isFinite, edit.range.end.isFinite,
+              edit.range.end > edit.range.start else { return }
+        var next = state
+        next.trackMediaEdits = (next.trackMediaEdits ?? []) + [edit]
+        commit(next)
+    }
+
+    public func setPrivacyRegions(_ regions: [PrivacyRegion]) {
+        var next = state
+        next.privacyRegions = regions.isEmpty ? nil : regions
+        commit(next)
+    }
+
+    public func freezeScreen(range: TimeRange) {
+        var next = state
+        next.screenFreezeRanges = (next.screenFreezeRanges ?? []) + [range]
+        commit(next)
+    }
+
+    public func toggleScreenFreeze(segmentID: String) {
+        guard let segment = state.segments.first(where: { $0.id == segmentID }) else { return }
+        var next = state
+        let range = TimeRange(start: segment.start, end: segment.end)
+        var ranges = state.screenFreezeRanges ?? []
+        if ranges.contains(where: { $0.start <= range.start && $0.end >= range.end }) {
+            ranges = ranges.flatMap { existing -> [TimeRange] in
+                guard existing.start < range.end && existing.end > range.start else { return [existing] }
+                var remaining: [TimeRange] = []
+                if existing.start < range.start { remaining.append(TimeRange(start: existing.start, end: range.start)) }
+                if existing.end > range.end { remaining.append(TimeRange(start: range.end, end: existing.end)) }
+                return remaining
+            }
+        } else {
+            ranges.append(range)
+        }
+        next.screenFreezeRanges = ranges
         commit(next)
     }
 

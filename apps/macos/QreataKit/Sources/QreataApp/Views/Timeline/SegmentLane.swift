@@ -13,6 +13,8 @@ struct SegmentLane: View {
     @ObservedObject var player: PlayerController
     let geometry: TimelineGeometry
     @Binding var selectedSegmentID: String?
+    @Binding var selectedTrack: EditorTrackSelection
+    @Binding var selectedReplaceRange: TimeRange?
 
     @State private var isHoveringLeadingTrimHandle = false
     @State private var isHoveringTrailingTrimHandle = false
@@ -50,8 +52,11 @@ struct SegmentLane: View {
 
         return ZStack(alignment: .topLeading) {
             ForEach(rects, id: \.id) { item in
-                let isSelected = selectedSegmentID == item.id
+                let isSelected = selectedSegmentID == item.id && selectedTrack != .microphone
                 let segment = segments.first { $0.id == item.id }
+                let frozen = segment.map { segment in
+                    (viewModel.state.screenFreezeRanges ?? []).contains { $0.start < segment.end && $0.end > segment.start }
+                } ?? false
                 let clippedWidth = max(item.rect.width - Self.segmentGapInset * 2, 1)
                 ZStack(alignment: .topLeading) {
                     if let asset, let strip = stripsByID[item.id] {
@@ -59,8 +64,9 @@ struct SegmentLane: View {
                     } else {
                         Theme.Light.line
                     }
-                    if let segment, segment.muted || segment.speed != 1 {
+                    if let segment, segment.muted || segment.speed != 1 || frozen {
                         HStack(spacing: 3) {
+                            if frozen { Label(QreataL10n.tr("transport.freezeVideo"), systemImage: "pause.rectangle") }
                             if segment.muted { Image(systemName: "speaker.slash.fill") }
                             if segment.speed != 1 { Text("\(String(format: "%g", segment.speed))×") }
                         }
@@ -82,7 +88,7 @@ struct SegmentLane: View {
                 )
                 .shadow(color: isSelected ? Theme.accent.opacity(0.22) : .clear, radius: 3)
                 .position(x: item.rect.midX, y: item.rect.midY)
-                .onTapGesture { selectedSegmentID = item.id }
+                .onTapGesture { selectedSegmentID = item.id; selectedTrack = .screen; selectedReplaceRange = nil }
             }
             if let first = rects.first {
                 trimHandle(edge: .leading, x: first.rect.minX, height: first.rect.height,
@@ -133,6 +139,7 @@ struct SegmentLane: View {
             ForEach(Array(strip.thumbnails.enumerated()), id: \.offset) { _, thumb in
                 FilmstripThumbnailView(asset: asset, plan: thumb,
                                       size: CGSize(width: thumb.width, height: height),
+                                      composition: player.screenPlayer.currentItem?.videoComposition,
                                       cache: filmstripCache)
                     .overlay(alignment: .trailing) {
                         Rectangle().fill(Theme.Light.line).frame(width: 1)

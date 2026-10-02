@@ -22,6 +22,7 @@ public enum EditorTool: String, CaseIterable, Identifiable {
     /// «Аудио» — independent microphone/system-audio gain and mute controls. Only
     /// available when the project has a microphone recording.
     case audio
+    case privacy
 
     public var id: String { rawValue }
 
@@ -34,6 +35,7 @@ public enum EditorTool: String, CaseIterable, Identifiable {
         case .style: return QreataL10n.tr("editor.tool.style")
         case .cursor: return QreataL10n.tr("editor.tool.cursor")
         case .audio: return QreataL10n.tr("editor.tool.audio")
+        case .privacy: return QreataL10n.tr("privacy.title")
         }
     }
 
@@ -46,6 +48,7 @@ public enum EditorTool: String, CaseIterable, Identifiable {
         case .style: return "person.crop.square"
         case .cursor: return "cursorarrow"
         case .audio: return "waveform"
+        case .privacy: return "eye.slash"
         }
     }
 
@@ -57,7 +60,7 @@ public enum EditorTool: String, CaseIterable, Identifiable {
     public static func available(hasCamera: Bool, hasCursor: Bool, hasMic: Bool) -> [EditorTool] {
         allCases.filter { tool in
             switch tool {
-            case .cut, .layout, .zoom: return true
+            case .cut, .layout, .zoom, .privacy: return true
             case .style: return hasCamera
             case .cursor: return hasCursor
             case .audio: return hasMic

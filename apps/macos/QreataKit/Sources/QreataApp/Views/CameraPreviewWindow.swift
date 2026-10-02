@@ -30,7 +30,7 @@ import SwiftUI
 final class CameraPreviewWindowController {
     private static let diameter: CGFloat = 180
     private static let margin: CGFloat = 24
-    private static let hudSize = NSSize(width: 220, height: 60)
+    private static let hudSize = NSSize(width: 360, height: 60)
     /// Gap between the bottom of the circle and the top of the controls pill (Defect B —
     /// the pill now lives BELOW the circle, in its own panel-space, instead of being drawn
     /// inside it and clipped by the circular mask).
@@ -61,6 +61,8 @@ final class CameraPreviewWindowController {
     private var isBubbleVisible = false
 
     private var hudPanel: NSPanel?
+    private var privacyWindow: NSWindow?
+    private var openingPrivacy = false
 
     // MARK: - Background picker (Bug: pill's background control unusable)
     //
@@ -303,6 +305,7 @@ final class CameraPreviewWindowController {
     func presentHUD(_ show: Bool) {
         guard show else {
             hudPanel?.orderOut(nil)
+            privacyWindow?.close(); privacyWindow = nil
             return
         }
         guard !isBubbleVisible, let viewModel else { return }
@@ -870,6 +873,7 @@ final class CameraPreviewWindowController {
             onStop: { [weak self] in self?.performStop() },
             onCancel: { [weak self] in self?.performCancelWithConfirm() },
             onRestart: { [weak self] in self?.performRestartWithConfirm() },
+            onOpenPrivacy: { [weak self] in self?.openPrivacyEditor() },
             // `nil` on the camera-OFF standalone HUD pill (`makeHUDPanel`) — there's no
             // camera video for a background effect to apply to there.
             onOpenBackgroundPicker: { [weak self] in self?.performToggleBackgroundPicker() })
@@ -960,6 +964,10 @@ final class CameraPreviewWindowController {
         }
     }
 
+    private func openPrivacyEditor() {
+        viewModel?.choosePrivacyElements()
+    }
+
     private func makeHUDPanel(with viewModel: RecorderViewModel) -> NSPanel {
         let panel = NSPanel(contentRect: NSRect(origin: .zero, size: Self.hudSize),
                              styleMask: [.borderless, .nonactivatingPanel],
@@ -977,7 +985,8 @@ final class CameraPreviewWindowController {
             viewModel: viewModel,
             onStop: { [weak self] in self?.performStop() },
             onCancel: { [weak self] in self?.performCancelWithConfirm() },
-            onRestart: { [weak self] in self?.performRestartWithConfirm() })
+            onRestart: { [weak self] in self?.performRestartWithConfirm() },
+            onOpenPrivacy: { [weak self] in self?.openPrivacyEditor() })
         let hosting = NSHostingView(rootView: pill)
         hosting.frame = NSRect(origin: .zero, size: Self.hudSize)
         panel.contentView = hosting
@@ -1091,6 +1100,7 @@ private struct RecordingPillView: View {
     /// panel stopped rendering recording-state UI at all (see `AppDelegate`'s
     /// auto-hide-on-recording behavior).
     let onRestart: () -> Void
+    var onOpenPrivacy: (() -> Void)? = nil
     /// Opens (or closes) the anchored background-picker panel — see
     /// `CameraPreviewWindowController`'s "Background picker" section. `nil` hides the
     /// control entirely — the camera-OFF standalone HUD pill (`CameraPreviewWindowController
@@ -1121,6 +1131,17 @@ private struct RecordingPillView: View {
                 }
                 .buttonStyle(.plain)
                 .help(viewModel.isPaused ? QreataL10n.tr("editor.resume") : QreataL10n.tr("editor.pause"))
+
+                if viewModel.recordingMode == .screen, let onOpenPrivacy {
+                    Button(action: onOpenPrivacy) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "cursorarrow.click.2").font(.system(size: 13, weight: .semibold))
+                            Text(QreataL10n.tr("privacy.title")).font(.system(size: 12, weight: .semibold))
+                            if viewModel.privateElementCount > 0 { Text("\(viewModel.privateElementCount)").font(.caption.bold()) }
+                        }.padding(.horizontal, 7).frame(height: 26)
+                            .background(Color.white.opacity(0.12)).clipShape(RoundedRectangle(cornerRadius: 7))
+                    }.buttonStyle(.plain).help(QreataL10n.tr("privacy.recordingButton"))
+                }
 
                 StopButton(action: onStop)
                     .help(QreataL10n.tr("recording.stop"))

@@ -440,3 +440,73 @@
 "effects.cameraPosition.2" = "Снизу слева";
 
 "effects.cameraPosition.3" = "Снизу справа";
+
+"transport.freezeVideo" = "Стоп-кадр";
+
+"transport.restoreVideo" = "Вернуть видео";
+
+"transport.freezeVideoHint" = "Заменить изображение выбранного фрагмента последним кадром перед ним. Звук и длительность сохранятся.";
+
+// Independent track editing
+"transport.track" = "Дорожка";
+"transport.track.all" = "Всё";
+"transport.track.screen" = "Видео";
+"transport.track.microphone" = "Озвучка";
+"transport.deleteHint.all" = "Удалить участок со всех дорожек";
+"transport.deleteHint.screen" = "Удалить сегмент вместе со звуком и сократить запись";
+"transport.deleteHint.microphone" = "Удалить озвучку участка, сохранив видео";
+"transport.replaceVideo" = "Перезаписать видео · сохранить звук";
+"transport.recordVoice" = "Записать озвучку · сохранить видео";
+"transport.removeVoice" = "Удалить озвучку участка";
+"transport.fragmentActions" = "Сегмент";
+"voiceover.title" = "Озвучка выбранного сегмента";
+"voiceover.explanation" = "Видео и остальные сегменты останутся на месте. Запись остановится в конце выбранного участка. При ранней остановке оставшаяся часть будет без озвучки. Используется системный микрофон.";
+"voiceover.cancel" = "Отмена";
+"voiceover.stop" = "Остановить";
+"voiceover.save" = "Сохранить озвучку";
+"voiceover.start" = "Начать запись";
+"voiceover.permission" = "Разрешите доступ к микрофону в настройках системы.";
+"voiceover.failed" = "Не удалось начать запись.";
+
+// Screen privacy regions
+"privacy.title" = "Блюр";
+"privacy.refresh" = "Обновить кадр";
+"privacy.recordingHint" = "Выделите области. Размытие сохранится в исходном видео, убрать его после записи нельзя.";
+"privacy.editorHint" = "Обведите область на кадре и задайте время действия. По умолчанию — текущий сегмент.";
+"privacy.drawHint" = "Потяните по изображению, чтобы добавить область.";
+"privacy.fixedHint" = "Области закреплены на видео. При прокрутке и перемещении элементов они не следуют за содержимым.";
+"privacy.cancel" = "Отмена";
+"privacy.save" = "Применить";
+"privacy.region" = "Область";
+"privacy.blur" = "Размытие";
+"privacy.solid" = "Заливка";
+"privacy.strength" = "Сила размытия";
+"privacy.from" = "С, сек";
+"privacy.to" = "До, сек";
+"privacy.timeHint" = "Время на таймлайне с учётом обрезки и скорости.";
+"privacy.remove" = "Удалить область";
+"privacy.empty" = "Пока нет областей. Обведите нужный элемент на кадре.";
+"privacy.recordingButton" = "Скрыть области на записи";
+"privacy.enabled" = "Защищённых областей";
+"privacy.editRegions" = "Настроить области";
+"privacy.drawMode" = "Рисование · перемещать";
+"privacy.moveMode" = "Добавить область";
+"privacy.pausedTitle" = "Блюр · запись на паузе";
+"privacy.addInline" = "Добавить область";
+"privacy.drawActive" = "Рисование · отменить";
+"privacy.inlineHint" = "Обведите элемент прямо на превью. Двигайте рамку и тяните за углы. Время действия меняется на дорожке «Блюр» внизу.";
+"privacy.emptyLane" = "Обведите область на превью — здесь появится её интервал";
+"privacy.timelineHint" = "Тяните блок, чтобы сдвинуть интервал; края — чтобы изменить длительность.";
+"privacy.access.title" = "Разрешите выбор элементов";
+"privacy.access.body" = "Для выбора и отслеживания элементов включите Qreata в настройках macOS → Конфиденциальность и безопасность → Универсальный доступ. Затем снова нажмите «Блюр».";
+"privacy.access.settings" = "Открыть настройки";
+"privacy.pickElements" = "Блюр · выбрать элементы";
+"privacy.selectedElements" = "Выбрано элементов";
+"privacy.clearElements" = "Снять всё";
+"privacy.doneElements" = "Готово ↵";
+"privacy.elementPickHint" = "Наведите на элемент и кликните. Повторный клик снимает блюр. Enter — готово, Esc — отмена.";
+"privacy.elementUnavailable" = "Приложение не предоставило этот элемент. Наведите на текст, поле или кнопку с рамкой.";
+
+"preflight.diskLow" = "Недостаточно места для записи. Доступно: %@. Освободите место и проверьте снова.";
+
+"preflight.startFailed" = "Не удалось запустить запись. Проверьте выбранные источники и попробуйте снова.";

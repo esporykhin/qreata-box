@@ -18,7 +18,8 @@ final class EditStateCodableTests: XCTestCase {
         XCTAssertEqual(state.zoomRegions.first?.zoom, 2.0)
         XCTAssertEqual(state.background.type, .gradient)
         XCTAssertNil(state.cameraLayer) // web-JSON без cameraLayer валиден
-        XCTAssertNil(state.cursorLayer) // старый JSON без cursorLayer тоже валиден
+        XCTAssertNil(state.cursorLayer)
+        XCTAssertNil(state.privacyRegions) // старый JSON без cursorLayer тоже валиден
         XCTAssertNil(state.audioMix) // и до появления независимого микса
     }
 

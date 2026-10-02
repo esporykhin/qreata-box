@@ -79,7 +79,7 @@ public enum LayoutMath {
         let radiusFraction = designRadius / 48 * Self.maximumCornerRadiusFraction
         let cornerRadius = radiusFraction * max(0, min(videoRect.width, videoRect.height))
 
-        let transform = ZoomInterpolation.transform(at: t, regions: state.zoomRegions)
+        let transform = ZoomInterpolation.transform(at: state.screenImageTime(at: t), regions: state.zoomRegions)
         let zoomScale = CGFloat(transform.scale)
         let zoomOffset = Self.zoomOffset(scale: zoomScale, focusX: CGFloat(transform.focusX),
                                           focusY: CGFloat(transform.focusY), videoRect: videoRect)

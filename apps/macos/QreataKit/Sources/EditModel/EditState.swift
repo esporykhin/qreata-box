@@ -321,6 +321,10 @@ public struct EditState: Codable, Equatable {
     /// Whether recognized speech is burned into preview/export. Missing keeps captions
     /// off for legacy projects; camera-only projects seed this to true.
     public var captionsEnabled: Bool?
+    /// Source-time intervals whose screen image holds the preceding frame; audio continues.
+    public var screenFreezeRanges: [TimeRange]?
+    public var trackMediaEdits: [TrackMediaEdit]?
+    public var privacyRegions: [PrivacyRegion]?
     public var updatedAt: String
 
     public init(version: Int, segments: [EditSegment], zoomRegions: [ZoomRegion],
@@ -329,6 +333,7 @@ public struct EditState: Codable, Equatable {
                 cursorLayer: CursorLayer? = nil,
                 audioMix: AudioMixState? = nil,
                 captionsEnabled: Bool? = nil,
+                screenFreezeRanges: [TimeRange]? = nil,
                 updatedAt: String) {
         self.version = version
         self.segments = segments
@@ -340,11 +345,37 @@ public struct EditState: Codable, Equatable {
         self.cursorLayer = cursorLayer
         self.audioMix = audioMix
         self.captionsEnabled = captionsEnabled
+        self.screenFreezeRanges = screenFreezeRanges
+        self.trackMediaEdits = nil
+        self.privacyRegions = nil
         self.updatedAt = updatedAt
     }
 }
 
 extension EditState {
+    /// Old transcript words no longer describe a replaced or silenced voice range.
+    public func hasMicrophoneEdit(at time: Double) -> Bool {
+        (trackMediaEdits ?? []).contains { $0.role == .microphone && time >= $0.range.start && time < $0.range.end }
+    }
+
+    /// Match cursor and zoom to the held screen picture, while sound and captions advance.
+    public func screenImageTime(at time: Double, fps: Int = 30) -> Double {
+        var merged: [TimeRange] = []
+        for range in (screenFreezeRanges ?? []).sorted(by: { $0.start < $1.start }) {
+            if let last = merged.last, range.start <= last.end {
+                merged[merged.count - 1].end = max(last.end, range.end)
+            } else { merged.append(range) }
+        }
+        let heldTime = merged.first(where: { time >= $0.start && time < $0.end })
+            .map { max(0, $0.start - 1 / Double(max(1, fps))) } ?? time
+        if let edit = (trackMediaEdits ?? []).last(where: {
+            $0.role == .screen && heldTime >= $0.range.start && heldTime < $0.range.end
+        }), let sourceStart = edit.sourceStart {
+            return sourceStart + heldTime - edit.range.start
+        }
+        return heldTime
+    }
+
     /// `cameraLayer` lets a caller (`ProjectStore.create`, from a just-finished recording
     /// that had a virtual-background effect selected) seed the very first edit state with
     /// that camera layer already in place, instead of the editor's default (no camera

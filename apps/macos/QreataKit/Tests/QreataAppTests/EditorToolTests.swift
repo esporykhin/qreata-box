@@ -55,22 +55,22 @@ final class EditorToolTests: XCTestCase {
 
     func testNoTracksOnlyCoreThreeAvailable() {
         let tools = EditorTool.available(hasCamera: false, hasCursor: false, hasMic: false)
-        XCTAssertEqual(tools, [.cut, .layout, .zoom])
+        XCTAssertEqual(tools, [.cut, .layout, .zoom, .privacy])
     }
 
     func testCameraAddsStyle() {
         let tools = EditorTool.available(hasCamera: true, hasCursor: false, hasMic: false)
-        XCTAssertEqual(tools, [.cut, .layout, .zoom, .style])
+        XCTAssertEqual(tools, [.cut, .layout, .zoom, .style, .privacy])
     }
 
     func testCursorAddsCursorTool() {
         let tools = EditorTool.available(hasCamera: false, hasCursor: true, hasMic: false)
-        XCTAssertEqual(tools, [.cut, .layout, .zoom, .cursor])
+        XCTAssertEqual(tools, [.cut, .layout, .zoom, .cursor, .privacy])
     }
 
     func testMicAddsAudio() {
         let tools = EditorTool.available(hasCamera: false, hasCursor: false, hasMic: true)
-        XCTAssertEqual(tools, [.cut, .layout, .zoom, .audio])
+        XCTAssertEqual(tools, [.cut, .layout, .zoom, .audio, .privacy])
     }
 
     func testAllTracksAvailableMatchesAllCases() {

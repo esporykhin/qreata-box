@@ -31,16 +31,17 @@ final class RecordingOutcomeTests: XCTestCase {
                        .partial(failedTracks: ["screen.mp4"], succeededTracks: ["camera.mp4", "mic.m4a"]))
     }
 
-    /// A `.partial` track outcome (usable file, non-fatal warning — e.g. a successful
-    /// mid-recording restart still leaves a `recordingWarning` from before it recovered)
-    /// counts as "succeeded" for the verdict: there IS a usable file for that track.
-    func testPartialTrackOutcomeCountsAsSucceededForVerdict() {
-        let results = [
-            TrackStopResult(name: "screen.mp4", outcome: .partial(reason: "stream stopped: transient")),
-            TrackStopResult(name: "camera.mp4", outcome: .success),
-            TrackStopResult(name: "mic.m4a", outcome: .success)
-        ]
-        XCTAssertEqual(RecordingOutcomeAggregator.verdict(for: results), .success)
+    func testPartialTrackPreservesWarningDespiteUsableFiles() {
+        let results = [TrackStopResult(name: "screen.mp4", outcome: .partial(reason: "lost chunk")),
+                       TrackStopResult(name: "mic.m4a", outcome: .success)]
+        XCTAssertEqual(RecordingOutcomeAggregator.verdict(for: results),
+                       .partial(failedTracks: ["screen.mp4"], succeededTracks: ["mic.m4a"]))
+    }
+
+    func testOnlyPartialTrackIsUsableButStillWarns() {
+        XCTAssertEqual(RecordingOutcomeAggregator.verdict(for: [
+            TrackStopResult(name: "screen.mp4", outcome: .partial(reason: "lost chunk"))]),
+            .partial(failedTracks: ["screen.mp4"], succeededTracks: []))
     }
 
     func testNoUsableTracksYieldsTotalFailure() {
@@ -89,13 +90,13 @@ final class RecordingOutcomeTests: XCTestCase {
             "mic.m4a": 936.6
         ]
         let message = RecordingOutcomeAggregator.warningMessage(for: verdict, fileDurations: fileDurations)
-        XCTAssertEqual(message, "Экран записался только до 6:20 — запись прервалась. Камера записана целиком. Звук записан целиком.")
+        XCTAssertEqual(message, "Экран: часть записи потеряна или не сохранилась. Проверьте фрагменты перед экспортом. Камера записана целиком. Звук записан целиком.")
     }
 
     func testWarningMessageFallsBackWhenDurationUnknown() {
         let verdict = RecordingStopVerdict.partial(failedTracks: ["screen.mp4"], succeededTracks: ["camera.mp4"])
         let message = RecordingOutcomeAggregator.warningMessage(for: verdict, fileDurations: [:])
-        XCTAssertEqual(message, "Экран: запись прервалась. Камера записана целиком.")
+        XCTAssertEqual(message, "Экран: часть записи потеряна или не сохранилась. Проверьте фрагменты перед экспортом. Камера записана целиком.")
     }
 
     // MARK: - ScreenRestartPolicy

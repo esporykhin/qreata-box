@@ -55,6 +55,30 @@ final class ProjectTakeReplacerTests: XCTestCase {
         XCTAssertEqual(try store.loadCursorTimeline(from: target).events.map(\.t), [1, 4.5])
     }
 
+    func testVideoOnlyReplacementPreservesSegmentsAudioAndRemovesOverlappingFreeze() async throws {
+        let target = root.appendingPathComponent("target.qreataproj")
+        let source = root.appendingPathComponent("source.qreataproj")
+        try makeProject(at: target, duration: 6, name: "old", cursorTime: 1)
+        try makeProject(at: source, duration: 2, name: "new", cursorTime: 0.5)
+        var state = try store.loadEditState(from: target)
+        state.segments = [EditSegment(id: "first", start: 0, end: 2),
+                          EditSegment(id: "replace", start: 2, end: 4),
+                          EditSegment(id: "last", start: 4, end: 6)]
+        state.screenFreezeRanges = [TimeRange(start: 1, end: 5)]
+        try store.saveEditState(state, to: target)
+        _ = try await ProjectTakeReplacer().replaceVideoOnly(sourceProjectURL: source, to: target,
+            range: TimeRange(start: 2, end: 4))
+        let result = try store.loadEditState(from: target)
+        XCTAssertEqual(result.segments, state.segments)
+        XCTAssertEqual(Timeline.editedDuration(result.segments), 6)
+        XCTAssertEqual(result.trackMediaEdits?.count, 1)
+        XCTAssertEqual(result.trackMediaEdits?.first?.role, .screen)
+        XCTAssertEqual(result.trackMediaEdits?.first?.sourceStart, 6)
+        XCTAssertEqual(result.screenFreezeRanges, [TimeRange(start: 1, end: 2), TimeRange(start: 4, end: 5)])
+        XCTAssertEqual(result.screenImageTime(at: 2.5), 6.5)
+        XCTAssertEqual(result.screenImageTime(at: 5.5), 5.5)
+    }
+
     func testRangeCrossingVisibleSegmentsLeavesBothProjectsUntouched() async throws {
         let target = root.appendingPathComponent("target.qreataproj")
         let source = root.appendingPathComponent("source.qreataproj")

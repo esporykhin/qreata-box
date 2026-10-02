@@ -16,10 +16,28 @@ struct ActivePreflightItem: Identifiable, Equatable, Sendable {
     var id: CaptureTrack { track }
 }
 
+enum ActivePreflightFailure: Equatable, Sendable {
+    case diskSpace(CaptureDiskEstimate)
+    case captureSource(CaptureTargetError)
+    case startup
+
+    init(error: Error) {
+        if let error = error as? RecordingError {
+            switch error {
+            case .diskSpace(let estimate): self = .diskSpace(estimate); return
+            case .captureTarget(let target): self = .captureSource(target); return
+            default: break
+            }
+        }
+        self = .startup
+    }
+}
+
 struct ActivePreflightReport: Equatable, Sendable {
     let items: [ActivePreflightItem]
+    var startupFailure: ActivePreflightFailure? = nil
 
-    var canRecord: Bool { !items.contains { $0.status == .blocked } }
+    var canRecord: Bool { startupFailure == nil && !items.contains { $0.status == .blocked } }
 }
 
 /// Converts live capture observations into a recording gate. System audio is deliberately
@@ -27,12 +45,11 @@ struct ActivePreflightReport: Equatable, Sendable {
 /// but the missing observation is still shown to the user instead of being called healthy.
 enum ActivePreflightEvaluator {
     static func evaluate(expectedTracks: [CaptureTrack], snapshot: CaptureHealthSnapshot?,
-                         startFailure: String? = nil) -> ActivePreflightReport {
-        ActivePreflightReport(items: expectedTracks.map { track in
-            guard startFailure == nil else {
-                return item(track: track, status: track == .systemAudio ? .warning : .blocked,
-                            sampleCount: 0, detail: startFailure)
-            }
+                         startFailure: ActivePreflightFailure? = nil) -> ActivePreflightReport {
+        // A session that never started has no evidence about individual devices.
+        // Preserve its actual failure instead of claiming every stream is broken.
+        if let startFailure { return ActivePreflightReport(items: [], startupFailure: startFailure) }
+        return ActivePreflightReport(items: expectedTracks.map { track in
             guard let health = snapshot?.tracks.first(where: { $0.track == track }) else {
                 return item(track: track, status: track == .systemAudio ? .warning : .blocked,
                             sampleCount: 0, detail: nil)

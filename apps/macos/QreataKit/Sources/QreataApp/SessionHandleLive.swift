@@ -54,6 +54,7 @@ public final class SessionHandleLive: SessionHandle {
     private var screenStallWatchdog = ScreenStallWatchdog()
     /// Geometry of the exact display selected for this recording. `NSEvent.mouseLocation`
     /// is global desktop space, not necessarily the main display's space.
+    private var elementPrivacyProvider: ScreenElementPrivacyProviding?
     private var cursorCaptureGeometry: CursorCaptureGeometry?
 
     /// Held for the duration of a recording so macOS doesn't put the display/system to sleep
@@ -176,6 +177,7 @@ public final class SessionHandleLive: SessionHandle {
         }
         let screen = ScreenTrackRecorderLive(captureSourceFactory: captureSourceFactory, configuration: configuration,
                                              dimensions: resolvedDimensions)
+        if let elementPrivacyProvider { await screen.setElementPrivacyProvider(elementPrivacyProvider) }
         screen.setHealthReporter(healthReporter)
         self.screen = screen
         screenStallWatchdog = ScreenStallWatchdog()
@@ -429,6 +431,15 @@ public final class SessionHandleLive: SessionHandle {
 
     public var isPaused: Bool {
         session?.isPaused ?? false
+    }
+
+    public func setElementPrivacyProvider(_ provider: ScreenElementPrivacyProviding) async {
+        elementPrivacyProvider = provider
+        await screen?.setElementPrivacyProvider(provider)
+    }
+
+    public func updatePrivacyRegions(_ regions: [PrivacyRegion]) async {
+        await screen?.updatePrivacyRegions(regions)
     }
 
     public func updateCameraBackground(_ effect: CameraBackgroundEffect?) {

@@ -33,6 +33,7 @@ public final class FilmstripCacheLive: ObservableObject {
     private var inFlight: [CacheKey: Task<NSImage?, Never>] = [:]
     private var generator: AVAssetImageGenerator?
     private var generatorAssetIdentity: ObjectIdentifier?
+    private var generatorCompositionIdentity: ObjectIdentifier?
 
     public init() {}
 
@@ -40,20 +41,23 @@ public final class FilmstripCacheLive: ObservableObject {
     /// async generation and returns `nil` — the caller (`FilmstripThumbnailView`) re-reads
     /// via `image(forTime:size:)` once `request` resolves, typically from a `.task` that
     /// awaits it directly instead of polling.
-    public func cachedImage(forTime time: Double, size: CGSize) -> NSImage? {
-        cache[key(time: time, size: size)]
+    public func cachedImage(forAsset asset: AVAsset, forTime time: Double, size: CGSize, composition: AVVideoComposition? = nil) -> NSImage? {
+        _ = generator(for: asset, composition: composition)
+        return cache[key(time: time, size: size)]
     }
 
     /// Awaits the thumbnail for `time`/`size` on `asset`, generating and caching it (or
     /// joining an identical in-flight request) if it isn't cached yet. Safe to call
     /// redundantly — e.g. from every `FilmstripThumbnailView.task` — since identical keys
     /// share one underlying `AVAssetImageGenerator.image(at:)` call.
-    public func image(forAsset asset: AVAsset, time: Double, size: CGSize) async -> NSImage? {
+    public func image(forAsset asset: AVAsset, time: Double, size: CGSize, composition: AVVideoComposition? = nil) async -> NSImage? {
+        let generator = generator(for: asset, composition: composition)
+        let identity = ObjectIdentifier(asset)
+        let compositionIdentity = composition.map(ObjectIdentifier.init)
         let key = key(time: time, size: size)
         if let cached = cache[key] { return cached }
         if let existing = inFlight[key] { return await existing.value }
 
-        let generator = generator(for: asset)
         let task = Task<NSImage?, Never> { [weak self] in
             let cmTime = CMTime(seconds: time, preferredTimescale: 600)
             let image: NSImage?
@@ -63,7 +67,7 @@ public final class FilmstripCacheLive: ObservableObject {
             } catch {
                 image = nil
             }
-            self?.store(image, for: key)
+            if self?.generatorAssetIdentity == identity, self?.generatorCompositionIdentity == compositionIdentity { self?.store(image, for: key) }
             return image
         }
         inFlight[key] = task
@@ -76,7 +80,7 @@ public final class FilmstripCacheLive: ObservableObject {
     }
 
     private func key(time: Double, size: CGSize) -> CacheKey {
-        let quantizedTime = (time / Self.timeQuantum).rounded() * Self.timeQuantum
+        let quantizedTime = generatorCompositionIdentity == nil ? (time / Self.timeQuantum).rounded() * Self.timeQuantum : time
         return CacheKey(time: quantizedTime, width: Int(size.width.rounded()), height: Int(size.height.rounded()))
     }
 
@@ -84,17 +88,19 @@ public final class FilmstripCacheLive: ObservableObject {
     /// compared, since a new `PlayerController`/project load hands this cache a new asset)
     /// rather than creating one per request — generators are non-trivial to spin up and
     /// this cache already de-duplicates the requests that would otherwise each need one.
-    private func generator(for asset: AVAsset) -> AVAssetImageGenerator {
+    private func generator(for asset: AVAsset, composition: AVVideoComposition?) -> AVAssetImageGenerator {
         let identity = ObjectIdentifier(asset)
-        if let generator, generatorAssetIdentity == identity {
+        if let generator, generatorAssetIdentity == identity, generatorCompositionIdentity == composition.map(ObjectIdentifier.init) {
             return generator
         }
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
-        generator.requestedTimeToleranceBefore = CMTime(seconds: 0.5, preferredTimescale: 600)
-        generator.requestedTimeToleranceAfter = CMTime(seconds: 0.5, preferredTimescale: 600)
+        generator.videoComposition = composition
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
         self.generator = generator
         self.generatorAssetIdentity = identity
+        self.generatorCompositionIdentity = composition.map(ObjectIdentifier.init)
         cache.removeAll()
         inFlight.removeAll()
         return generator

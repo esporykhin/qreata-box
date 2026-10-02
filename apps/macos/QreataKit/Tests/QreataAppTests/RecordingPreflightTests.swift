@@ -67,6 +67,17 @@ final class RecordingPreflightTests: XCTestCase {
         XCTAssertEqual(report.items.first(where: { $0.check == .diskSpace })?.status, .blocked)
     }
 
+    func testDiskGateIncludesCameraAndAudioAtTheSelectedQuality() {
+        let config = RecordingConfiguration(preset: .p1080, captureCamera: true, captureMic: true,
+                                            captureTarget: .display(.init(displayID: 7)))
+        // This passed the old screen-only estimate, then failed at session startup.
+        let report = evaluate(configuration: config, freeBytes: 464_019_456) { _ in .granted }
+        XCTAssertFalse(report.canRecord)
+        let disk = report.items.first { $0.check == .diskSpace }
+        XCTAssertEqual(disk?.status, .blocked)
+        XCTAssertEqual(disk?.disk?.expectedBytesPerSecond ?? 0, 2_282_000, accuracy: 1)
+    }
+
     func testUnknownDiskCapacityWarnsButDoesNotBlock() {
         let report = evaluate(configuration: configuration(), freeBytes: nil) { _ in .granted }
 
@@ -112,14 +123,24 @@ final class ActiveRecordingPreflightTests: XCTestCase {
         XCTAssertEqual(item.id, .camera)
     }
 
-    func testStartFailureBlocksRequiredTrackAndWarnsForSystemAudio() {
+    func testStartupFailureDoesNotInventFailuresForEveryDevice() {
         let report = ActivePreflightEvaluator.evaluate(
-            expectedTracks: [.screen, .systemAudio], snapshot: nil, startFailure: "boom")
-
+            expectedTracks: [.screen, .systemAudio, .camera, .microphone], snapshot: nil,
+            startFailure: .startup)
         XCTAssertFalse(report.canRecord)
-        XCTAssertEqual(report.items.first { $0.track == .screen }?.status, .blocked)
-        XCTAssertEqual(report.items.first { $0.track == .systemAudio }?.status, .warning)
-        XCTAssertTrue(report.items.allSatisfy { $0.diagnosticDetail == "boom" })
+        XCTAssertTrue(report.items.isEmpty)
+        XCTAssertEqual(report.startupFailure, .startup)
+    }
+
+    func testDiskFailurePreservesEstimateWithoutReportingBrokenStreams() {
+        let estimate = CaptureDiskEstimate(status: .warning, freeBytes: 464_019_456)
+        let failure = ActivePreflightFailure(error: RecordingError.diskSpace(estimate))
+        let report = ActivePreflightEvaluator.evaluate(
+            expectedTracks: [.screen, .systemAudio, .camera, .microphone], snapshot: nil,
+            startFailure: failure)
+        XCTAssertFalse(report.canRecord)
+        XCTAssertTrue(report.items.isEmpty)
+        XCTAssertEqual(report.startupFailure, .diskSpace(estimate))
     }
 
     func testMissingSnapshotUsesTheSameRequiredVersusOptionalGate() {

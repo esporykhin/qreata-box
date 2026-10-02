@@ -1,6 +1,7 @@
 import AVFoundation
 import Combine
 import EditModel
+import MediaEffects
 import Foundation
 import Recorder
 
@@ -64,7 +65,7 @@ public final class PlayerController: ObservableObject {
 
     public let screenPlayer: AVPlayer
     public let cameraPlayer: AVPlayer?
-    public let micPlayer: AVPlayer?
+    public private(set) var micPlayer: AVPlayer?
     /// Pixel-buffer tap on the camera player item, for the editor preview's real
     /// virtual-background rendering (`PreviewPlayerView.CameraBubbleEffectView`) — `nil`
     /// whenever there's no camera track. BGRA to match the live bubble compositor's
@@ -164,6 +165,7 @@ public final class PlayerController: ObservableObject {
             self.micPlayer = nil
         }
 
+        refreshPrivacyRegions()
         applyAudioMix(viewModel.effectiveAudioMix)
 
         if cameraAsset != nil || cameraURL != nil {
@@ -417,6 +419,53 @@ public final class PlayerController: ObservableObject {
     /// behind it. The final seek of a drag (`onEnded`) must still call this with
     /// `precise: true` (the default) so playback resumes from the exact position the user
     /// released on, not wherever the last tolerant seek happened to land.
+    private var screenRebuildGeneration = 0
+
+    public func rebuildScreenForFreezes() async {
+        screenRebuildGeneration += 1
+        let generation = screenRebuildGeneration
+        let position = viewModel.playheadEdited
+        pause()
+        do {
+            let playback = try await ScreenPlaybackAssetBuilder.build(projectURL: viewModel.projectURL,
+                manifest: viewModel.manifest, freezeRanges: viewModel.state.screenFreezeRanges ?? [],
+                trackEdits: viewModel.state.trackMediaEdits ?? [])
+            guard generation == screenRebuildGeneration else { return }
+            let micURL = try await MicrophoneTimelineMaterializer.url(projectURL: viewModel.projectURL,
+                manifest: viewModel.manifest, trackEdits: viewModel.state.trackMediaEdits ?? [])
+            guard generation == screenRebuildGeneration else { return }
+            let duration = if let micURL { try? await AVURLAsset(url: micURL).load(.duration).seconds } else { nil as Double? }
+            guard generation == screenRebuildGeneration else { return }
+            objectWillChange.send()
+            viewModel.microphonePlaybackURL = micURL
+            micDuration = duration
+            if let micURL {
+                if micPlayer == nil { micPlayer = AVPlayer() }
+                micPlayer?.automaticallyWaitsToMinimizeStalling = false
+                micPlayer?.replaceCurrentItem(with: AVPlayerItem(url: micURL))
+            } else {
+                micPlayer?.pause()
+                micPlayer = nil
+            }
+            screenPlayer.replaceCurrentItem(with: AVPlayerItem(asset: playback.asset))
+            refreshPrivacyRegions()
+            seek(toEdited: position)
+        } catch {
+            viewModel.lastRejection = error.localizedDescription
+            viewModel.rejectionSeq += 1
+        }
+    }
+
+    public func refreshPrivacyRegions() {
+        guard let item = screenPlayer.currentItem else { return }
+        objectWillChange.send()
+        item.videoComposition = PrivacyRenderer.composition(asset: item.asset,
+            regions: viewModel.previewPrivacyRegions, leadIn: screenLeadIn)
+        if item.status == .readyToPlay, !isPlaying {
+            screenPlayer.seek(to: item.currentTime(), toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+    }
+
     public func seek(toEdited edited: Double, precise: Bool = true) {
         let sourceTime = Timeline.sourceTime(forEdited: edited, in: viewModel.state.segments)
         seekScreen(toSessionSource: sourceTime, precise: precise)

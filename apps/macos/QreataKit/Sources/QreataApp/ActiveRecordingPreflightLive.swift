@@ -12,14 +12,15 @@ private final class ActivePreflightSnapshotBox {
 @MainActor
 enum ActiveRecordingPreflightLive {
     static func run(configuration: RecordingConfiguration, cameraID: String?, micID: String?,
-                    timeout: TimeInterval = 4) async -> ActivePreflightReport {
+                    destination: URL? = nil, timeout: TimeInterval = 4) async -> ActivePreflightReport {
         let expected: [CaptureTrack] = configuration.mode == .cameraOnly
             ? [.camera] + (configuration.captureMic ? [.microphone] : [])
             : [.screen, .systemAudio]
                 + (configuration.captureCamera ? [.camera] : [])
             + (configuration.captureMic ? [.microphone] : [])
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("Qreata-Preflight-\(UUID().uuidString)", isDirectory: true)
+        // Probe on the same volume as the real recording, including disk reserve checks.
+        let root = (destination ?? FileManager.default.temporaryDirectory)
+            .appendingPathComponent(".Qreata-Preflight-\(UUID().uuidString)", isDirectory: true)
         let project = root.appendingPathComponent("probe.qreataproj", isDirectory: true)
         let box = ActivePreflightSnapshotBox()
         let handle = SessionHandleLive(configuration: configuration,
@@ -57,13 +58,13 @@ enum ActiveRecordingPreflightLive {
             await handle.cancel()
             try? FileManager.default.removeItem(at: root)
             return ActivePreflightEvaluator.evaluate(expectedTracks: expected, snapshot: box.latest,
-                                                     startFailure: "cancelled")
+                                                     startFailure: .startup)
         } catch {
             await handle.cancel()
             try? FileManager.default.removeItem(at: root)
             FileLog.log("ActivePreflight: failed \(String(describing: error))")
             return ActivePreflightEvaluator.evaluate(expectedTracks: expected, snapshot: box.latest,
-                                                     startFailure: String(describing: error))
+                                                     startFailure: .init(error: error))
         }
     }
 }

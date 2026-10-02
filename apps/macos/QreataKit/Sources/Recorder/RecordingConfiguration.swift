@@ -51,6 +51,7 @@ public struct RecordingConfiguration: Equatable, Codable {
     public var captureTarget: CaptureTarget?
     /// Persistent, additive privacy exclusions applied by the shared SCK filter factory.
     public var capturePrivacyPolicy: CapturePrivacyPolicy
+    public var privacyRegions: [PrivacyRegion]?
 
     public static let audioBitrate = 128_000
 
@@ -61,7 +62,8 @@ public struct RecordingConfiguration: Equatable, Codable {
                 cameraBackground: CameraBackgroundEffect? = nil, cursorEnabled: Bool = true,
                 cameraShape: CameraShape = .circle,
                 captureTarget: CaptureTarget? = nil,
-                capturePrivacyPolicy: CapturePrivacyPolicy = .init()) {
+                capturePrivacyPolicy: CapturePrivacyPolicy = .init(),
+                privacyRegions: [PrivacyRegion]? = nil) {
         self.preset = preset; self.fps = fps
         self.mode = mode
         self.cameraCanvasFormat = cameraCanvasFormat
@@ -71,6 +73,7 @@ public struct RecordingConfiguration: Equatable, Codable {
         self.cameraShape = cameraShape
         self.captureTarget = captureTarget
         self.capturePrivacyPolicy = capturePrivacyPolicy
+        self.privacyRegions = privacyRegions
     }
 
     public var videoBitrate: Int {

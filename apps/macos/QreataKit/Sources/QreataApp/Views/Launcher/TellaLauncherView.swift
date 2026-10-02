@@ -121,6 +121,7 @@ struct TellaLauncherView: View {
                     qualityControls
                     sourceAndTrackControls
                     if viewModel.recordingMode == .screen {
+                        RecordingPrivacyControl(viewModel: viewModel)
                         selfViewControls
                         backgroundControls
                     }
@@ -632,7 +633,8 @@ struct TellaLauncherView: View {
         let activeReport = await ActiveRecordingPreflightLive.run(
             configuration: viewModel.currentRecordingConfiguration,
             cameraID: viewModel.selectedCameraID,
-            micID: viewModel.selectedMicID
+            micID: viewModel.selectedMicID,
+            destination: viewModel.projectsDirectory
         )
         if restorePreview {
             selfPreview.start(deviceID: viewModel.selectedCameraID, phase: viewModel.phase)
@@ -723,6 +725,22 @@ struct TellaLauncherView: View {
             .background(Theme.Light.background)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         } else if let activePreflightReport {
+            if let failure = activePreflightReport.startupFailure {
+                switch failure {
+                case .diskSpace(let estimate):
+                    preflightRow(.init(check: .diskSpace, status: .blocked,
+                                       permission: nil, sourceError: nil, disk: estimate))
+                case .captureSource(let error):
+                    preflightRow(.init(check: .captureSource, status: .blocked,
+                                       permission: nil, sourceError: error, disk: nil))
+                case .startup:
+                    HStack(spacing: 10) {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(Color(hex: "#DC2626"))
+                        Text(QreataL10n.tr("preflight.startFailed"))
+                            .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                    }.padding(10)
+                }
+            }
             ForEach(activePreflightReport.items.filter { $0.status != .ready }) { item in
                 HStack(spacing: 10) {
                     Image(systemName: activePreflightIcon(item.status))
@@ -790,7 +808,7 @@ struct TellaLauncherView: View {
                 Text(preflightDetail(item))
                     .font(.system(size: 10.5))
                     .foregroundStyle(Theme.Light.textMuted)
-                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 6)
             if item.status == .blocked, let permission = item.permission {
@@ -839,7 +857,8 @@ struct TellaLauncherView: View {
         if let sourceError = item.sourceError { return CaptureTargetErrorMessage.text(sourceError) }
         if item.check == .diskSpace {
             if let bytes = item.disk?.freeBytes {
-                return QreataL10n.format("preflight.diskFree", ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+                return QreataL10n.format(item.status == .blocked ? "preflight.diskLow" : "preflight.diskFree",
+                                        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
             }
             return QreataL10n.tr("preflight.diskUnknown")
         }

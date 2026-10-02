@@ -91,11 +91,11 @@ struct EditorScreenView: View {
             let manifest = vm.manifest
             let screenURL = store.mediaURL(in: projectURL, file: manifest.screenFile)
             let screenPlayback = try await ScreenPlaybackAssetBuilder.build(projectURL: projectURL,
-                                                                            manifest: manifest)
+                                                                            manifest: manifest, freezeRanges: vm.state.screenFreezeRanges ?? [], trackEdits: vm.state.trackMediaEdits ?? [])
             let cameraURL = manifest.cameraFile.map { store.mediaURL(in: projectURL, file: $0) }
             let cameraAsset = try await MediaAssetBuilderLive.build(projectURL: projectURL, manifest: manifest,
                                                                      role: .camera, legacyFile: manifest.cameraFile)
-            let micURL = try await MicrophoneTimelineMaterializer.url(projectURL: projectURL, manifest: manifest)
+            let micURL = try await MicrophoneTimelineMaterializer.url(projectURL: projectURL, manifest: manifest, trackEdits: vm.state.trackMediaEdits ?? [])
             vm.microphonePlaybackURL = micURL
             let controller = PlayerController(viewModel: vm, screenURL: screenURL,
                                               screenAsset: screenPlayback.asset,
@@ -140,6 +140,12 @@ struct EditorScreenView: View {
     }
 
     private func installReplaceTakeAction() {
+        model.editorOnReplaceVideo = { [weak model, weak recorderViewModel] range in
+            guard let model, let recorderViewModel else { return }
+            guard licenseController.gateAllowed() else { model.sheet = .license; return }
+            model.startReplacingTake(in: projectURL, sourceRange: range,
+                                     recorder: recorderViewModel, videoOnly: true)
+        }
         model.editorOnReplaceTake = { [weak model, weak recorderViewModel] sourceRange in
             guard let model, let recorderViewModel else { return }
             guard licenseController.gateAllowed() else {
@@ -162,5 +168,6 @@ struct EditorScreenView: View {
         model.editorTeardown = nil
         model.editorOnAddClip = {}
         model.editorOnReplaceTake = { _ in }
+        model.editorOnReplaceVideo = { _ in }
     }
 }

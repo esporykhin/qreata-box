@@ -11,6 +11,15 @@ import CoreMedia
 /// dropped it. These tests pin the fixed contract: anchor and append must always be the same
 /// value, for any offset.
 final class ScreenTrackRecorderPTSTests: XCTestCase {
+    func testAudioBoundaryRejectsLateVideoAndDuplicateFrozenFrame() {
+        let time: (Double) -> CMTime = { CMTime(seconds: $0, preferredTimescale: 600) }
+        XCTAssertFalse(screenCanAppendPTS(time(4.99), start: time(5), last: time(5)))
+        XCTAssertFalse(screenCanAppendPTS(time(5), start: time(5), last: time(5)))
+        XCTAssertFalse(screenCanAppendPTS(time(5.01), start: time(0), last: time(5.02)))
+        XCTAssertTrue(screenCanAppendPTS(time(5.04), start: time(5), last: time(5)))
+        XCTAssertTrue(screenCanAppendPTS(time(5), start: time(5), last: nil))
+    }
+
     func testAnchorAndAppendAreEqualForZeroOffset() {
         let pts = CMTime(seconds: 12.5, preferredTimescale: 600)
         let times = anchorAndAppendTimes(samplePTS: pts, offset: .zero)

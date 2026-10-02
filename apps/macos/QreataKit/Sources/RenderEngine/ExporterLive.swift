@@ -29,22 +29,34 @@ public final class Exporter {
     public init() {}
 
     public func export(_ request: ExportRequest, progress: @escaping (Double) -> Void) async throws {
-        let renderPlan = RenderPlan(state: request.state, manifest: request.manifest)
+        var planningManifest = request.manifest
+        if (request.state.trackMediaEdits ?? []).contains(where: { $0.role == .microphone }) {
+            planningManifest.micFile = planningManifest.micFile ?? "edited-microphone.m4a"
+        }
+        let renderPlan = RenderPlan(state: request.state, manifest: planningManifest)
         let backgroundSpec = BackgroundSpec.parse(request.state.background, projectURL: request.projectURL)
-        guard let screenAsset = try await MediaAssetBuilderLive.build(projectURL: request.projectURL,
+        guard let originalScreenAsset = try await MediaAssetBuilderLive.build(projectURL: request.projectURL,
                                                                        manifest: request.manifest,
                                                                        role: .screen,
                                                                        legacyFile: request.manifest.screenFile) else {
             throw RenderError.writerFailed("project has no screen source")
         }
+        let replacedScreen = try await TrackMediaEditAsset.applying(request.state.trackMediaEdits ?? [], role: .screen,
+            to: originalScreenAsset, projectURL: request.projectURL, duration: request.manifest.durationSeconds,
+            leadIn: renderPlan.leadIns.screen) ?? originalScreenAsset
+        let screenAsset = try await ScreenFreezeAsset.applying(request.state.screenFreezeRanges ?? [],
+            to: replacedScreen, leadIn: renderPlan.leadIns.screen, fps: request.manifest.fps)
         let cameraAsset = try await MediaAssetBuilderLive.build(projectURL: request.projectURL,
                                                                  manifest: request.manifest,
                                                                  role: .camera,
                                                                  legacyFile: request.manifest.cameraFile)
-        let micAsset = try await MediaAssetBuilderLive.build(projectURL: request.projectURL,
+        let originalMicAsset = try await MediaAssetBuilderLive.build(projectURL: request.projectURL,
                                                               manifest: request.manifest,
                                                               role: .microphone,
                                                               legacyFile: request.manifest.micFile)
+        let micAsset = try await TrackMediaEditAsset.applying(request.state.trackMediaEdits ?? [], role: .microphone,
+            to: originalMicAsset, projectURL: request.projectURL, duration: request.manifest.durationSeconds,
+            leadIn: renderPlan.leadIns.mic)
         let separateSystemAudioAsset = try await MediaAssetBuilderLive.build(projectURL: request.projectURL,
                                                                               manifest: request.manifest,
                                                                               role: .systemAudio,
@@ -58,7 +70,15 @@ public final class Exporter {
         let cursorTimeline = loadCursorTimeline(projectURL: request.projectURL, manifest: request.manifest)
         let transcript = loadTranscript(projectURL: request.projectURL)
 
-        let insertions = AudioMixPlanner.insertions(plan: renderPlan, segments: request.state.segments)
+        let hasSystemAudio = try await !(separateSystemAudioAsset ?? screenAsset).loadTracks(withMediaType: .audio).isEmpty
+        let hasMicrophoneAudio: Bool
+        if let micAsset { hasMicrophoneAudio = try await !micAsset.loadTracks(withMediaType: .audio).isEmpty }
+        else { hasMicrophoneAudio = false }
+        // Legacy imports can be video-only despite the planner's default system track.
+        // Never send an entirely empty audio composition to AVAssetExportSession.
+        let insertions = AudioMixPlanner.insertions(plan: renderPlan, segments: request.state.segments).filter {
+            $0.track == .screenAudio ? hasSystemAudio : hasMicrophoneAudio
+        }
         let stages = ExportStages.plan(hasAudioInsertions: !insertions.isEmpty)
 
         let tempDirectory = try makeTempDirectory()
@@ -111,7 +131,10 @@ public final class Exporter {
     private static func canPassThroughVideo(state: EditState, manifest: ProjectManifest,
                                             cameraAsset: AVAsset?, cursorTimeline: CursorTimeline,
                                             screenLeadIn: Double) -> Bool {
-        guard !manifest.isCameraOnly, cameraAsset == nil,
+        guard (state.privacyRegions ?? []).isEmpty,
+              (state.screenFreezeRanges ?? []).isEmpty,
+              !(state.trackMediaEdits ?? []).contains(where: { $0.role == .screen }),
+              !manifest.isCameraOnly, cameraAsset == nil,
               abs(screenLeadIn) < 0.001,
               state.zoomRegions.isEmpty, state.videoPadding == 0, state.videoBorderRadius == 0,
               state.captionsEnabled != true,

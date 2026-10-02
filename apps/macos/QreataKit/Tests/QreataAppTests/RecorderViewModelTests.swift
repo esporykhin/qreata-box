@@ -556,9 +556,14 @@ final class RecorderViewModelTests: XCTestCase {
 
     func test_selectedDisplayID_defaultsToNil_meaningMainDisplay() {
         let tempDir = makeTempDirectory()
+        let suite = "qreata-default-display-test-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
         let sut = RecorderViewModel(sessionFactory: { _ in FakeSessionHandle() },
-                                    projectDirectory: tempDir)
-
+                                    projectDirectory: tempDir, settings: AppSettings(defaults: defaults))
         XCTAssertNil(sut.selectedDisplayID)
     }
 

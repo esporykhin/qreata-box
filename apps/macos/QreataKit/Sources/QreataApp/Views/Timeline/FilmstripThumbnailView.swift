@@ -12,6 +12,7 @@ struct FilmstripThumbnailView: View {
     let asset: AVAsset
     let plan: FilmstripPlan.Thumbnail
     let size: CGSize
+    var composition: AVVideoComposition? = nil
     @ObservedObject var cache: FilmstripCacheLive
 
     /// How long a reflow must go quiet before its thumbnail request actually fires.
@@ -30,16 +31,20 @@ struct FilmstripThumbnailView: View {
         }
         .frame(width: plan.width, height: size.height)
         .clipped()
-        .task(id: TaskID(time: plan.fileTime, width: size.width, height: size.height)) {
-            image = cache.cachedImage(forTime: plan.fileTime, size: size)
+        .task(id: TaskID(asset: ObjectIdentifier(asset), composition: composition.map(ObjectIdentifier.init), time: plan.fileTime, width: size.width, height: size.height)) {
+            image = cache.cachedImage(forAsset: asset, forTime: plan.fileTime, size: size, composition: composition)
             guard image == nil else { return }
             try? await Task.sleep(for: Self.debounce)
             guard !Task.isCancelled else { return }
-            image = await cache.image(forAsset: asset, time: plan.fileTime, size: size)
+            let loaded = await cache.image(forAsset: asset, time: plan.fileTime, size: size, composition: composition)
+            guard !Task.isCancelled else { return }
+            image = loaded
         }
     }
 
     private struct TaskID: Equatable {
+        let asset: ObjectIdentifier
+        let composition: ObjectIdentifier?
         let time: Double
         let width: CGFloat
         let height: CGFloat

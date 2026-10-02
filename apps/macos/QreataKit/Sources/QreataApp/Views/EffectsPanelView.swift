@@ -54,6 +54,8 @@ struct EffectsPanelView: View {
             CursorSection(viewModel: viewModel)
         case .audio:
             audioInfo
+        case .privacy:
+            EditorPrivacySection(viewModel: viewModel, player: player)
         }
     }
 

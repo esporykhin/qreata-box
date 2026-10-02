@@ -24,7 +24,7 @@ public struct AppendedClipTranscription {
                 locale: String? = nil) {
         let resolvedLocale = locale ?? "auto"
         self.init(store: store, engine: engine, locale: resolvedLocale,
-                  materializeMicrophone: MicrophoneTimelineMaterializer.url)
+                  materializeMicrophone: { try await MicrophoneTimelineMaterializer.url(projectURL: $0, manifest: $1) })
     }
 
     init(store: ProjectStore = ProjectStore(), engine: TranscriptionEngine = WhisperKitEngineLive(),

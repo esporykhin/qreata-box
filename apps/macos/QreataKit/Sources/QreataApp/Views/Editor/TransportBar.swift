@@ -15,90 +15,56 @@ struct TransportBar: View {
     @Binding var selectedReplaceRange: TimeRange?
     let canReplaceSelection: Bool
     let onReplaceSelection: () -> Void
+    @Binding var selectedTrack: EditorTrackSelection
+    var onReplaceVideo: () -> Void
+    var onRecordVoice: () -> Void
     @Binding var timelineScale: CGFloat
 
     private static let speeds: [Float] = [1.0, 1.25, 1.5, 2.0]
-    /// Total row height, fixed regardless of parent layout — the row sits between two
-    /// flexible siblings (the `ZStack` preview above, `maxHeight: .infinity`, and
-    /// `TimelineView` below), so without an explicit height here a misbehaving ancestor
-    /// could stretch it and blow up every icon inside along with it.
-    private static let rowHeight: CGFloat = 44
+    private enum Panel { case track, playbackSpeed, segment }
+    @State private var activePanel: Panel?
+
+    private func presented(_ panel: Panel) -> Binding<Bool> {
+        Binding(get: { activePanel == panel }, set: { if !$0, activePanel == panel { activePanel = nil } })
+    }
+
+    private func perform(_ action: @escaping () -> Void) {
+        activePanel = nil
+        DispatchQueue.main.async(execute: action)
+    }
 
     var body: some View {
-        GeometryReader { proxy in
-            if proxy.size.width < 760 {
-                compactControls
-            } else {
-                fullControls
-            }
-        }
-        .frame(height: Self.rowHeight)
-        .fixedSize(horizontal: false, vertical: true)
-        .background(Theme.Light.surface)
-        .overlay(alignment: .top) {
-            Rectangle().fill(Theme.Light.line).frame(height: 1)
-        }
-    }
-
-    private var fullControls: some View {
-        HStack(spacing: Theme.Spacing.sm) {
-            transportControls
-            speedMenu
-            timeReadout
-            Spacer(minLength: Theme.Spacing.sm)
-            splitDeleteControls
-            replaceControls
-            Spacer(minLength: Theme.Spacing.sm)
-            zoomSlider
-        }
-        .padding(.horizontal, Theme.Spacing.md)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var compactControls: some View {
-        HStack(spacing: Theme.Spacing.sm) {
-            transportControls
-            speedMenu
-            timeReadout
-            Spacer(minLength: 4)
-            splitDeleteControls
-            if selectedReplaceRange != nil {
-                replaceControls
-            }
-        }
-        .padding(.horizontal, Theme.Spacing.sm)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    @ViewBuilder
-    private var replaceControls: some View {
-        if let range = selectedReplaceRange {
-            HStack(spacing: 6) {
-                Text("\(formatTime(range.start))–\(formatTime(range.end))")
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(canReplaceSelection ? Theme.Light.textPrimary : Theme.danger)
-                Button(QreataL10n.tr("transport.replaceTake"), action: onReplaceSelection)
-                    .buttonStyle(.qreataCompact)
-                    .disabled(!canReplaceSelection)
-                    .help(canReplaceSelection
-                          ? QreataL10n.tr("transport.replaceTakeHint")
-                          : QreataL10n.tr("transport.replaceTakeCrossesCut"))
-                Button {
-                    selectedReplaceRange = nil
-                } label: {
-                    Image(systemName: "xmark")
+        VStack(spacing: 0) {
+            GeometryReader { proxy in
+                HStack(spacing: 10) {
+                    transportControls
+                    if proxy.size.width > 350 { speedMenu }
+                    timeReadout
+                    Spacer(minLength: 0)
+                    if proxy.size.width > 620 { zoomSlider }
                 }
-                .buttonStyle(CircularSecondaryButtonStyle(diameter: 24))
-                .help(QreataL10n.tr("transport.clearSelection"))
-            .accessibilityLabel(QreataL10n.tr("transport.clearSelection"))
+                .padding(.horizontal, 12).frame(maxHeight: .infinity)
+            }.frame(height: 44)
+            Divider()
+            HStack(spacing: 8) {
+                trackSelector
+                ViewThatFits(in: .horizontal) {
+                    splitDeleteControls(compact: false)
+                    splitDeleteControls(compact: true)
+                }
+                .popover(isPresented: presented(.segment), arrowEdge: .top) { segmentPanel }
+                Spacer(minLength: 0)
+                if selectedReplaceRange != nil {
+                    Button { selectedReplaceRange = nil } label: { Image(systemName: "xmark.circle") }
+                        .buttonStyle(.plain).help(QreataL10n.tr("transport.clearSelection"))
+                }
             }
-        } else {
-            Text(QreataL10n.tr("transport.replaceTakeSelectHint"))
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(Theme.Light.textMuted)
-                .lineLimit(1)
-                .help(QreataL10n.tr("transport.replaceTakeSelectHint"))
+            .padding(.horizontal, 12).frame(height: 44)
         }
+        .onChange(of: selectedSegmentID) { _, _ in activePanel = nil }
+        .onChange(of: selectedReplaceRange) { _, _ in activePanel = nil }
+        .background(Theme.Light.surface)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.Light.line).frame(height: 1) }
     }
 
     // MARK: - Transport
@@ -147,37 +113,133 @@ struct TransportBar: View {
 
     // MARK: - Speed menu
 
-    private var speedMenu: some View {
-        Menu {
-            ForEach(Self.speeds, id: \.self) { speed in
-                Button {
-                    player.playbackRate = speed
-                } label: {
-                    if player.playbackRate == speed {
-                        Label(Self.speedLabel(speed), systemImage: "checkmark")
-                    } else {
-                        Text(Self.speedLabel(speed))
+    private var trackSelector: some View {
+        Button { activePanel = .track } label: {
+            HStack(spacing: 6) {
+                Image(systemName: trackIcon(selectedTrack))
+                Text(QreataL10n.tr("transport.track." + selectedTrack.rawValue))
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+            }
+        }
+        .buttonStyle(.qreataCompact).fixedSize()
+        .accessibilityLabel(QreataL10n.tr("transport.track"))
+        .accessibilityValue(QreataL10n.tr("transport.track." + selectedTrack.rawValue))
+        .popover(isPresented: presented(.track), arrowEdge: .top) {
+            VStack(alignment: .leading, spacing: 4) {
+                panelTitle("transport.track")
+                ForEach(EditorTrackSelection.allCases, id: \.self) { track in
+                    panelAction("transport.track." + track.rawValue, icon: trackIcon(track), selected: selectedTrack == track) {
+                        selectedTrack = track
                     }
                 }
-            }
-        } label: {
-            Text(Self.speedLabel(player.playbackRate))
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Theme.Light.textPrimary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Theme.Light.panel)
-                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
-                        .strokeBorder(Theme.Light.line, lineWidth: 1)
-                )
+            }.padding(10).frame(width: 210).background(Theme.Light.surface)
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
+    }
+
+    private func trackIcon(_ track: EditorTrackSelection) -> String {
+        switch track {
+        case .all: "square.stack.3d.up"
+        case .screen: "rectangle.on.rectangle"
+        case .microphone: "waveform"
+        }
+    }
+
+    private var speedMenu: some View {
+        Button { activePanel = .playbackSpeed } label: {
+            HStack(spacing: 5) {
+                Text(Self.speedLabel(player.playbackRate))
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+            }
+        }
+        .buttonStyle(.qreataCompact).fixedSize()
         .help(QreataL10n.tr("transport.speed"))
-            .accessibilityLabel(QreataL10n.tr("transport.speed"))
-        .pointingCursor()
+        .accessibilityLabel(QreataL10n.tr("transport.speed"))
+        .popover(isPresented: presented(.playbackSpeed), arrowEdge: .top) {
+            VStack(alignment: .leading, spacing: 12) {
+                panelTitle("transport.speed")
+                HStack(spacing: 6) {
+                    ForEach(Self.speeds, id: \.self) { speed in
+                        speedChip(Double(speed), selected: player.playbackRate == speed) {
+                            player.playbackRate = speed
+                        }
+                    }
+                }
+            }.padding(14).background(Theme.Light.surface)
+        }
+    }
+
+    private func panelTitle(_ key: String) -> some View {
+        Text(QreataL10n.tr(key))
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(Theme.Light.textSecondary)
+            .padding(.horizontal, 8).padding(.vertical, 6)
+    }
+
+    private func panelAction(_ key: String, icon: String, selected: Bool = false,
+                             action: @escaping () -> Void) -> some View {
+        Button { perform(action) } label: {
+            HStack(spacing: 10) {
+                Image(systemName: icon).frame(width: 18).foregroundStyle(Theme.accent)
+                Text(QreataL10n.tr(key)).lineLimit(2).multilineTextAlignment(.leading)
+                Spacer(minLength: 8)
+                if selected { Image(systemName: "checkmark").foregroundStyle(Theme.accent) }
+            }
+            .font(.system(size: 12, weight: .medium))
+            .padding(.horizontal, 10).padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }.buttonStyle(EditorPanelRowStyle(selected: selected))
+    }
+
+    private func speedChip(_ speed: Double, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button { perform(action) } label: {
+            Text(Self.speedLabel(Float(speed)))
+                .font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                .frame(minWidth: 30).padding(.horizontal, 6).padding(.vertical, 8)
+        }.buttonStyle(EditorPanelRowStyle(selected: selected))
+    }
+
+    private var segmentPanel: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                panelTitle("transport.fragmentActions")
+                Spacer()
+                if let range = sourceRange {
+                    Text("\(formatTime(Timeline.editedTime(forSource: range.start, in: viewModel.state.segments)))–\(formatTime(Timeline.editedTime(forSource: range.end, in: viewModel.state.segments)))")
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Theme.Light.textSecondary).padding(.trailing, 8)
+                }
+            }
+            panelAction("transport.replaceVideo", icon: "video.badge.plus", action: onReplaceVideo)
+            panelAction("transport.recordVoice", icon: "mic", action: onRecordVoice)
+            panelAction("transport.removeVoice", icon: "waveform.slash", action: deleteVoice)
+            panelAction("transport.freezeVideo", icon: "pause.rectangle") {
+                guard let range = sourceRange else { return }
+                player.pause(); viewModel.freezeScreen(range: range)
+            }
+            if let segment = selectedSegment {
+                if (viewModel.state.screenFreezeRanges ?? []).contains(where: { $0.start <= segment.start && $0.end >= segment.end }) {
+                    panelAction("transport.restoreVideo", icon: "arrow.uturn.backward") {
+                        viewModel.toggleScreenFreeze(segmentID: segment.id)
+                    }
+                }
+                Divider().padding(.vertical, 6)
+                panelAction(segment.muted ? "transport.unmuteSegment" : "transport.muteSegment", icon: segment.muted ? "speaker.wave.2" : "speaker.slash") {
+                    viewModel.setSegmentMuted(id: segment.id, muted: !segment.muted)
+                }
+                panelTitle("transport.segmentSpeed")
+                HStack(spacing: 4) {
+                    ForEach([1.0, 1.25, 1.5, 2.0, 3.0, 4.0], id: \.self) { speed in
+                        speedChip(speed, selected: segment.speed == speed) {
+                            viewModel.setSegmentSpeed(id: segment.id, speed: speed)
+                        }
+                    }
+                }.padding(.horizontal, 6).padding(.bottom, 5)
+            }
+            Divider().padding(.vertical, 6)
+            panelAction("transport.replaceTake", icon: "arrow.triangle.2.circlepath", action: onReplaceSelection)
+        }
+        .padding(10).frame(width: 336).background(Theme.Light.surface)
     }
 
     /// Explicit strings, not `String(format:)` — `"%.2g"` on `1.25` renders `"1.2x"`
@@ -202,54 +264,59 @@ struct TransportBar: View {
 
     // MARK: - Split / delete (moved from `TimelineView`'s old toolbar)
 
-    private var splitDeleteControls: some View {
-        HStack(spacing: Theme.Spacing.sm) {
-            toolbarTextButton(QreataL10n.tr("transport.split"), action: viewModel.splitAtPlayhead)
-            toolbarTextButton(QreataL10n.tr("transport.delete"), action: deleteSelectedSegment)
-                .disabled(!canDeleteSelectedSegment)
-            if let segment = selectedSegment {
-                Button {
-                    viewModel.setSegmentMuted(id: segment.id, muted: !segment.muted)
-                } label: {
-                    Image(systemName: segment.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                }
-                .buttonStyle(.qreataCompact)
-                .help(QreataL10n.tr(segment.muted ? "transport.unmuteSegment" : "transport.muteSegment"))
-                Menu {
-                    ForEach([1.0, 1.25, 1.5, 2.0, 3.0, 4.0], id: \.self) { speed in
-                        Button("\(String(format: "%g", speed))×") {
-                            viewModel.setSegmentSpeed(id: segment.id, speed: speed)
-                        }
+    private func splitDeleteControls(compact: Bool) -> some View {
+        HStack(spacing: 8) {
+            Button(action: viewModel.splitAtPlayhead) {
+                if compact { Image(systemName: "scissors") }
+                else { Text(QreataL10n.tr("transport.split")) }
+            }.buttonStyle(.qreataCompact).fixedSize()
+                .help(QreataL10n.tr("transport.split"))
+            Button(action: deleteSelectedSegment) {
+                if compact { Image(systemName: "trash") }
+                else { Text(QreataL10n.tr("transport.delete")) }
+            }.buttonStyle(.qreataCompact).disabled(sourceRange == nil).fixedSize()
+                .help(QreataL10n.tr("transport.deleteHint." + selectedTrack.rawValue))
+            Button { activePanel = .segment } label: {
+                if compact { Image(systemName: "ellipsis.circle") }
+                else {
+                    HStack(spacing: 6) {
+                        Label(QreataL10n.tr("transport.fragmentActions"), systemImage: "ellipsis.circle")
+                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
                     }
-                } label: {
-                    Text("\(String(format: "%g", segment.speed))×")
                 }
-                .help(QreataL10n.tr("transport.segmentSpeed"))
             }
+            .buttonStyle(.qreataCompact).fixedSize().disabled(!canReplaceSelection)
+            .help(QreataL10n.tr("transport.fragmentActions"))
         }
+    }
+
+    private var sourceRange: TimeRange? {
+        if let selectedReplaceRange {
+            return ReplaceTakeSelectionResolver.resolve(editedRange: selectedReplaceRange,
+                segments: viewModel.state.segments, minimumDuration: 0)?.sourceRange
+        }
+        return selectedSegment.map { TimeRange(start: $0.start, end: $0.end) }
+    }
+
+    private func deleteVoice() {
+        guard let range = sourceRange else { return }
+        player.pause()
+        viewModel.addTrackMediaEdit(TrackMediaEdit(role: .microphone, range: range))
     }
 
     private var selectedSegment: EditSegment? {
         viewModel.state.segments.first { $0.id == selectedSegmentID }
     }
 
-    /// Compact toolbar action — smaller footprint than `SecondaryButtonStyle`, which is
-    /// sized for full-width menu-bar/record-setup buttons rather than an inline toolbar.
-    private func toolbarTextButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(title, action: action)
-            .buttonStyle(.qreataCompact)
-    }
-
-    private var canDeleteSelectedSegment: Bool {
-        guard let id = selectedSegmentID else { return false }
-        return viewModel.state.segments.count > 1 && viewModel.state.segments.contains { $0.id == id }
-    }
-
     private func deleteSelectedSegment() {
-        guard let id = selectedSegmentID else { return }
-        viewModel.deleteSegment(id: id)
-        selectedSegmentID = nil
+        player.pause()
+        if viewModel.deleteTimelineSelection(track: selectedTrack, segmentID: selectedSegmentID,
+                                              editedRange: selectedReplaceRange), selectedTrack != .microphone {
+            selectedSegmentID = nil
+            selectedReplaceRange = nil
+        }
     }
+
 
     // MARK: - Timeline zoom
 
@@ -276,5 +343,30 @@ struct TransportBar: View {
         let clamped = max(0, seconds.isFinite ? seconds : 0)
         let total = Int(clamped.rounded(.down))
         return String(format: "%02d:%02d", total / 60, total % 60)
+    }
+}
+
+/// Plain SwiftUI controls keep editor menus independent of NSMenu's selection colors.
+private struct EditorPanelRowStyle: ButtonStyle {
+    var selected = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        Row(configuration: configuration, selected: selected)
+    }
+
+    private struct Row: View {
+        let configuration: ButtonStyle.Configuration
+        let selected: Bool
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(selected ? Theme.accent : Theme.Light.textPrimary)
+                .background(Theme.accent.opacity(configuration.isPressed ? 0.18 : (hovering || selected ? 0.09 : 0)))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .onHover { hovering = $0 }
+                .animation(.easeOut(duration: 0.12), value: hovering)
+                .pointingCursor()
+        }
     }
 }

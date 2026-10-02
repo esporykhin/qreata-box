@@ -96,7 +96,12 @@ public struct PreviewPlayerView: View {
                         .position(x: layout.videoRect.midX, y: layout.videoRect.midY)
                 }
 
-                if viewModel.captionsEnabled, let transcript {
+                if viewModel.showPrivacyEditor, !isExporting {
+                    PrivacyPreviewOverlay(viewModel: viewModel, player: player, layout: layout)
+                        .frame(width: outputFrame.width, height: outputFrame.height)
+                }
+
+                if viewModel.captionsEnabled, !viewModel.state.hasMicrophoneEdit(at: viewModel.playheadSource), let transcript {
                     VideoCaptionOverlay(transcript: transcript, sourceTime: viewModel.playheadSource)
                 }
             }
@@ -275,7 +280,7 @@ public struct PreviewPlayerView: View {
     private var cursorOverlay: some View {
         Canvas { context, size in
             let cursorLayer = viewModel.effectiveCursorLayer
-            let sourceTime = viewModel.playheadSource
+            let sourceTime = viewModel.state.screenImageTime(at: viewModel.playheadSource, fps: viewModel.manifest.fps)
             guard let position = viewModel.cursorTimeline.position(at: sourceTime) else { return }
 
             if cursorLayer.clickHighlight {

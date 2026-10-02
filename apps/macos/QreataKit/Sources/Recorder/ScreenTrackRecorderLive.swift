@@ -1,4 +1,5 @@
 import EditModel
+import MediaEffects
 import Foundation
 import ScreenCaptureKit
 import AVFoundation
@@ -113,6 +114,12 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     /// last known image at an audio-driven boundary instead of leaving one writer open for
     /// minutes.  It is duplicated only at a five-second boundary, never per audio sample.
     private var lastCompleteVideoBuffer: CMSampleBuffer?
+    private var lastRawPrivacyFrame: CMSampleBuffer?
+    private var lastAppliedElementRegions: [PrivacyRegion]?
+    private var elementPrivacyProvider: ScreenElementPrivacyProviding?
+    private var privacyCaptureFrame = CGRect.zero
+    private lazy var recordingPrivacyRegions = configuration.privacyRegions ?? []
+    private lazy var privacyProcessor = RecordingPrivacyProcessor()
     private var nextScreenChunkSequence = 1
     private var nextSystemAudioChunkSequence = 1
     private var isStopping = false
@@ -312,6 +319,9 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     }
 
     private func setUpStream(source: LiveCaptureSource) async throws {
+        let frame = source.cursorFrame.cgRect
+        privacyCaptureFrame = CGRect(x: frame.minX, y: CGDisplayBounds(CGMainDisplayID()).height - frame.maxY,
+                                     width: frame.width, height: frame.height)
         let streamConfiguration = makeStreamConfiguration(sourceRectInPoints: source.sourceRectInPoints)
         let stream = SCStream(filter: source.filter, configuration: streamConfiguration, delegate: self)
         self.stream = stream
@@ -335,6 +345,7 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         hasStartedMedia = false
         timelineOriginPTS = nil
         lastCompleteVideoBuffer = nil
+        lastRawPrivacyFrame = nil
         nextScreenChunkSequence = 1
         nextSystemAudioChunkSequence = 1
         isStopping = false
@@ -366,7 +377,21 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     /// (unshifted) PTS lands right after the last one appended before the pause began. See
     /// `pause()`'s doc comment for why the lock is taken in a synchronous helper.
     public func resume() async {
-        markResumed()
+        await withCheckedContinuation { continuation in
+            outputQueue.async { [self] in
+                // The selection may have changed while paused. An idle desktop must
+                // never seed the next chunk with the previous unprotected cached frame.
+                if let elementPrivacyProvider {
+                    if let tracked = elementPrivacyProvider.regions(in: privacyCaptureFrame, target: configuration.captureTarget),
+                       let raw = lastRawPrivacyFrame {
+                        lastCompleteVideoBuffer = privacyProcessor.process(raw, regions: recordingPrivacyRegions + tracked)
+                    } else { lastCompleteVideoBuffer = nil }
+                }
+                lastAppliedElementRegions = nil
+                markResumed()
+                continuation.resume()
+            }
+        }
     }
 
     private func markPaused() {
@@ -597,6 +622,9 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         // Revalidate first. In particular, a window/app that disappeared during a stream
         // interruption must not cause the continuation to silently capture another source.
         let source = try await captureSourceFactory.resolve()
+        let captureFrame = source.cursorFrame.cgRect
+        privacyCaptureFrame = CGRect(x: captureFrame.minX, y: CGDisplayBounds(CGMainDisplayID()).height - captureFrame.maxY,
+                                     width: captureFrame.width, height: captureFrame.height)
         let newChunk = try makeChunk(outputURL: outputURL, sequence: reserveScreenChunkSequence())
         let newAudioChunk = try makeSystemAudioChunk(outputURL: systemAudioInitialURL(for: outputURL),
                                                       sequence: reserveSystemAudioChunkSequence())
@@ -669,7 +697,7 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         }
         switch type {
         case .screen:
-            handleVideo(sampleBuffer)
+            autoreleasepool { handleVideo(sampleBuffer) }
         case .audio:
             handleAudio(sampleBuffer)
         case .microphone:
@@ -679,21 +707,74 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         }
     }
 
+    public func setElementPrivacyProvider(_ provider: ScreenElementPrivacyProviding) async {
+        await withCheckedContinuation { continuation in
+            outputQueue.async { [self] in
+                elementPrivacyProvider = provider
+                continuation.resume()
+            }
+        }
+    }
+
+    public func updatePrivacyRegions(_ regions: [PrivacyRegion]) async {
+        await withCheckedContinuation { continuation in
+            outputQueue.async { [self] in
+                recordingPrivacyRegions = regions
+                // Never reuse an old, unprotected idle/rotation frame after a change.
+                let tracked = elementPrivacyProvider?.regions(in: privacyCaptureFrame, target: configuration.captureTarget)
+                if elementPrivacyProvider != nil && tracked == nil {
+                    lastCompleteVideoBuffer = nil
+                } else {
+                    lastCompleteVideoBuffer = lastRawPrivacyFrame.flatMap {
+                        privacyProcessor.process($0, regions: regions + (tracked ?? []))
+                    }
+                }
+                continuation.resume()
+            }
+        }
+    }
+
     private func handleVideo(_ sampleBuffer: CMSampleBuffer) {
-        guard isCompleteVideoFrame(sampleBuffer), !isPaused else {
+        let complete = isCompleteVideoFrame(sampleBuffer)
+        // Keep only the latest raw frame in memory while selecting elements on pause.
+        // Resume must not apply current element coordinates to an older desktop image.
+        if complete { lastRawPrivacyFrame = sampleBuffer }
+        guard complete, !isPaused else {
             if !isPaused {
                 if screenFrameStatus(sampleBuffer) == .idle {
                     // An idle callback proves the SCK transport is alive even though there
                     // is no new pixel content to append. Without this heartbeat a perfectly
                     // static desktop looks identical to a hung stream to the watchdog.
                     reportHealth(.heartbeat(.screen))
+                    // Selection/tracking can change while SCK reports an idle desktop.
+                    // Re-render the retained pixels once at the idle callback's timestamp.
+                    if let provider = elementPrivacyProvider, let raw = lastRawPrivacyFrame,
+                       let regions = provider.regions(in: privacyCaptureFrame, target: configuration.captureTarget),
+                       regions != lastAppliedElementRegions,
+                       let refreshed = shifted(raw, by: CMTimeSubtract(raw.presentationTimeStamp, sampleBuffer.presentationTimeStamp)) {
+                        handleVideo(refreshed)
+                    }
                 } else {
                     reportHealth(.dropped(.screen, count: 1))
                 }
             }
             return
         }
+        // A pending privacy lookup must not be interpreted as a dead SCK transport.
+        reportHealth(.heartbeat(.screen))
+        let tracked: [PrivacyRegion]
+        if let elementPrivacyProvider {
+            guard let resolved = elementPrivacyProvider.regions(in: privacyCaptureFrame, target: configuration.captureTarget) else {
+                reportHealth(.dropped(.screen, count: 1)); return
+            }
+            tracked = resolved
+        } else { tracked = [] }
+        guard let sampleBuffer = privacyProcessor.process(sampleBuffer, regions: recordingPrivacyRegions + tracked) else {
+            reportHealth(.dropped(.screen, count: 1))
+            return
+        }
         lastCompleteVideoBuffer = sampleBuffer
+        lastAppliedElementRegions = tracked
         let offset = ptsOffset
         let normalizedPTS = CMTimeSubtract(sampleBuffer.presentationTimeStamp, offset)
         guard normalizedPTS.isValid else { reportHealth(.dropped(.screen, count: 1)); return }
@@ -706,7 +787,8 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         }
         guard let chunk = activeChunk else { return }
         startChunkIfNeeded(chunk, normalizedPTS: normalizedPTS)
-        guard chunk.videoInput.isReadyForMoreMediaData,
+        guard screenCanAppendPTS(normalizedPTS, start: chunk.normalizedStartPTS, last: chunk.lastNormalizedPTS),
+              chunk.videoInput.isReadyForMoreMediaData,
               let rebased = shifted(sampleBuffer,
                                     by: screenChunkRebaseOffset(pauseOffset: offset,
                                                                 chunkStartPTS: chunk.normalizedStartPTS ?? normalizedPTS)) else {
@@ -868,7 +950,15 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
                                   sessionStartSeconds: next.timelineStartPTS.map(CMTimeGetSeconds)))
                 return
             }
-            _ = next.videoInput.append(atZero)
+            guard next.videoInput.append(atZero) else {
+                activeChunk = outgoing
+                next.writer.cancelWriting()
+                report(TrackChunk(track: .screen, file: next.outputURL.lastPathComponent,
+                                  sequence: next.sequence, lifecycle: .failed,
+                                  sessionStartSeconds: next.timelineStartPTS.map(CMTimeGetSeconds)))
+                reportHealth(.failed(.screen, message: "Could not seed screen chunk"))
+                return
+            }
             noteAppendedMediaPTS(normalizedPTS, for: next)
             seal(outgoing, endPTS: normalizedPTS)
         } catch {
@@ -880,7 +970,7 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     private func appendFrozenFrame(to chunk: ScreenWriterChunk, at normalizedPTS: CMTime,
                                    frozenFrame: CMSampleBuffer? = nil) {
         guard let start = chunk.normalizedStartPTS,
-              CMTimeCompare(normalizedPTS, start) > 0,
+              screenCanAppendPTS(normalizedPTS, start: start, last: chunk.lastNormalizedPTS),
               chunk.videoInput.isReadyForMoreMediaData,
               let frame = frozenFrame ?? lastCompleteVideoBuffer else { return }
         let localTime = CMTimeSubtract(normalizedPTS, start)
@@ -993,6 +1083,9 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
             }
             let bytes = (try? FileManager.default.attributesOfItem(atPath: boxedChunk.value.outputURL.path)[.size]) as? Int64
             let lifecycle: TrackChunkLifecycle = succeeded ? .finalized : .failed
+            if !succeeded {
+                FileLog.log("ScreenTrackRecorderLive.seal: \(boxedChunk.value.outputURL.lastPathComponent) failed: \(String(describing: boxedChunk.value.writer.error))")
+            }
             reporter?(TrackChunk(track: .screen, file: boxedChunk.value.outputURL.lastPathComponent,
                                  sequence: boxedChunk.value.sequence, lifecycle: lifecycle,
                                  sessionStartSeconds: start, sessionEndSeconds: end,
@@ -1259,4 +1352,12 @@ private extension ScreenTrackRecorderLive {
         }
         return configuration
     }
+}
+
+/// Audio and video callbacks share a queue, but their source clocks may arrive out of order.
+func screenCanAppendPTS(_ incoming: CMTime, start: CMTime?, last: CMTime?) -> Bool {
+    guard incoming.isNumeric else { return false }
+    if let start, CMTimeCompare(incoming, start) < 0 { return false }
+    if let last, CMTimeCompare(incoming, last) <= 0 { return false }
+    return true
 }

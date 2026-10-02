@@ -439,3 +439,73 @@
 "effects.cameraPosition.2" = "Bottom left";
 
 "effects.cameraPosition.3" = "Bottom right";
+
+"transport.freezeVideo" = "Freeze video";
+
+"transport.restoreVideo" = "Restore video";
+
+"transport.freezeVideoHint" = "Hold the last frame before the selected fragment. Audio and duration stay unchanged.";
+
+// Independent track editing
+"transport.track" = "Track";
+"transport.track.all" = "All";
+"transport.track.screen" = "Video";
+"transport.track.microphone" = "Voice";
+"transport.deleteHint.all" = "Remove this range from all tracks";
+"transport.deleteHint.screen" = "Remove the segment with its audio and close the gap";
+"transport.deleteHint.microphone" = "Silence voice in this range; keep video";
+"transport.replaceVideo" = "Re-record video · keep audio";
+"transport.recordVoice" = "Record voiceover · keep video";
+"transport.removeVoice" = "Remove voice in selection";
+"transport.fragmentActions" = "Segment";
+"voiceover.title" = "Record voiceover for selection";
+"voiceover.explanation" = "The video and other segments stay in place. Recording stops at the end of the selected range. Stopping early leaves silence in the remainder. Uses the system microphone.";
+"voiceover.cancel" = "Cancel";
+"voiceover.stop" = "Stop";
+"voiceover.save" = "Use voiceover";
+"voiceover.start" = "Start recording";
+"voiceover.permission" = "Allow microphone access in System Settings.";
+"voiceover.failed" = "Could not start recording.";
+
+// Screen privacy regions
+"privacy.title" = "Blur";
+"privacy.refresh" = "Refresh frame";
+"privacy.recordingHint" = "Select areas to protect. Protection is saved in the original video and cannot be removed later.";
+"privacy.editorHint" = "Draw a region and set its time range. Defaults to the current segment.";
+"privacy.drawHint" = "Drag on the image to add a region.";
+"privacy.fixedHint" = "Regions are fixed to the video. They do not track content when scrolling or moving elements.";
+"privacy.cancel" = "Cancel";
+"privacy.save" = "Apply";
+"privacy.region" = "Region";
+"privacy.blur" = "Blur";
+"privacy.solid" = "Solid fill";
+"privacy.strength" = "Blur strength";
+"privacy.from" = "From, sec";
+"privacy.to" = "To, sec";
+"privacy.timeHint" = "Edited timeline time, including cuts and speed changes.";
+"privacy.remove" = "Remove region";
+"privacy.empty" = "No regions yet. Draw around an element on the frame.";
+"privacy.recordingButton" = "Hide areas in recording";
+"privacy.enabled" = "Protected regions";
+"privacy.editRegions" = "Edit regions";
+"privacy.drawMode" = "Drawing · switch to move";
+"privacy.moveMode" = "Add a region";
+"privacy.pausedTitle" = "Blur · recording paused";
+"privacy.addInline" = "Add region";
+"privacy.drawActive" = "Drawing · cancel";
+"privacy.inlineHint" = "Draw over the preview. Move the frame or resize its corners. Adjust its time range in the Blur track below.";
+"privacy.emptyLane" = "Draw a region in the preview to add its time range here";
+"privacy.timelineHint" = "Drag the block to move it; drag its edges to change its duration.";
+"privacy.access.title" = "Allow element selection";
+"privacy.access.body" = "Enable Qreata in macOS Settings → Privacy & Security → Accessibility, then click Blur again to select elements.";
+"privacy.access.settings" = "Open Settings";
+"privacy.pickElements" = "Blur · select elements";
+"privacy.selectedElements" = "Selected elements";
+"privacy.clearElements" = "Clear all";
+"privacy.doneElements" = "Done ↵";
+"privacy.elementPickHint" = "Hover over an element and click. Click again to remove blur. Enter to finish, Esc to cancel.";
+"privacy.elementUnavailable" = "This element is not exposed by the app. Hover over text, a field or a button until it is outlined.";
+
+"preflight.diskLow" = "Not enough space to record. Available: %@. Free up space and check again.";
+
+"preflight.startFailed" = "Could not start recording. Check the selected sources and try again.";
