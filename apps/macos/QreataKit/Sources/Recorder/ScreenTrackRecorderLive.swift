@@ -121,6 +121,10 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     private var privacyCaptureFrame = CGRect.zero
     private lazy var recordingPrivacyRegions = configuration.privacyRegions ?? []
     private lazy var privacyProcessor = RecordingPrivacyProcessor()
+    private var annotationProvider: ScreenAnnotationProviding?
+    private var appliedAnnotationRevision: Int?
+    private var appliedAnnotationSize = CGSize.zero
+    private var annotationBlurRegions: [PrivacyRegion] = []
     private var nextScreenChunkSequence = 1
     private var nextSystemAudioChunkSequence = 1
     private var isStopping = false
@@ -382,11 +386,14 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
             outputQueue.async { [self] in
                 // The selection may have changed while paused. An idle desktop must
                 // never seed the next chunk with the previous unprotected cached frame.
+                refreshAnnotations(for: lastRawPrivacyFrame)
                 if let elementPrivacyProvider {
                     if let tracked = elementPrivacyProvider.regions(in: privacyCaptureFrame, target: configuration.captureTarget),
                        let raw = lastRawPrivacyFrame {
-                        lastCompleteVideoBuffer = privacyProcessor.process(raw, regions: recordingPrivacyRegions + tracked)
+                        lastCompleteVideoBuffer = privacyProcessor.process(raw, regions: protectedRegions(tracked))
                     } else { lastCompleteVideoBuffer = nil }
+                } else if annotationProvider != nil, let raw = lastRawPrivacyFrame {
+                    lastCompleteVideoBuffer = privacyProcessor.process(raw, regions: protectedRegions([]))
                 }
                 lastAppliedElementRegions = nil
                 markResumed()
@@ -552,7 +559,7 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
     private func reserveWatchdogRecovery() -> Bool {
         stateLock.lock()
         defer { stateLock.unlock() }
-        let eligible = !isStopping && stream != nil && hasStartedMedia
+        let eligible = !isStopping && !_paused && stream != nil && hasStartedMedia
         if eligible {
             _streamError = NSError(domain: "ru.qreata.studio.capture", code: 1001,
                                    userInfo: [NSLocalizedDescriptionKey: "screen stream stalled"])
@@ -717,17 +724,45 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
         }
     }
 
+    public func setAnnotationProvider(_ provider: ScreenAnnotationProviding) async {
+        await withCheckedContinuation { continuation in
+            outputQueue.async { [self] in
+                annotationProvider = provider
+                appliedAnnotationRevision = nil
+                continuation.resume()
+            }
+        }
+    }
+
+    private func protectedRegions(_ tracked: [PrivacyRegion]) -> [PrivacyRegion] {
+        recordingPrivacyRegions + tracked + annotationBlurRegions
+    }
+
+    /// Re-renders the drawing overlay when the tools' revision (or the frame size) moved.
+    /// `outputQueue` only.
+    private func refreshAnnotations(for sample: CMSampleBuffer?) {
+        guard let annotationProvider, let buffer = sample?.imageBuffer else { return }
+        let size = CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
+        guard annotationProvider.annotationRevision != appliedAnnotationRevision || size != appliedAnnotationSize else { return }
+        let snapshot = annotationProvider.annotationSnapshot(in: privacyCaptureFrame)
+        appliedAnnotationRevision = snapshot.revision
+        appliedAnnotationSize = size
+        annotationBlurRegions = snapshot.blurRegions
+        privacyProcessor.overlay = AnnotationRenderer.overlay(snapshot.annotations, size: size)
+    }
+
     public func updatePrivacyRegions(_ regions: [PrivacyRegion]) async {
         await withCheckedContinuation { continuation in
             outputQueue.async { [self] in
                 recordingPrivacyRegions = regions
+                refreshAnnotations(for: lastRawPrivacyFrame)
                 // Never reuse an old, unprotected idle/rotation frame after a change.
                 let tracked = elementPrivacyProvider?.regions(in: privacyCaptureFrame, target: configuration.captureTarget)
                 if elementPrivacyProvider != nil && tracked == nil {
                     lastCompleteVideoBuffer = nil
                 } else {
                     lastCompleteVideoBuffer = lastRawPrivacyFrame.flatMap {
-                        privacyProcessor.process($0, regions: regions + (tracked ?? []))
+                        privacyProcessor.process($0, regions: protectedRegions(tracked ?? []))
                     }
                 }
                 continuation.resume()
@@ -749,11 +784,17 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
                     reportHealth(.heartbeat(.screen))
                     // Selection/tracking can change while SCK reports an idle desktop.
                     // Re-render the retained pixels once at the idle callback's timestamp.
-                    if let provider = elementPrivacyProvider, let raw = lastRawPrivacyFrame,
-                       let regions = provider.regions(in: privacyCaptureFrame, target: configuration.captureTarget),
-                       regions != lastAppliedElementRegions,
-                       let refreshed = shifted(raw, by: CMTimeSubtract(raw.presentationTimeStamp, sampleBuffer.presentationTimeStamp)) {
-                        handleVideo(refreshed)
+                    // The same applies to drawings: the tools' overlay windows are excluded
+                    // from capture, so a new stroke never produces a frame by itself.
+                    if let raw = lastRawPrivacyFrame {
+                        var stale = annotationProvider.map { $0.annotationRevision != appliedAnnotationRevision } ?? false
+                        if !stale, let provider = elementPrivacyProvider,
+                           let regions = provider.regions(in: privacyCaptureFrame, target: configuration.captureTarget) {
+                            stale = regions != lastAppliedElementRegions
+                        }
+                        if stale, let refreshed = shifted(raw, by: CMTimeSubtract(raw.presentationTimeStamp, sampleBuffer.presentationTimeStamp)) {
+                            handleVideo(refreshed)
+                        }
                     }
                 } else {
                     reportHealth(.dropped(.screen, count: 1))
@@ -770,7 +811,8 @@ public final class ScreenTrackRecorderLive: NSObject, TrackRecorder, SCStreamOut
             }
             tracked = resolved
         } else { tracked = [] }
-        guard let sampleBuffer = privacyProcessor.process(sampleBuffer, regions: recordingPrivacyRegions + tracked) else {
+        refreshAnnotations(for: sampleBuffer)
+        guard let sampleBuffer = privacyProcessor.process(sampleBuffer, regions: protectedRegions(tracked)) else {
             reportHealth(.dropped(.screen, count: 1))
             return
         }

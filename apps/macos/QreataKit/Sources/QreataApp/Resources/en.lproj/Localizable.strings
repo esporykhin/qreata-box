@@ -509,3 +509,24 @@
 "preflight.diskLow" = "Not enough space to record. Available: %@. Free up space and check again.";
 
 "preflight.startFailed" = "Could not start recording. Check the selected sources and try again.";
+
+"tools.button" = "Tools: blur and draw";
+"tools.section.hide" = "Hide";
+"tools.section.draw" = "Draw";
+"tools.element" = "Blur an element";
+"tools.element.hint" = "Follows it as the page scrolls";
+"tools.blurArea" = "Blur";
+"tools.blurArea.hint" = "Click an element or drag an area";
+"tools.pen" = "Pen";
+"tools.marker" = "Highlighter";
+"tools.arrow" = "Arrow";
+"tools.rectangle" = "Box";
+"tools.laser" = "Laser pointer";
+"tools.laser.hint" = "Fades out by itself";
+"tools.undo" = "Undo";
+"tools.clear" = "Clear all";
+"tools.done" = "Done";
+"tools.color" = "Color";
+"tools.burnedIn" = "Drawings and blur are saved into the recording and cannot be removed later.";
+"tools.hotKeyHint" = "%@ — draw, %@ — stop recording, from any app";
+"tools.elementNotFound" = "Could not detect that element. Drag a rectangle over it instead.";

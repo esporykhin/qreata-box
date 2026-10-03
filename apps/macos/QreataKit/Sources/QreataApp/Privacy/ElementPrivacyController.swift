@@ -8,8 +8,12 @@ final class ElementPrivacyController {
     let tracker = ElementPrivacyTracker()
     private var panels: [NSPanel] = []
     private var hiddenWindows: [NSWindow] = []
+    /// Other Qreata overlays that cover the screen without hiding anything (the drawing
+    /// canvas): they must neither block element picking nor count as covering an element.
+    var externalIgnoredWindows: Set<CGWindowID> = [] { didSet { updateIgnoredWindows() } }
     private func updateIgnoredWindows() {
-        tracker.setIgnoredWindows(Set((panels + previewPanels + [banner].compactMap { $0 }).map { CGWindowID($0.windowNumber) }))
+        tracker.setIgnoredWindows(Set((panels + previewPanels + [banner].compactMap { $0 }).map { CGWindowID($0.windowNumber) })
+            .union(externalIgnoredWindows))
     }
     private var banner: NSPanel?
     private var original: [ElementPrivacyTracker.Anchor] = []
@@ -26,15 +30,64 @@ final class ElementPrivacyController {
     private var candidate: ElementPrivacyTracker.Anchor?
     private var pendingPoint: CGPoint?
 
+    // MARK: One-click flow (the recording tools' blur)
+    //
+    // No pause, no modal picker: the blur tool asks what is under the pointer and toggles
+    // it. Lookups run on the same serial queue as the picker's.
+
+    /// The element a click at `point` would blur, for the hover outline.
+    func probe(at point: CGPoint, completion: @escaping (CGRect?) -> Void) {
+        guard AXIsProcessTrusted() else { completion(nil); return }
+        let tracker = tracker
+        queue.async {
+            let rect = tracker.candidate(at: point)?.selectedRect
+            Task { @MainActor in completion(rect) }
+        }
+    }
+
+    /// Blurs the element at `point`, or removes its blur when it is already selected.
+    /// `completion` gets the new selection count, or nil when nothing selectable was there.
+    func toggle(at point: CGPoint, completion: @escaping (Int?) -> Void) {
+        let tracker = tracker
+        queue.async { [weak self] in
+            var candidate = tracker.candidate(at: point, diagnostics: true)
+            if candidate == nil {
+                // Chromium/Electron build their web accessibility tree only after being asked
+                // (`candidate` asks); give it a moment and look again before giving up.
+                Thread.sleep(forTimeInterval: 0.5)
+                candidate = tracker.candidate(at: point, diagnostics: true)
+            }
+            Task { @MainActor [weak self] in
+                guard let self, let candidate else { NSSound.beep(); completion(nil); return }
+                tracker.toggle(candidate)
+                FileLog.log("Privacy: one-click elements=\(tracker.selection.count), role=\(candidate.role), targetPID=\(candidate.pid)")
+                if tracker.selection.isEmpty { self.stopPreview() } else { self.startPreview() }
+                completion(tracker.selection.count)
+            }
+        }
+    }
+
+    func clearSelection() {
+        tracker.selection = []
+        stopPreview()
+    }
+
+    var hasAccess: Bool { AXIsProcessTrusted() }
+
+    func presentAccessAlert() {
+        let alert = NSAlert()
+        alert.messageText = QreataL10n.tr("privacy.access.title")
+        alert.informativeText = QreataL10n.tr("privacy.access.body")
+        alert.addButton(withTitle: QreataL10n.tr("privacy.access.settings"))
+        alert.addButton(withTitle: QreataL10n.tr("privacy.cancel"))
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn { PermissionsServiceLive().openSettings(for: .accessibility) }
+    }
+
     func begin(onCountChanged: @escaping (Int) -> Void, onDone: @escaping () -> Void) {
         guard panels.isEmpty else { return }
         guard AXIsProcessTrusted() else {
-            let alert = NSAlert()
-            alert.messageText = QreataL10n.tr("privacy.access.title")
-            alert.informativeText = QreataL10n.tr("privacy.access.body")
-            alert.addButton(withTitle: QreataL10n.tr("privacy.access.settings"))
-            alert.addButton(withTitle: QreataL10n.tr("privacy.cancel"))
-            if alert.runModal() == .alertFirstButtonReturn { PermissionsServiceLive().openSettings(for: .accessibility) }
+            presentAccessAlert()
             onDone(); return
         }
         stopPreview()

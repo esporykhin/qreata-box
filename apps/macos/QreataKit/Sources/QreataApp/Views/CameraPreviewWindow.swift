@@ -86,6 +86,13 @@ final class CameraPreviewWindowController {
     /// bubble's lifetime.
     private var backgroundPickerClickMonitor: Any?
 
+    // MARK: - Tools menu
+    //
+    // Same reasoning as the background picker: the dropdown is wider and taller than the
+    // bubble+pill box, so it lives in its own anchored panel instead of being clipped by it.
+    private var toolsMenuPanel: NSPanel?
+    private var toolsMenuClickMonitor: Any?
+
     // MARK: - Virtual-background compositor
     //
     // Every frame — whether `effect` is set or `nil` — comes from `updateFrame(_:)` (fed by
@@ -305,6 +312,7 @@ final class CameraPreviewWindowController {
     func presentHUD(_ show: Bool) {
         guard show else {
             hudPanel?.orderOut(nil)
+            hideToolsMenu()
             privacyWindow?.close(); privacyWindow = nil
             return
         }
@@ -338,7 +346,8 @@ final class CameraPreviewWindowController {
         ensurePillHostingView()
         layoutPanel()
         panel.orderFrontRegardless()
-        if isCameraOnlyCanvas { setPillVisible(true, animated: false) }
+        // Always visible while recording: Stop must never depend on discovering a hover.
+        setPillVisible(true, animated: false)
 
         lastFrameActivityAt = nil
         setStallIndicatorVisible(false)
@@ -817,6 +826,7 @@ final class CameraPreviewWindowController {
         setPillVisible(false, animated: false)
         stopStallWatchdog()
         hideBackgroundPicker()
+        hideToolsMenu()
     }
 
     /// Builds the panel's permanent view scaffold: a top-level, UNCLIPPED container
@@ -846,7 +856,7 @@ final class CameraPreviewWindowController {
         // full circle+pill bounding box, and clipping it would cut the pill off exactly
         // like the old in-circle layout did.
         container.onHoverChange = { [weak self] hovering in
-            self?.setPillVisible(hovering, animated: true)
+            if hovering { self?.setPillVisible(true, animated: true) }
         }
         panel.contentView = container
         contentContainerView = container
@@ -870,14 +880,16 @@ final class CameraPreviewWindowController {
         guard pillHostingView == nil, let container = contentContainerView, let viewModel else { return }
         let pill = RecordingPillView(
             viewModel: viewModel,
+            tools: viewModel.recordingTools,
             onStop: { [weak self] in self?.performStop() },
             onCancel: { [weak self] in self?.performCancelWithConfirm() },
             onRestart: { [weak self] in self?.performRestartWithConfirm() },
-            onOpenPrivacy: { [weak self] in self?.openPrivacyEditor() },
+            onOpenTools: { [weak self] in self?.performToggleToolsMenu() },
             // `nil` on the camera-OFF standalone HUD pill (`makeHUDPanel`) — there's no
             // camera video for a background effect to apply to there.
             onOpenBackgroundPicker: { [weak self] in self?.performToggleBackgroundPicker() })
-        let hosting = NSHostingView(rootView: pill)
+        viewModel.recordingTools.onStop = { [weak self] in self?.performStop() }
+        let hosting: NSHostingView<RecordingPillView> = FirstMouseHostingView(rootView: pill)
         hosting.alphaValue = 0
         container.addSubview(hosting)
         pillHostingView = hosting
@@ -964,8 +976,60 @@ final class CameraPreviewWindowController {
         }
     }
 
-    private func openPrivacyEditor() {
-        viewModel?.choosePrivacyElements()
+    /// Bound to the pill's tools button: a plain toggle, anchored to whichever surface
+    /// (camera bubble or camera-off HUD) is carrying the pill right now.
+    private func performToggleToolsMenu() {
+        if toolsMenuPanel?.isVisible == true { hideToolsMenu(); return }
+        guard let viewModel, let anchor = isBubbleVisible ? panel : hudPanel else { return }
+        hideBackgroundPicker()
+        let menu = RecordingToolsMenuView(
+            controller: viewModel.recordingTools,
+            elementCount: viewModel.privateElementCount,
+            onPickElements: { [weak self] in
+                self?.hideToolsMenu()
+                self?.viewModel?.choosePrivacyElements()
+            },
+            onSelect: { [weak self] tool in
+                self?.hideToolsMenu()
+                self?.viewModel?.recordingTools.toggle(tool)
+            })
+        let hosting = FirstMouseHostingView(rootView: menu)
+        let size = hosting.fittingSize
+        hosting.frame = NSRect(origin: .zero, size: size)
+        let menuPanel = toolsMenuPanel ?? {
+            let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                backing: .buffered, defer: false)
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = true
+            panel.level = .floating
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            return panel
+        }()
+        menuPanel.contentView = hosting
+        menuPanel.setContentSize(size)
+        toolsMenuPanel = menuPanel
+        // A dropdown belongs to its button: centered on the click, growing straight up from
+        // the pill (over the camera circle while it is open) — not parked beside the bubble.
+        let screenFrame = anchor.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? anchor.frame
+        let pillTop = isBubbleVisible ? anchor.frame.minY + Self.pillHeight : anchor.frame.midY + Self.pillHeight / 2
+        let pillBottom = pillTop - Self.pillHeight
+        let inset = BackgroundPickerPlacement.edgeInset
+        var origin = CGPoint(x: NSEvent.mouseLocation.x - size.width / 2, y: pillTop + 6)
+        if origin.y + size.height > screenFrame.maxY - inset { origin.y = pillBottom - 6 - size.height }
+        origin.x = min(max(origin.x, screenFrame.minX + inset), max(screenFrame.minX + inset, screenFrame.maxX - size.width - inset))
+        origin.y = min(max(origin.y, screenFrame.minY + inset), max(screenFrame.minY + inset, screenFrame.maxY - size.height - inset))
+        menuPanel.setFrameOrigin(origin)
+        menuPanel.orderFrontRegardless()
+        toolsMenuClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.hideToolsMenu() }
+        }
+    }
+
+    private func hideToolsMenu() {
+        toolsMenuPanel?.orderOut(nil)
+        if let toolsMenuClickMonitor { NSEvent.removeMonitor(toolsMenuClickMonitor) }
+        toolsMenuClickMonitor = nil
     }
 
     private func makeHUDPanel(with viewModel: RecorderViewModel) -> NSPanel {
@@ -983,11 +1047,13 @@ final class CameraPreviewWindowController {
 
         let pill = RecordingPillView(
             viewModel: viewModel,
+            tools: viewModel.recordingTools,
             onStop: { [weak self] in self?.performStop() },
             onCancel: { [weak self] in self?.performCancelWithConfirm() },
             onRestart: { [weak self] in self?.performRestartWithConfirm() },
-            onOpenPrivacy: { [weak self] in self?.openPrivacyEditor() })
-        let hosting = NSHostingView(rootView: pill)
+            onOpenTools: { [weak self] in self?.performToggleToolsMenu() })
+        viewModel.recordingTools.onStop = { [weak self] in self?.performStop() }
+        let hosting = FirstMouseHostingView(rootView: pill)
         hosting.frame = NSRect(origin: .zero, size: Self.hudSize)
         panel.contentView = hosting
 
@@ -1049,6 +1115,12 @@ final class CameraPreviewWindowController {
     }
 }
 
+/// The recording surfaces float over other apps while Qreata is inactive: the first click
+/// on them must press the button, not just bring the window forward.
+final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 /// Content view for the camera bubble panel — hosts the video preview layer and reports
 /// mouse hover in/out so the controller can fade the controls pill overlay in and out.
 private final class HoverTrackingView: NSView {
@@ -1093,6 +1165,7 @@ private struct StallBadgeView: View {
 /// the camera bubble's hover overlay and the camera-off standalone HUD pill.
 private struct RecordingPillView: View {
     @ObservedObject var viewModel: RecorderViewModel
+    @ObservedObject var tools: RecordingToolsController
     let onStop: () -> Void
     let onCancel: () -> Void
     /// Discards the current take and starts a fresh one — the same capability
@@ -1100,7 +1173,8 @@ private struct RecordingPillView: View {
     /// panel stopped rendering recording-state UI at all (see `AppDelegate`'s
     /// auto-hide-on-recording behavior).
     let onRestart: () -> Void
-    var onOpenPrivacy: (() -> Void)? = nil
+    /// Opens the tools dropdown (blur, drawing) — see `RecordingToolsMenuView`.
+    var onOpenTools: (() -> Void)? = nil
     /// Opens (or closes) the anchored background-picker panel — see
     /// `CameraPreviewWindowController`'s "Background picker" section. `nil` hides the
     /// control entirely — the camera-OFF standalone HUD pill (`CameraPreviewWindowController
@@ -1132,15 +1206,30 @@ private struct RecordingPillView: View {
                 .buttonStyle(.plain)
                 .help(viewModel.isPaused ? QreataL10n.tr("editor.resume") : QreataL10n.tr("editor.pause"))
 
-                if viewModel.recordingMode == .screen, let onOpenPrivacy {
-                    Button(action: onOpenPrivacy) {
-                        HStack(spacing: 5) {
-                            Image(systemName: "cursorarrow.click.2").font(.system(size: 13, weight: .semibold))
-                            Text(QreataL10n.tr("privacy.title")).font(.system(size: 12, weight: .semibold))
-                            if viewModel.privateElementCount > 0 { Text("\(viewModel.privateElementCount)").font(.caption.bold()) }
-                        }.padding(.horizontal, 7).frame(height: 26)
-                            .background(Color.white.opacity(0.12)).clipShape(RoundedRectangle(cornerRadius: 7))
-                    }.buttonStyle(.plain).help(QreataL10n.tr("privacy.recordingButton"))
+                if viewModel.recordingMode == .screen, let onOpenTools {
+                    // Fixed width: the pill is laid out once by AppKit, so nothing in here
+                    // may change its fitted size later. Active marks show as a dot instead
+                    // of a growing counter.
+                    Button(action: onOpenTools) {
+                        HStack(spacing: 4) {
+                            Image(systemName: tools.activeTool?.symbol ?? "pencil.tip.crop.circle")
+                                .font(.system(size: 14, weight: .semibold))
+                                .frame(width: 18)
+                            Image(systemName: "chevron.up").font(.system(size: 8, weight: .bold)).opacity(0.7)
+                        }
+                        .frame(width: 44, height: 26)
+                        .background(tools.activeTool == nil ? Color.white.opacity(0.12) : Color(hex: "#F43F5E"))
+                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                        .overlay(alignment: .topTrailing) {
+                            if tools.activeTool == nil, tools.itemCount + viewModel.privateElementCount > 0 {
+                                Circle().fill(Color(hex: "#F43F5E")).frame(width: 7, height: 7).offset(x: 2, y: -2)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(QreataL10n.tr("tools.button"))
+                    .accessibilityLabel(QreataL10n.tr("tools.button"))
                 }
 
                 StopButton(action: onStop)

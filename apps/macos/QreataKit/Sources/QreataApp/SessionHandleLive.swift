@@ -55,6 +55,7 @@ public final class SessionHandleLive: SessionHandle {
     /// Geometry of the exact display selected for this recording. `NSEvent.mouseLocation`
     /// is global desktop space, not necessarily the main display's space.
     private var elementPrivacyProvider: ScreenElementPrivacyProviding?
+    private var annotationProvider: ScreenAnnotationProviding?
     private var cursorCaptureGeometry: CursorCaptureGeometry?
 
     /// Held for the duration of a recording so macOS doesn't put the display/system to sleep
@@ -178,6 +179,7 @@ public final class SessionHandleLive: SessionHandle {
         let screen = ScreenTrackRecorderLive(captureSourceFactory: captureSourceFactory, configuration: configuration,
                                              dimensions: resolvedDimensions)
         if let elementPrivacyProvider { await screen.setElementPrivacyProvider(elementPrivacyProvider) }
+        if let annotationProvider { await screen.setAnnotationProvider(annotationProvider) }
         screen.setHealthReporter(healthReporter)
         self.screen = screen
         screenStallWatchdog = ScreenStallWatchdog()
@@ -442,6 +444,11 @@ public final class SessionHandleLive: SessionHandle {
         await screen?.updatePrivacyRegions(regions)
     }
 
+    public func setAnnotationProvider(_ provider: ScreenAnnotationProviding) async {
+        annotationProvider = provider
+        await screen?.setAnnotationProvider(provider)
+    }
+
     public func updateCameraBackground(_ effect: CameraBackgroundEffect?) {
         session?.updateCameraBackground(effect)
     }
@@ -464,7 +471,12 @@ public final class SessionHandleLive: SessionHandle {
             guard let self, let liveHealth = self.liveHealth else { return }
             let free = self.healthDestinationURL.flatMap(CaptureDiskSafety.availableImportantUsageBytes)
             let snapshot = liveHealth.tick(freeBytes: free)
-            if self.screenStallWatchdog.observe(snapshot), let screen = self.screen {
+            // A pause stops every sample on purpose (the element picker pauses too). Without
+            // this the watchdog read it as a dead stream, rebuilt SCStream until its budget
+            // ran out and left the screen track broken for the rest of the take.
+            if self.isPaused {
+                self.screenStallWatchdog = ScreenStallWatchdog()
+            } else if self.screenStallWatchdog.observe(snapshot), let screen = self.screen {
                 FileLog.log("CaptureHealth: sustained screen stall detected; requesting bounded stream rebuild")
                 Task { await screen.recoverStalledStream() }
             }

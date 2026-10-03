@@ -87,6 +87,7 @@ final class ElementPrivacyTracker: ScreenElementPrivacyProviding, @unchecked Sen
         NSRunningApplication(processIdentifier: window.pid)?.bundleIdentifier != Bundle.main.bundleIdentifier else { return nil }
         let app = AXUIElementCreateApplication(window.pid)
         AXUIElementSetMessagingTimeout(app, 0.04)
+        exposeWebContent(app, pid: window.pid)
         if diagnostics {
             let frames = (Self.children(app, attribute: kAXWindowsAttribute) ?? []).compactMap(Self.rect)
             FileLog.log("Privacy: target window bounds=\(window.rect), AX bounds=\(frames)")
@@ -99,7 +100,8 @@ final class ElementPrivacyTracker: ScreenElementPrivacyProviding, @unchecked Sen
                   return abs(rect.minX - window.rect.minX) < 4 && abs(rect.minY - window.rect.minY) < 4
                       && abs(rect.width - window.rect.width) < 4
               }),
-              var element = Self.hit(in: actualWindow, at: point) else { return nil }
+              var element = Self.nativeHit(app, at: point, pid: window.pid, window: actualWindow)
+                ?? Self.hit(in: actualWindow, at: point) else { return nil }
         var actualPID: pid_t = 0
         guard AXUIElementGetPid(element, &actualPID) == .success,
               actualPID == window.pid, actualPID != ownPID else { return nil }
@@ -199,7 +201,11 @@ final class ElementPrivacyTracker: ScreenElementPrivacyProviding, @unchecked Sen
                       Self.string(currentDocument, kAXURLAttribute) == anchor.documentURL else { continue }
             }
             let frontWindows = Array(windows.prefix(windowIndex))
+            // Qreata's own windows are excluded from capture, so the recorded pixels under
+            // the camera bubble or the pill still show the element: never let them punch a
+            // hole in its blur.
             let occluders = isolatedWindow == nil ? frontWindows.filter { window in
+                if window.pid == ownPID { return false }
                 if case .application = target { return window.pid == anchor.pid }
                 return true
             }.map(\.rect) : []
@@ -219,6 +225,40 @@ final class ElementPrivacyTracker: ScreenElementPrivacyProviding, @unchecked Sen
         if Thread.current.threadDictionary["QreataPrivacyAXFailure"] as? Bool == true { return nil }
         return result
     }
+    /// Chrome and Electron apps (Claude, Slack, VS Code…) expose only an empty group for web
+    /// content until an assistive client asks for the full tree. These are the attributes
+    /// VoiceOver sets; asked once per process.
+    private var exposedPIDs: Set<pid_t> = []
+    private func exposeWebContent(_ app: AXUIElement, pid: pid_t) {
+        lock.lock()
+        let inserted = exposedPIDs.insert(pid).inserted
+        lock.unlock()
+        guard inserted else { return }
+        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        if let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
+           Self.chromiumBrowsers.contains(bundle) {
+            AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        }
+    }
+    private static let chromiumBrowsers: Set<String> = [
+        "com.google.Chrome", "com.google.Chrome.canary", "com.google.Chrome.beta", "com.microsoft.edgemac",
+        "com.brave.Browser", "ru.yandex.desktop.yandex-browser", "company.thebrowser.Browser",
+        "com.operasoftware.Opera", "com.vivaldi.Vivaldi", "org.chromium.Chromium"
+    ]
+
+    /// The application's own hit test: fast and exact in browsers, where walking a deep web
+    /// tree runs out of budget. Accepted only when it lands in the target process and window.
+    static func nativeHit(_ app: AXUIElement, at point: CGPoint, pid: pid_t, window: AXUIElement) -> AXUIElement? {
+        var result: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &result) == .success,
+              let element = result else { return nil }
+        var elementPID: pid_t = 0
+        guard AXUIElementGetPid(element, &elementPID) == .success, elementPID == pid,
+              let elementWindow = Self.element(element, kAXWindowAttribute) ?? ancestor(element, role: "AXWindow"),
+              CFEqual(elementWindow, window) else { return nil }
+        return element
+    }
+
     static func children(_ node: AXUIElement, attribute: String = kAXChildrenAttribute) -> [AXUIElement]? {
         value(node, attribute) as? [AXUIElement]
     }

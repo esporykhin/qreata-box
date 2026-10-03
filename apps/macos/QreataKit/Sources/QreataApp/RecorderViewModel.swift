@@ -54,6 +54,7 @@ public protocol SessionHandle: AnyObject {
     func updateCameraBackground(_ effect: CameraBackgroundEffect?)
     func updatePrivacyRegions(_ regions: [PrivacyRegion]) async
     func setElementPrivacyProvider(_ provider: ScreenElementPrivacyProviding) async
+    func setAnnotationProvider(_ provider: ScreenAnnotationProviding) async
     /// Set after `stop()` returns when the recording finished with a non-fatal warning
     /// (some usable media, but not every track completed cleanly — see
     /// `RecordingSession.lastStopWarning`'s doc comment). `nil` after a clean stop. Default
@@ -70,6 +71,7 @@ public extension SessionHandle {
     func updateCameraBackground(_ effect: CameraBackgroundEffect?) {}
     func updatePrivacyRegions(_ regions: [PrivacyRegion]) async {}
     func setElementPrivacyProvider(_ provider: ScreenElementPrivacyProviding) async {}
+    func setAnnotationProvider(_ provider: ScreenAnnotationProviding) async {}
     var lastRecordingWarning: String? { nil }
     func setHealthSnapshotHandler(_ handler: @escaping (CaptureHealthSnapshot) -> Void) {}
 }
@@ -167,12 +169,15 @@ public final class RecorderViewModel: ObservableObject {
         }
     }
     private let elementPrivacyController = ElementPrivacyController()
+    /// Drawing and fixed blur areas made while recording — see `RecordingToolsController`.
+    let recordingTools = RecordingToolsController()
     @Published public var privateElementCount = 0
     private var choosingPrivacyElements = false
 
     public func choosePrivacyElements() {
         guard !choosingPrivacyElements, recordingMode == .screen else { return }
         choosingPrivacyElements = true
+        recordingTools.deactivate()
         Task { @MainActor in
             let wasRecording: Bool
             if case .recording = phase { wasRecording = true } else { wasRecording = false }
@@ -483,6 +488,37 @@ public final class RecorderViewModel: ObservableObject {
             await preRecordingHandoff?()
             let handle = try sessionFactory(configuration)
             await handle.setElementPrivacyProvider(elementPrivacyController.tracker)
+            recordingTools.onWindowsChanged = { [weak self] windows in
+                self?.elementPrivacyController.externalIgnoredWindows = windows
+            }
+            await handle.setAnnotationProvider(recordingTools.store)
+            recordingTools.probeElement = { [weak self] point, completion in
+                guard let self else { completion(nil); return }
+                self.elementPrivacyController.probe(at: point, completion: completion)
+            }
+            recordingTools.toggleElement = { [weak self] point in
+                guard let self else { return }
+                guard self.elementPrivacyController.hasAccess else {
+                    // The alert is an ordinary window: it would sit under the drawing overlay.
+                    self.recordingTools.deactivate()
+                    self.elementPrivacyController.presentAccessAlert()
+                    return
+                }
+                self.elementPrivacyController.toggle(at: point) { [weak self] count in
+                    guard let self else { return }
+                    if let count {
+                        self.privateElementCount = count
+                        self.recordingTools.elementCount = count
+                    } else {
+                        self.recordingTools.showNotice(QreataL10n.tr("tools.elementNotFound"))
+                    }
+                }
+            }
+            recordingTools.clearElements = { [weak self] in
+                self?.elementPrivacyController.clearSelection()
+                self?.privateElementCount = 0
+            }
+            if recordingMode == .screen { recordingTools.beginSession() }
             let projectURL = projectDirectory.appendingPathComponent(projectFileName())
             // The live handle resolves the real capture dimensions itself (it needs
             // `DisplayInfo`, an async system call the view model must not depend on to stay
@@ -553,6 +589,7 @@ public final class RecorderViewModel: ObservableObject {
     /// (without touching `phase`/`lastProjectURL`) if nothing was recording.
     public func stopRecording() async -> URL? {
         elementPrivacyController.cancelForSessionEnd(); choosingPrivacyElements = false
+        recordingTools.endSession()
         cancelReplacementAutoStop()
         guard let session else { return nil }
         self.session = nil
@@ -630,6 +667,7 @@ public final class RecorderViewModel: ObservableObject {
     /// Discards the active session without producing a project.
     public func cancelRecording() async {
         elementPrivacyController.cancelForSessionEnd(); choosingPrivacyElements = false
+        recordingTools.endSession()
         cancelReplacementAutoStop()
         guard let session else {
             cameraPreviewEnabled = false

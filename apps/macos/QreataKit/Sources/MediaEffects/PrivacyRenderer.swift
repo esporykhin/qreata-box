@@ -48,10 +48,13 @@ public final class RecordingPrivacyProcessor {
     private let context = CIContext(options: [.cacheIntermediates: false])
     private var pool: CVPixelBufferPool?
     private var size: CGSize = .zero
+    /// Recording-time drawings, already positioned for the frame (see `AnnotationRenderer`).
+    /// Composited above every redaction so a mark stays readable over a blurred area.
+    public var overlay: CIImage?
     public init() {}
 
     public func process(_ sample: CMSampleBuffer, regions: [PrivacyRegion]) -> CMSampleBuffer? {
-        guard !regions.isEmpty else { return sample }
+        guard !regions.isEmpty || overlay != nil else { return sample }
         guard let input = sample.imageBuffer else { return nil }
         let width = CVPixelBufferGetWidth(input), height = CVPixelBufferGetHeight(input)
         if pool == nil || size != CGSize(width: width, height: height) {
@@ -74,7 +77,8 @@ public final class RecordingPrivacyProcessor {
         let protected = regions.map { region -> PrivacyRegion in
             var value = region; value.start = 0; value.end = nil; return value
         }
-        let result = PrivacyRenderer.image(CIImage(cvPixelBuffer: input), regions: protected, at: 0)
+        let redacted = PrivacyRenderer.image(CIImage(cvPixelBuffer: input), regions: protected, at: 0)
+        let result = overlay.map { $0.composited(over: redacted).cropped(to: redacted.extent) } ?? redacted
         context.render(result, to: buffer, bounds: CGRect(origin: .zero, size: size),
                        colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
         var description: CMVideoFormatDescription?
