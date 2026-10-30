@@ -64,7 +64,8 @@ final class ExportViewModelTests: XCTestCase {
         let fake = FakeExporting()
         fake.progressValues = [0.3, 0.9]
         let outputURL = URL(fileURLWithPath: "/tmp/out.mp4")
-        let vm = ExportViewModel(editor: editor, exporter: fake, savePanelProvider: { outputURL })
+        var completions = 0
+        let vm = ExportViewModel(editor: editor, exporter: fake, savePanelProvider: { outputURL }, onCompleted: { completions += 1 })
 
         var observedPhases: [ExportViewModel.Phase] = []
         let cancellable = vm.$phase.sink { observedPhases.append($0) }
@@ -73,6 +74,7 @@ final class ExportViewModelTests: XCTestCase {
         cancellable.cancel()
 
         XCTAssertEqual(vm.phase, .done(outputURL))
+        XCTAssertEqual(completions, 1)
         XCTAssertTrue(observedPhases.contains(.exporting(progress: 0.3)))
         XCTAssertTrue(observedPhases.contains(.exporting(progress: 0.9)))
         XCTAssertEqual(observedPhases.last, .done(outputURL))
@@ -85,8 +87,9 @@ final class ExportViewModelTests: XCTestCase {
         let editor = try makeEditor()
         let fake = FakeExporting()
         fake.error = DummyError()
+        var completions = 0
         let vm = ExportViewModel(editor: editor, exporter: fake,
-                                  savePanelProvider: { URL(fileURLWithPath: "/tmp/out.mp4") })
+                                  savePanelProvider: { URL(fileURLWithPath: "/tmp/out.mp4") }, onCompleted: { completions += 1 })
 
         await vm.start()
 
@@ -94,6 +97,7 @@ final class ExportViewModelTests: XCTestCase {
             return XCTFail("expected .failed, got \(vm.phase)")
         }
         XCTAssertEqual(message, "Ошибка экспорта: диск переполнен")
+        XCTAssertEqual(completions, 0)
     }
 
     // MARK: - Cancelled save panel
@@ -115,8 +119,9 @@ final class ExportViewModelTests: XCTestCase {
         let editor = try makeEditor()
         let fake = FakeExporting()
         fake.suspendForever = true
+        var completions = 0
         let vm = ExportViewModel(editor: editor, exporter: fake,
-                                  savePanelProvider: { URL(fileURLWithPath: "/tmp/out.mp4") })
+                                  savePanelProvider: { URL(fileURLWithPath: "/tmp/out.mp4") }, onCompleted: { completions += 1 })
 
         let startTask = Task { await vm.start() }
 
@@ -130,6 +135,7 @@ final class ExportViewModelTests: XCTestCase {
         await startTask.value
 
         XCTAssertEqual(vm.phase, .idle)
+        XCTAssertEqual(completions, 0)
     }
 
     // MARK: - Saves pending edits first
@@ -139,12 +145,14 @@ final class ExportViewModelTests: XCTestCase {
         editor.setPadding(42)
         XCTAssertTrue(editor.isDirty)
         let fake = FakeExporting()
+        var completions = 0
         let vm = ExportViewModel(editor: editor, exporter: fake,
-                                  savePanelProvider: { URL(fileURLWithPath: "/tmp/out.mp4") })
+                                  savePanelProvider: { URL(fileURLWithPath: "/tmp/out.mp4") }, onCompleted: { completions += 1 })
 
         await vm.start()
 
         XCTAssertFalse(editor.isDirty)
+        XCTAssertEqual(completions, 1)
         XCTAssertEqual(fake.capturedRequest?.state.videoPadding, 42)
     }
 
@@ -173,8 +181,9 @@ final class ExportViewModelTests: XCTestCase {
         let editor = try makeEditor()
         let fake = FakeExporting()
         fake.error = DummyError()
+        var completions = 0
         let vm = ExportViewModel(editor: editor, exporter: fake,
-                                  savePanelProvider: { URL(fileURLWithPath: "/tmp/out.mp4") })
+                                  savePanelProvider: { URL(fileURLWithPath: "/tmp/out.mp4") }, onCompleted: { completions += 1 })
 
         await vm.start()
         guard case .failed = vm.phase else { return XCTFail("expected .failed, got \(vm.phase)") }
@@ -182,5 +191,6 @@ final class ExportViewModelTests: XCTestCase {
         vm.dismiss()
 
         XCTAssertEqual(vm.phase, .idle)
+        XCTAssertEqual(completions, 0)
     }
 }

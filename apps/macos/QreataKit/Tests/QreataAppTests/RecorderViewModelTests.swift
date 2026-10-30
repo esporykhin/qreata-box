@@ -82,9 +82,12 @@ final class RecorderViewModelTests: XCTestCase {
                                     projectDirectory: tempDir,
                                     now: { fixedDate })
 
+        var completed = 0
+        sut.onRecordingCompleted = { completed += 1 }
         XCTAssertEqual(sut.phase, .idle)
 
         await sut.startRecording()
+        XCTAssertEqual(completed, 0)
 
         guard case .recording(let started) = sut.phase else {
             return XCTFail("expected .recording, got \(sut.phase)")
@@ -98,6 +101,7 @@ final class RecorderViewModelTests: XCTestCase {
 
         XCTAssertEqual(sut.phase, .idle)
         XCTAssertEqual(resultURL, fake.stopURL)
+        XCTAssertEqual(completed, 1)
         XCTAssertEqual(sut.lastProjectURL, fake.stopURL)
 
         try? FileManager.default.removeItem(at: tempDir)
@@ -461,12 +465,15 @@ final class RecorderViewModelTests: XCTestCase {
         let tempDir = makeTempDirectory()
         let fake = FakeSessionHandle()
         let sut = RecorderViewModel(sessionFactory: { _ in fake }, projectDirectory: tempDir)
+        var completed = 0
+        sut.onRecordingCompleted = { completed += 1 }
         await sut.startRecording()
         fake.stopError = RecordingError.writerFailed("disk full")
 
         let result = await sut.stopRecording()
 
         XCTAssertNil(result)
+        XCTAssertEqual(completed, 0)
         guard case .error(let message) = sut.phase else {
             return XCTFail("expected .error, got \(sut.phase)")
         }

@@ -44,6 +44,9 @@ struct SettingsScreenView: View {
         ScreenPageContainer(title: QreataL10n.tr("settings.title")) {
             generalSection
             privacySection
+            ScreenSectionCard(title: QreataL10n.tr("measurement.title")) {
+                UsageMeasurementView(usage: .shared)
+            }
             licenseSection
         }
         .task { await loadCaptureApplications() }

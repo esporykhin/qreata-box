@@ -94,7 +94,8 @@ public struct EditorWindowView: View {
         self.onLicenseRequired = onLicenseRequired
         self.onOpenDriveSettings = onOpenDriveSettings
         _selectedTool = State(initialValue: initialTool)
-        _exportViewModel = StateObject(wrappedValue: ExportViewModel(editor: viewModel, exporter: Exporter()))
+        _exportViewModel = StateObject(wrappedValue: ExportViewModel(editor: viewModel, exporter: Exporter(),
+            onCompleted: { UsageMeasurement.shared.record(.firstExport) }))
         _transcriptionViewModel = StateObject(wrappedValue: TranscriptionViewModel(
             projectURL: viewModel.projectURL, manifest: viewModel.manifest,
             microphoneURL: viewModel.microphonePlaybackURL))

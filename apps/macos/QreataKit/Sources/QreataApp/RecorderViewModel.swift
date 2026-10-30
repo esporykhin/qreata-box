@@ -268,6 +268,8 @@ public final class RecorderViewModel: ObservableObject {
     /// "Стоп" button does, without those controllers needing their own `openWindow`
     /// environment access. Wired by `LauncherView` (which already has `openWindow`) on
     /// appear.
+    /// Called only after the capture session successfully finalizes its project.
+    public var onRecordingCompleted: (() -> Void)?
     public var openEditorAfterStop: ((URL) -> Void)?
 
     /// Awaited right before `sessionFactory` is called, at the start of every recording —
@@ -605,6 +607,7 @@ public final class RecorderViewModel: ObservableObject {
         recordingHUDPresenter?(false)
         do {
             let capturedURL = try await session.stop()
+            onRecordingCompleted?()
             let url: URL
             if let replacement = replaceTakePreparation {
                 FileLog.log("RecorderViewModel.stopRecording: replacing source=\(capturedURL.path) target=\(replacement.projectURL.path)")

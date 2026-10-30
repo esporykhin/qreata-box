@@ -33,6 +33,9 @@ struct MainWindowView: View {
                         .transition(.opacity)
                 }
                 VStack(spacing: 0) {
+                    if case .library = model.screen {
+                        UsageMeasurementBanner(usage: .shared)
+                    }
                     if case .editor = model.screen {
                         MainTopBar(model: model, licenseController: licenseController, showWordmark: false)
                         Theme.Light.separator

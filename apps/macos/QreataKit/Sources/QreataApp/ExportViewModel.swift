@@ -27,15 +27,18 @@ public final class ExportViewModel: ObservableObject {
 
     private let editor: EditorViewModel
     private let exporter: Exporting
+    private let onCompleted: @MainActor () -> Void
     private let savePanelProvider: @MainActor () -> URL?
     /// The `Task` currently running `exporter.export`, so `cancel()` has something to
     /// cancel. `nil` whenever `phase` isn't `.exporting`.
     private var runningTask: Task<Void, Never>?
 
     public init(editor: EditorViewModel, exporter: Exporting,
-                savePanelProvider: @escaping @MainActor () -> URL? = ExportViewModel.presentSavePanel) {
+                savePanelProvider: @escaping @MainActor () -> URL? = ExportViewModel.presentSavePanel,
+                onCompleted: @escaping @MainActor () -> Void = {}) {
         self.editor = editor
         self.exporter = exporter
+        self.onCompleted = onCompleted
         self.savePanelProvider = savePanelProvider
     }
 
@@ -66,7 +69,11 @@ public final class ExportViewModel: ObservableObject {
                         owner.updateProgress(fraction)
                     }
                 }
-                await MainActor.run { owner.phase = .done(outputURL) }
+                try Task.checkCancellation()
+                await MainActor.run {
+                    owner.phase = .done(outputURL)
+                    owner.onCompleted()
+                }
             } catch is CancellationError {
                 await MainActor.run { owner.phase = .idle }
             } catch {

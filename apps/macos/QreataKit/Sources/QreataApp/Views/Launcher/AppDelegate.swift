@@ -43,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var driveController: GoogleDriveController!
     private let cameraFrameMulticast = Multicast<CVPixelBuffer>()
     private let settings = AppSettings()
+    private let usage = UsageMeasurement.shared
     /// Auto-hides the main window the instant a recording actually starts — the main-window
     /// equivalent of the old `LauncherWindowController`'s internal `phaseCancellable`.
     /// Subscribed once, here, since the main window (unlike the old panel) isn't torn down
@@ -54,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var didBecomeActiveObserver: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        usage.begin()
         // Two-phase construction: `sessionFactory` needs to read the view model's current
         // device selection at recording time, but the view model itself needs the factory
         // to be constructed first. `vm` is captured by the closure and assigned right
@@ -86,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 multicast.broadcast(pixelBuffer)
             }
         }
+        vm.onRecordingCompleted = { [weak self] in self?.usage.record(.firstRecording) }
         previewController.viewModel = vm
         recorderViewModel = vm
 

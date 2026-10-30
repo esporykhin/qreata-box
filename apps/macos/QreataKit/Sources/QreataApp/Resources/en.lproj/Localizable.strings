@@ -530,3 +530,11 @@
 "tools.burnedIn" = "Drawings and blur are saved into the recording and cannot be removed later.";
 "tools.hotKeyHint" = "%@ — draw, %@ — stop recording, from any app";
 "tools.elementNotFound" = "Could not detect that element. Drag a rectangle over it instead.";
+
+/* Optional first-party milestones */
+"measurement.title" = "Help improve Qreata";
+"measurement.description" = "Optional: send Qreata the first launch, first completed recording and first successful export, plus app version, macOS major version and a random installation ID. No recordings, transcripts, filenames or license keys. Stored for up to 180 days. Turn off in Settings to stop future sends and clear pending events.";
+"measurement.allow" = "Allow usage counts";
+"measurement.decline" = "No thanks";
+"measurement.toggle" = "Share basic usage counts";
+"measurement.privacy" = "Privacy policy";
