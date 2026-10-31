@@ -538,3 +538,15 @@
 "measurement.decline" = "No thanks";
 "measurement.toggle" = "Share basic usage counts";
 "measurement.privacy" = "Privacy policy";
+
+/* Local subtitle sidecar */
+"subtitles.export" = "Export subtitles (.srt)";
+"subtitles.help" = "Save a separate UTF-8 subtitle file for the current edit. Review the recognized words before delivery. Export the matching MP4 separately.";
+"subtitles.saved" = "Saved %@. Export the matching MP4 separately; later edits require a new SRT.";
+"subtitles.missingTranscript" = "Generate a transcript before exporting subtitles.";
+"subtitles.unalignedTranscript" = "Reopen the project to align this older transcript before exporting subtitles.";
+"subtitles.wordTimingsRequired" = "A cut crosses a phrase without word timings. Refresh the transcript, then try exporting subtitles again.";
+"subtitles.microphoneEdits" = "Subtitles cannot be exported for replaced or silenced microphone ranges yet: the transcript describes the original voice. Undo those microphone edits or prepare subtitles for the new narration separately.";
+"subtitles.invalidTiming" = "The transcript or edit contains invalid timestamps. Subtitles were not saved.";
+"subtitles.noSpeech" = "No transcribed microphone speech remains in the audible edit. Check the transcript, cuts and microphone mute settings.";
+"subtitles.writeFailed" = "Could not save subtitles: %@";

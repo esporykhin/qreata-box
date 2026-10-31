@@ -23,6 +23,7 @@ struct ScriptPanelView: View {
     let player: PlayerController
     let onClose: () -> Void
 
+    @StateObject private var subtitleExport = SubtitleExportViewModel()
     @State private var cleanupMessage: String?
     @State private var selectedWordIDs: Set<String> = []
     @State private var selectionAnchor: String?
@@ -191,6 +192,18 @@ struct ScriptPanelView: View {
                 }
                 .buttonStyle(.qreataScriptPanelAction)
 
+                Button {
+                    // Use the original session-time transcript, not visibleTranscript:
+                    // the sidecar mapper must apply each edit occurrence exactly once.
+                    guard case .done(let original) = transcription.phase else { return }
+                    subtitleExport.start(transcript: original, state: editor.state,
+                                         suggestedName: editor.projectURL.deletingPathExtension().lastPathComponent)
+                } label: {
+                    Label(QreataL10n.tr("subtitles.export"), systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.qreataScriptPanelAction)
+                .help(QreataL10n.tr("subtitles.help"))
+
                 Button(action: {
                     FileLog.log("ScriptPanelView: «Убрать слова-паразиты» tapped")
                     removeFillers(from: transcript)
@@ -200,6 +213,20 @@ struct ScriptPanelView: View {
                 .buttonStyle(.qreataScriptPanelAction)
             }
             .disabled(transcript.segments.isEmpty)
+
+            switch subtitleExport.phase {
+            case .idle:
+                EmptyView()
+            case .saved(let url):
+                Text(QreataL10n.format("subtitles.saved", url.lastPathComponent))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            case .failed(let message):
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(Theme.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             if let cleanupMessage {
                 Text(cleanupMessage)
