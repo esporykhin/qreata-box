@@ -25,3 +25,15 @@ Choose **4K** for a screen recording with a height of 2160 pixels. The original
 screen proportions are preserved. Quality is selected before recording; no frame
 rate setting is needed. Extended 4K reliability is tracked separately in the
 [recording acceptance reports](acceptance/).
+
+## Separate subtitles
+
+In **Script**, choose **Export subtitles (.srt)** to save a local UTF-8 sidecar for
+the current edit. Review the recognized words, then export the matching MP4
+separately. After changing the edit, save a new SRT. The burned-in captions toggle
+does not control this separate file.
+
+An older phrase-only transcript needs a refresh if a cut crosses a phrase.
+Replaced/silenced microphone ranges are not supported for sidecar export yet:
+their transcript still describes the original voice. See the
+[job completion notes](macos-job-completion.md) for scope and remaining checks.
